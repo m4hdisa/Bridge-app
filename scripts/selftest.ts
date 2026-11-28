@@ -1,7 +1,7 @@
 // Offline self-test: parses sample links, builds configs for every mode and
 // validates them with `sing-box check`. Does NOT start a VPN or touch the network.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir, type NetworkInterfaceInfo } from 'node:os'
 import { join } from 'node:path'
 import { describeLink, extractLinks, parseLink } from '../src/main/parser'
@@ -9,6 +9,7 @@ import { buildConfig, buildTestConfig, serverTag } from '../src/main/config'
 import { appSlots, buildPerAppConfig, perAppName } from '../src/main/perapp'
 import { usageFromNames } from '../src/main/subscription'
 import { isNewer } from '../src/shared/version'
+import { normalizeSite, siteDomains } from '../src/shared/sites'
 import { handoffCandidates, isPublicIPv4 } from '../src/main/handoff'
 import { answerAddresses } from '../src/main/dnsrelay'
 import { hasInternetIpv6, proxyCleanupCommand } from '../src/main/system'
@@ -201,8 +202,9 @@ const redirected = buildConfig({
   clashApi: { port: 19090, secret: 'x' },
   rulesDir,
   appRulesDir: join(dir, 'app-rules'),
-  redirect: { ports: [19101, 19103], blockPort: 19102, user: 'u', password: 'p' },
-  dnsListen: { address: '127.0.0.1', port: 19153 }
+  redirect: { ports: [19101, 19103], blockPort: 19102, sitesPort: 19104, user: 'u', password: 'p' },
+  dnsListen: { address: '127.0.0.1', port: 19153 },
+  sites: siteDomains(['youtube.com'])
 })
 check('Per-App config without TUN', redirected)
 {
@@ -219,15 +221,43 @@ check('Per-App config without TUN', redirected)
   else fail('block-in', 'no reject rule')
   if (rules.some((r) => JSON.stringify(r.inbound) === '["dns-in"]' && r.action === 'hijack-dns')) ok("Windows' DNS lookups are answered by Bridge")
   else fail('dns-in', 'not hijacked')
-  if (!JSON.stringify(redirected.dns).includes('fakeip')) ok('real addresses only (no fake IPs left behind after disconnecting)')
-  else fail('redirect DNS', 'uses fake IPs')
+  {
+    // Only sites on the VPN get fake addresses (the Per-App driver sends those to the sites inbound), for 1 second.
+    const dnsRules = (redirected.dns as { rules: Record<string, unknown>[] }).rules
+    const fake = dnsRules.filter((r) => r.server === 'dns-fake')
+    if (fake.length === 1 && JSON.stringify(fake[0].rule_set) === '["sites-proxy"]' && fake[0].rewrite_ttl === 1 && dnsRules[0] === fake[0])
+      ok('only sites on the VPN get fake addresses, first and for 1 second; everything else gets real ones')
+    else fail('redirect DNS', JSON.stringify(dnsRules))
+    const sitesIn = at((r) => JSON.stringify(r.inbound) === '["sites-in"]' && r.outbound === 'proxy')
+    const blockApps = at((r) => JSON.stringify(r.rule_set) === '["apps-block"]')
+    if (sitesIn > blockApps && sitesIn < iran) ok('sites on the VPN go through it from any app, before the Iranian-site rules')
+    else fail('sites-in rule', JSON.stringify(rules))
+    const file = JSON.parse(readFileSync(join(dir, 'app-rules', 'sites-proxy.json'), 'utf8')) as { rules: { domain_suffix: string[] }[] }
+    const suffixes = file.rules[0].domain_suffix
+    if (suffixes.includes('youtube.com') && suffixes.includes('googlevideo.com')) ok('youtube.com also covers its video servers (googlevideo.com)')
+    else fail('sites rule-set', suffixes.join())
+    const typed: [string, string | undefined][] = [
+      ['https://www.YouTube.com/watch?v=1', 'youtube.com'],
+      ['*.discord.gg', 'discord.gg'],
+      ['m.youtube.com:443', 'm.youtube.com'],
+      ['youtube', undefined],
+      ['1.2.3.4', undefined],
+      ['-bad-.com', undefined]
+    ]
+    const wrong = typed.filter(([input, want]) => normalizeSite(input) !== want)
+    if (!wrong.length) ok('typed or pasted site addresses are cleaned up')
+    else fail('normalizeSite', JSON.stringify(wrong.map(([i]) => [i, normalizeSite(i)])))
+  }
 
-  const pf = buildPerAppConfig({ ports: [19101, 19103], blockPort: 19102, user: 'u', password: 'p', rules: redirectRules, exclude: ['C:\\Bridge\\Bridge.exe'] }) as {
+  const pf = buildPerAppConfig({ ports: [19101, 19103], blockPort: 19102, sitesPort: 19104, user: 'u', password: 'p', rules: redirectRules, exclude: ['C:\\Bridge\\Bridge.exe'] }) as {
     user: string
     password: string
     proxies: { apps: string[]; port: number }[]
     exclude: string[]
+    sites: { range: string; port: number }
   }
+  if (pf.sites?.range === '198.18.0.0/15' && pf.sites.port === 19104) ok('bridge-perapp.exe sends fake addresses to the sites inbound')
+  else fail('Per-App sites', JSON.stringify(pf.sites))
   const [block, discord, telegram] = pf.proxies
   if (block?.port === 19102 && block.apps.join() === 'C:\\Tools\\Spy.exe') ok('Block is the first rule, to the refusing port')
   else fail('Per-App block rule', JSON.stringify(pf.proxies))

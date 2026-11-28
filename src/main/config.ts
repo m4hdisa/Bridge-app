@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { normalizeOutbound } from './parser'
 import type { DirectDns } from './resolve'
+import { SITE_FAKE_RANGE } from '../shared/sites'
 import { usesTun, type AppAction, type AppRule, type ServerProfile, type Settings } from '../shared/types'
 
 export interface ClashApi {
@@ -54,9 +55,27 @@ export interface BuildOptions {
    * Per-App through the driver instead of TUN: the chosen apps reach sing-box through this SOCKS
    * inbound and apps set to Block through `blockPort`; nothing else on the system is touched.
    */
-  redirect?: { ports: number[]; user: string; password: string; blockPort: number }
+  redirect?: { ports: number[]; user: string; password: string; blockPort: number; sitesPort: number }
   /** Where Windows' DNS is pointed while redirecting (see perapp.ts): a loopback address, port 53. */
   dnsListen?: { address: string; port: number }
+  /** Sites on the VPN in Per-App mode, companions included (shared/sites.ts siteDomains). */
+  sites?: string[]
+}
+
+/** The SOCKS inbound the Per-App driver hands connections to sites on the VPN to. */
+export const SITES_INBOUND = 'sites-in'
+/** A domain no lookup can ask for, so an empty sites rule-set file is still valid. */
+const NO_SITE = 'no-site.invalid'
+
+/**
+ * Writes the sites on the VPN as a rule-set file. sing-box reloads it when it changes, so both the
+ * DNS (which gives these names fake addresses for the Per-App driver) and the route follow at once.
+ */
+export function writeSiteRuleSet(dir: string, domains: string[]): void {
+  mkdirSync(dir, { recursive: true })
+  const text = JSON.stringify({ version: 3, rules: [{ domain_suffix: domains.length ? domains : [NO_SITE] }] }, null, 2)
+  const file = join(dir, 'sites-proxy.json')
+  if (!existsSync(file) || readFileSync(file, 'utf8') !== text) writeFileSync(file, text)
 }
 
 /** The SOCKS inbound the Per-App driver hands one app on the VPN to (see perapp.ts appSlots). */
@@ -161,8 +180,15 @@ function buildDns(o: BuildOptions, useTun: boolean, iranRules: boolean): Json {
   }
   const servers: Json[] = [local]
   if (useTun && o.settings.dnsMode === 'fakeip') {
-    servers.push({ type: 'fakeip', tag: 'dns-fake', inet4_range: '198.18.0.0/15' })
+    servers.push({ type: 'fakeip', tag: 'dns-fake', inet4_range: SITE_FAKE_RANGE })
     rules.push({ query_type: ['A', 'AAAA'], server: 'dns-fake' })
+  } else if (o.redirect && o.dnsListen) {
+    // Sites on the VPN get fake addresses, which the Per-App driver sends to the sites inbound
+    // whatever program connects; sing-box knows the name behind each one. Their first, before
+    // the .ir rules: the user asked for them. A TTL of 1 second, so apps don't keep a fake
+    // address after disconnecting.
+    servers.push({ type: 'fakeip', tag: 'dns-fake', inet4_range: SITE_FAKE_RANGE })
+    rules.unshift({ rule_set: ['sites-proxy'], query_type: ['A', 'AAAA'], server: 'dns-fake', rewrite_ttl: 1 })
   }
   // An answer just past its TTL (a few seconds, on many CDNs) is used at once and refreshed behind
   // the scenes, so sites people keep using never wait on a lookup.
@@ -175,6 +201,7 @@ export function buildConfig(o: BuildOptions): Json {
   const useTun = usesTun(settings.mode) && !o.redirect
   const iranRules = settings.bypassIran && o.rulesDir
   writeAppRuleSets(o.appRulesDir, o.appRules)
+  writeSiteRuleSet(o.appRulesDir, o.sites ?? [])
 
   const inbounds: Json[] = [
     { type: 'mixed', tag: 'mixed-in', listen: '127.0.0.1', listen_port: settings.mixedPort }
@@ -184,6 +211,7 @@ export function buildConfig(o: BuildOptions): Json {
     const users = [{ username: o.redirect.user, password: o.redirect.password }]
     inbounds.push(
       ...o.redirect.ports.map((port, i) => ({ type: 'socks', tag: appsInbound(i), listen: '127.0.0.1', listen_port: port, users })),
+      { type: 'socks', tag: SITES_INBOUND, listen: '127.0.0.1', listen_port: o.redirect.sitesPort, users },
       { type: 'socks', tag: 'block-in', listen: '127.0.0.1', listen_port: o.redirect.blockPort, users }
     )
   }
@@ -220,6 +248,11 @@ export function buildConfig(o: BuildOptions): Json {
   if (o.bypassProcesses?.length) routeRules.push({ process_path_regex: o.bypassProcesses.map(processPathRegex), outbound: 'direct' })
   // App rules live in rule-set files (always present, possibly empty) so they can change while connected.
   routeRules.push({ rule_set: ['apps-block'], action: 'reject' })
+  // Sites on the VPN go through it from every app (Block still wins). Through the Per-App driver
+  // they arrive on the sites inbound; through the VPN adapter the name comes from the fake address
+  // or from sniffing.
+  if (o.redirect) routeRules.push({ inbound: [SITES_INBOUND], outbound: 'proxy' })
+  else if (settings.mode === 'per-app') routeRules.push({ rule_set: ['sites-proxy'], outbound: 'proxy' })
   routeRules.push({ rule_set: ['apps-direct'], outbound: 'direct' })
   routeRules.push({ rule_set: ['apps-other'], outbound: 'direct-other' })
   if (settings.bypassIran) {
@@ -240,6 +273,7 @@ export function buildConfig(o: BuildOptions): Json {
     format: 'source',
     path: appRuleSetPath(o.appRulesDir, action)
   }))
+  ruleSets.push({ type: 'local', tag: 'sites-proxy', format: 'source', path: join(o.appRulesDir, 'sites-proxy.json') })
   if (iranRules) {
     ruleSets.push(
       { type: 'local', tag: 'geoip-ir', format: 'binary', path: join(o.rulesDir!, 'geoip-ir.srs') },
@@ -261,7 +295,7 @@ export function buildConfig(o: BuildOptions): Json {
     clash_api: { external_controller: `127.0.0.1:${o.clashApi.port}`, secret: o.clashApi.secret }
   }
   // store_fakeip keeps fake IP mappings across reconnects, so apps that cached one keep working.
-  if (o.cacheFile) experimental.cache_file = { enabled: true, path: o.cacheFile, store_fakeip: useTun && settings.dnsMode === 'fakeip' }
+  if (o.cacheFile) experimental.cache_file = { enabled: true, path: o.cacheFile, store_fakeip: (useTun && settings.dnsMode === 'fakeip') || !!(o.redirect && o.dnsListen) }
 
   return {
     log: { level: settings.logLevel, timestamp: true },

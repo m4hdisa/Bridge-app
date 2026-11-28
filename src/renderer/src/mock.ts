@@ -191,6 +191,10 @@ export function createMockBridge(): BridgeApi {
       state.appRules = state.appRules.filter((r) => r.id !== id)
       emitState()
     },
+    setVpnSites: async (sites) => {
+      state.vpnSites = sites
+      emitState()
+    },
     listProcesses: async () => [
       { name: 'Discord.exe', path: 'C:\\Users\\me\\AppData\\Local\\Discord\\app-1.0\\Discord.exe' },
       { name: 'Code.exe', path: 'C:\\Program Files\\Microsoft VS Code\\Code.exe' },

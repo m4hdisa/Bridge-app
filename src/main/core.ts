@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { buildConfig, buildHelperConfig, buildTestConfig, processPathRegex, serverTag, SPEED_TEST_PORTS, withServerIp, writeAppRuleSets, type ClashApi } from './config'
+import { buildConfig, buildHelperConfig, buildTestConfig, processPathRegex, serverTag, SPEED_TEST_PORTS, withServerIp, SITES_INBOUND, writeAppRuleSets, writeSiteRuleSet, type ClashApi } from './config'
+import { siteDomains } from '../shared/sites'
 import { appSlots, dnsPortOwners, freeDnsAddress, perAppDriverReady, perAppRouteProblem, pointDnsHere, restoreDns, startPerApp, startWatchdog, type PerAppOptions, type PerAppRun } from './perapp'
 import { connect, isIP } from 'node:net'
 import { networkInterfaces } from 'node:os'
@@ -177,6 +178,8 @@ const DIRECT_TEST_HOSTS = ['www.aparat.com', 'www.digikala.com', 'divar.ir']
 const DIRECT_TEST_URLS = DIRECT_TEST_HOSTS.map((h) => `http://${h}/`)
 /** How long to give sing-box to notice a changed rule-set file before resetting connections. */
 const RULE_RELOAD_DELAY_MS = 1500
+/** The traffic table's row for sites on the VPN (connections from any app, through the sites inbound). */
+const SITES_TRAFFIC = 'sites:'
 
 /** sing-box's line when a Direct connection to an address couldn't be opened in time. */
 const DIRECT_TIMEOUT = /open connection to (\d+\.\d+\.\d+\.\d+):\d+ using outbound\/direct\[direct\]: dial tcp \S+: i\/o timeout/
@@ -300,6 +303,8 @@ export class Core extends EventEmitter {
   private perAppRun?: PerAppRun
   /** The app path behind each Per-App inbound (apps-in-N), for the traffic table. */
   private slotPaths: string[] = []
+  /** Sites on the VPN in Per-App mode, as the user listed them (see setSites). */
+  private sites: string[] = []
   /** Windows' DNS points at Bridge while this is set (see pointDnsHere). */
   private dnsPointed = false
   /** Removes Bridge's DNS rule if Bridge dies while connected (see startWatchdog). */
@@ -1273,6 +1278,7 @@ export class Core extends EventEmitter {
         ? {
             ports: await Promise.all(Array.from({ length: slots }, () => freePort())),
             blockPort: await freePort(),
+            sitesPort: await freePort(),
             user: randomUUID().slice(0, 8),
             password: randomUUID(),
             rules: appRules,
@@ -1309,7 +1315,8 @@ export class Core extends EventEmitter {
           probePort,
           alternates: others,
           redirect: redirectTo,
-          dnsListen
+          dnsListen,
+          sites: siteDomains(this.sites)
         })
       const configFile = join(this.paths.dataDir, 'config.json')
       writeFileSync(configFile, JSON.stringify(configWith(ready), null, 2))
@@ -1366,6 +1373,8 @@ export class Core extends EventEmitter {
         this.perAppRun = run
         this.checkCancelled(gen)
         this.log(`Per-App: ${appRules.filter((r) => r.enabled && r.action === 'proxy').length} app(s) go through the VPN; nothing else on this PC was changed`)
+        if (this.sites.length && !dnsListen) this.log("Sites on the VPN need Bridge's DNS, which did not start; they keep your normal route", 'warn')
+        else if (this.sites.length) this.log(`Per-App: ${this.sites.length} site(s) go through the VPN from every app: ${this.sites.join(', ')}`)
       }
 
       if (settings.mode === 'system-proxy' && this.paths.manageSystemProxy !== false) {
@@ -1555,6 +1564,21 @@ export class Core extends EventEmitter {
     return false
   }
 
+  /**
+   * Sets the sites on the VPN. While connected in Per-App mode they apply at once: sing-box reloads
+   * the rule-set file, and Windows forgets the addresses it had for them, so apps look them up
+   * again (a browser with its own cache may need its tab reopened).
+   */
+  async setSites(sites: string[]): Promise<void> {
+    const before = this.sites.join(',')
+    this.sites = sites
+    writeSiteRuleSet(this.appRulesDir, siteDomains(sites))
+    if (before === sites.join(',') || this.status.state !== 'running' || this.status.mode !== 'per-app') return
+    await new Promise((r) => setTimeout(r, RULE_RELOAD_DELAY_MS))
+    await flushDns()
+    this.log(sites.length ? `Sites on the VPN: ${sites.join(', ')}` : 'No sites on the VPN')
+  }
+
   /** Bridge's own programs, which the Per-App driver must never hand back to Bridge. */
   private ownPrograms(): string[] {
     return [process.execPath, this.paths.singBox, this.paths.xray, this.paths.aether, this.paths.psiphon, this.paths.perApp].filter((p): p is string => !!p)
@@ -1701,7 +1725,8 @@ export class Core extends EventEmitter {
       for (const c of snap.connections || []) {
         // Through the Per-App driver the program is always bridge-perapp.exe; the inbound says which app it is.
         const slot = c.metadata.type?.match(/\/apps-in-(\d+)$/)?.[1]
-        const path = (slot !== undefined && this.slotPaths[Number(slot)]) || c.metadata.processPath || ''
+        const viaSites = c.metadata.type?.endsWith(`/${SITES_INBOUND}`)
+        const path = viaSites ? SITES_TRAFFIC : (slot !== undefined && this.slotPaths[Number(slot)]) || c.metadata.processPath || ''
         // Through the selector the chain ends in the server's own tag; it is still the VPN.
         const outbound = c.chains?.includes('proxy') ? 'proxy' : c.chains?.[0]
         if (outbound) routes.set(path, (routes.get(path) || new Set()).add(outbound))
@@ -1709,7 +1734,7 @@ export class Core extends EventEmitter {
         let app = this.appTotals.get(path)
         if (!app) {
           // With the Per-App driver, every app on the VPN reaches sing-box through bridge-perapp.exe.
-          const name = !path ? 'Other / system' : this.redirect && /\\bridge-perapp\.exe$/i.test(path) ? 'Apps on VPN (Per-App driver)' : path.split('\\').pop()!
+          const name = !path ? 'Other / system' : path === SITES_TRAFFIC ? 'Sites on VPN' : this.redirect && /\\bridge-perapp\.exe$/i.test(path) ? 'Apps on VPN (Per-App driver)' : path.split('\\').pop()!
           app = { path, name, upload: 0, download: 0, connections: 0 }
           this.appTotals.set(path, app)
         }

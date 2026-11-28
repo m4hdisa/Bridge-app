@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"os"
 	"strings"
 )
@@ -16,6 +17,15 @@ type Config struct {
 	Proxies []ProxyRule `json:"proxies"`
 	// Bridge's own programs, never redirected whatever the rules say.
 	Exclude []string `json:"exclude"`
+	// Sites on the VPN, from every program: Bridge's DNS answers their names with addresses from
+	// this range (sing-box's fake IPs), and connections to them go to this inbound, which knows
+	// the name behind each address.
+	Sites *SitesRule `json:"sites,omitempty"`
+}
+
+type SitesRule struct {
+	Range string `json:"range"`
+	Port  uint16 `json:"port"`
 }
 
 // ProxyRule hands the programs it names to one of Bridge's SOCKS inbounds on 127.0.0.1.
@@ -40,14 +50,21 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("a rule has no port")
 		}
 	}
+	if s := c.Sites; s != nil {
+		if _, err := netip.ParsePrefix(s.Range); err != nil || s.Port == 0 {
+			return nil, fmt.Errorf("the sites rule is not valid")
+		}
+	}
 	return &c, nil
 }
 
 // Rules answers which inbound a program's connections go to.
 type Rules struct {
-	names   [][]string
-	ports   []uint16
-	exclude []string
+	names     [][]string
+	ports     []uint16
+	exclude   []string
+	sites     netip.Prefix
+	sitesPort uint16
 }
 
 func NewRules(c *Config) *Rules {
@@ -69,7 +86,25 @@ func NewRules(c *Config) *Rules {
 			r.exclude = append(r.exclude, e)
 		}
 	}
+	if s := c.Sites; s != nil {
+		if p, err := netip.ParsePrefix(s.Range); err == nil && s.Port != 0 {
+			r.sites, r.sitesPort = p.Masked(), s.Port
+		}
+	}
 	return r
+}
+
+// For is the inbound for a new connection from a program (its full path, "" when unknown) to an
+// address, or 0 when it is left alone. The program's own rule wins (so Block stays Block);
+// otherwise a site on the VPN goes to the sites inbound, whichever program opened it.
+func (r *Rules) For(path string, dst netip.Addr) uint16 {
+	if p := r.Port(path); p != 0 {
+		return p
+	}
+	if r.sitesPort != 0 && r.sites.Contains(dst) {
+		return r.sitesPort
+	}
+	return 0
 }
 
 // Port is the inbound for a program's full path, or 0 when its connections are left alone.
@@ -97,7 +132,11 @@ func (r *Rules) Port(path string) uint16 {
 func (r *Rules) Ports() []uint16 {
 	seen := map[uint16]bool{}
 	var out []uint16
-	for _, p := range r.ports {
+	all := r.ports
+	if r.sitesPort != 0 {
+		all = append(append([]uint16{}, r.ports...), r.sitesPort)
+	}
+	for _, p := range all {
 		if !seen[p] {
 			seen[p] = true
 			out = append(out, p)

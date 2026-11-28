@@ -35,7 +35,7 @@ export function AppsTable({ apps, rules, running }: { apps?: AppTraffic[]; rules
           <div key={a.path} className={cn('hover:bg-muted/40 grid grid-cols-[1fr_110px_70px_90px_90px] items-center gap-3 border-b px-5 py-2 last:border-0', !a.connections && 'text-muted-foreground')}>
             <span className="flex min-w-0 items-center gap-2.5" title={a.path}>
               <AppIcon src={icon} className="size-6" />
-              <span className="truncate">{a.name}</span>
+              <span className="truncate">{a.path === 'sites:' ? t('Sites on VPN') : a.name}</span>
             </span>
             <span>
               <RouteBadge route={a.route} />

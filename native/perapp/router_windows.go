@@ -239,7 +239,7 @@ func (r *Router) outgoing(_ A.Handle, b *A.IntermediateBuffer) A.FilterAction {
 		return A.FilterActionPass
 	}
 	path := r.program(!tcp, netip.AddrPortFrom(src, f.SrcPort()), netip.AddrPortFrom(dst, f.DstPort()))
-	inbound := r.rules.Port(path)
+	inbound := r.rules.For(path, dst)
 	if inbound == 0 {
 		return A.FilterActionPass
 	}

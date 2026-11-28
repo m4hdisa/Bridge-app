@@ -216,6 +216,8 @@ export interface AppState {
   subscriptions: Subscription[]
   selectedServerId?: string
   appRules: AppRule[]
+  /** Sites every program reaches through the VPN in Per-App mode, e.g. "youtube.com" (see shared/sites.ts). */
+  vpnSites?: string[]
   settings: Settings
   /** Servers whose ping is being tested right now. Only in what the window sees; never saved. */
   pinging?: string[]
@@ -402,6 +404,8 @@ export interface BridgeApi {
 
   saveAppRule(rule: AppRule): Promise<void>
   removeAppRule(id: string): Promise<void>
+  /** Replaces the sites on the VPN; applied at once, without reconnecting. */
+  setVpnSites(sites: string[]): Promise<void>
   listProcesses(): Promise<RunningProcess[]>
   pickExe(): Promise<RunningProcess | undefined>
 

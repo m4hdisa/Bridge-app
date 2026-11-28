@@ -34,6 +34,7 @@ const api: BridgeApi = {
   updateSettings: invoke('updateSettings'),
   saveAppRule: invoke('saveAppRule'),
   removeAppRule: invoke('removeAppRule'),
+  setVpnSites: invoke('setVpnSites'),
   listProcesses: invoke('listProcesses'),
   pickExe: invoke('pickExe'),
   connect: invoke('connect'),

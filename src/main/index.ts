@@ -12,6 +12,7 @@ import { fetchSubscription, SubscriptionAnswer, type SubscriptionResult } from '
 import { clearSystemProxy, flushDns, isAdmin, listProcesses, relaunchAsAdmin, stopLeftoverEngines } from './system'
 import { checkForUpdate, downloadInstaller, runInstaller } from './updater'
 import { isWarp, isWarpConfig, newWarpConfig, newWarpServer } from './warp'
+import { normalizeSite } from '../shared/sites'
 import { AUTO_SERVER, usesTun } from '../shared/types'
 import type { AppRule, AppState, CoreStatus, Engine, ImportResult, LogLine, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, Subscription, UpdateStatus, WarpOptions } from '../shared/types'
 
@@ -30,6 +31,7 @@ const core = new Core({
   rulesDir: join(resourcesDir, 'rules'),
   dataDir: join(dataDir, 'core')
 })
+void core.setSites(store.state.vpnSites ?? [])
 
 let win: BrowserWindow | undefined
 let tray: Tray | undefined
@@ -807,6 +809,13 @@ handle('removeAppRule', async (id: string) => {
   store.update((s) => (s.appRules = s.appRules.filter((r) => r.id !== id)))
   pushState()
   await core.updateAppRules(store.state.appRules, removed ? [removed.path] : [])
+})
+// Sites on the VPN apply live too: sing-box reloads their rule-set file.
+handle('setVpnSites', async (sites: string[]) => {
+  const clean = [...new Set(sites.map((s) => normalizeSite(String(s))).filter((s): s is string => !!s))]
+  store.update((s) => (s.vpnSites = clean))
+  pushState()
+  await core.setSites(clean)
 })
 handle('listProcesses', async () => Promise.all((await listProcesses()).map(withIcon)))
 handle('pickExe', async () => {

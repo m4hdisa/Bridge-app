@@ -103,7 +103,34 @@ type Proxy struct {
 
 type udpSession struct {
 	conn net.Conn
+	// ctrl is the TCP connection that holds the SOCKS UDP association open. The socks5 library
+	// keeps it to itself and leaves it open when conn is closed, so it is closed here: before 0.7.2
+	// every finished UDP flow left one open in Bridge and in sing-box, and after half an hour or so
+	// of calls and QUIC they piled up until new UDP (Discord voice and Live) stopped working.
+	ctrl net.Conn
 	last atomic.Int64
+}
+
+func (s *udpSession) close() {
+	s.conn.Close()
+	if s.ctrl != nil {
+		s.ctrl.Close()
+	}
+}
+
+// ctrlKey carries a *net.Conn through DialContext, so proxyDial can say which TCP connection
+// a new UDP association uses.
+type ctrlKey struct{}
+
+func proxyDial(ctx context.Context, network, address string) (net.Conn, error) {
+	var d net.Dialer
+	c, err := d.DialContext(ctx, network, address)
+	if err == nil {
+		if out, ok := ctx.Value(ctrlKey{}).(*net.Conn); ok {
+			*out = c
+		}
+	}
+	return c, err
 }
 
 func NewProxy(inbound uint16, user, password string, nat *NAT) (*Proxy, error) {
@@ -111,6 +138,7 @@ func NewProxy(inbound uint16, user, password string, nat *NAT) (*Proxy, error) {
 	if err != nil {
 		return nil, err
 	}
+	d.ProxyDial = proxyDial
 	if user != "" {
 		d.Username = user
 		d.Password = password
@@ -142,7 +170,7 @@ func (p *Proxy) Serve(ctx context.Context) {
 		p.udp.Close()
 		p.mu.Lock()
 		for k, s := range p.sessions {
-			s.conn.Close()
+			s.close()
 			delete(p.sessions, k)
 		}
 		p.mu.Unlock()
@@ -234,7 +262,8 @@ func (p *Proxy) session(ctx context.Context, key FlowKey, flow *Flow) (*udpSessi
 	if s := p.sessions[key]; s != nil {
 		return s, nil
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	var ctrl net.Conn
+	dialCtx, cancel := context.WithTimeout(context.WithValue(ctx, ctrlKey{}, &ctrl), 10*time.Second)
 	defer cancel()
 	conn, err := p.dialer.DialContext(dialCtx, "udp", flow.Dst.String())
 	if err != nil {
@@ -243,7 +272,7 @@ func (p *Proxy) session(ctx context.Context, key FlowKey, flow *Flow) (*udpSessi
 		}
 		return nil, err
 	}
-	s := &udpSession{conn: conn}
+	s := &udpSession{conn: conn, ctrl: ctrl}
 	s.last.Store(time.Now().Unix())
 	p.sessions[key] = s
 	client := netip.AddrPortFrom(key.Addr, key.Port)
@@ -269,7 +298,7 @@ func (p *Proxy) drop(key FlowKey, s *udpSession) {
 		delete(p.sessions, key)
 	}
 	p.mu.Unlock()
-	s.conn.Close()
+	s.close()
 }
 
 func (p *Proxy) sweepUDP(ctx context.Context) {

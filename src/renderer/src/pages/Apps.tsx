@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AppWindow, Ban, Download, FolderOpen, Globe, Info, LoaderCircle, Plus, Search, Shield, Trash2, TriangleAlert, Waypoints } from 'lucide-react'
+import { normalizeSite, SITE_COMPANIONS } from '../../../shared/sites'
 import type { AppAction, AppRule, RunningProcess } from '../../../shared/types'
 import { api, type PageProps } from '../App'
 import { cn } from '@/lib/utils'
@@ -150,6 +151,8 @@ export function Apps({ state, run }: PageProps) {
             {state.appRules.length > 0 && !rules.length && <p className="text-muted-foreground py-6 text-center text-sm">{t('No apps match “{q}”.', { q: filter })}</p>}
           </CardContent>
         </Card>
+
+        {mode === 'per-app' && <SitesCard sites={state.vpnSites ?? []} run={run} />}
       </div>
 
       <AppPicker open={pickerOpen} onOpenChange={setPickerOpen} existing={state.appRules} onAdd={(p) => run(() => api.saveAppRule(newRule(p, defaultAction)), () => `${p.name} added`)} run={run} />
@@ -197,6 +200,87 @@ function DriverCard({ run }: { run: PageProps['run'] }) {
         </Button>
       </AlertDescription>
     </Alert>
+  )
+}
+
+/** Sites every app reaches through the VPN, e.g. youtube.com, even apps that aren't listed. */
+function SitesCard({ sites, run }: { sites: string[]; run: PageProps['run'] }) {
+  const [text, setText] = useState('')
+  const [error, setError] = useState('')
+  const add = () => {
+    const site = normalizeSite(text)
+    if (!site) return setError(t('Type a site address, like youtube.com'))
+    if (sites.includes(site)) return setError(t('{site} is already on the list', { site }))
+    setText('')
+    setError('')
+    void run(() => api.setVpnSites([...sites, site]), () => t('{site} goes through the VPN', { site }))
+  }
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t('Sites on the VPN')}</CardTitle>
+        <CardDescription>{t('Every app opens these sites through the VPN, even apps not on the list above. Subdomains are included.')}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <form
+          className="flex items-start gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            add()
+          }}
+        >
+          <div className="flex-1">
+            <Input
+              dir="ltr"
+              placeholder="youtube.com"
+              value={text}
+              aria-invalid={!!error}
+              onChange={(e) => {
+                setText(e.target.value)
+                setError('')
+              }}
+            />
+            {error && <p className="text-destructive mt-1.5 text-xs">{error}</p>}
+          </div>
+          <Button type="submit" disabled={!text.trim()}>
+            <Plus />
+            {t('Add site')}
+          </Button>
+        </form>
+        {!sites.length && <p className="text-muted-foreground text-sm">{t('No sites yet. Only the apps above use the VPN.')}</p>}
+        <div className="flex flex-col gap-1">
+          {sites.map((site) => {
+            const extra = SITE_COMPANIONS[site]
+            return (
+              <div key={site} className="hover:bg-muted/30 flex items-center gap-3 rounded-lg px-3 py-2 transition-colors">
+                <span className="bg-primary/15 text-brand grid size-8 shrink-0 place-items-center rounded-md">
+                  <Globe className="size-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium" dir="ltr">
+                    {site}
+                  </div>
+                  {extra && (
+                    <div className="text-muted-foreground truncate text-xs" title={extra.join(', ')}>
+                      {t('Also covers')} <span dir="ltr">{extra.join(', ')}</span>
+                    </div>
+                  )}
+                </div>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" onClick={() => run(() => api.setVpnSites(sites.filter((s) => s !== site)))}>
+                      <Trash2 />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{t('Remove (the site uses your normal internet again)')}</TooltipContent>
+                </Tooltip>
+              </div>
+            )
+          })}
+        </div>
+        {sites.length > 0 && <p className="text-muted-foreground text-xs">{t('If a site still opens without the VPN, close its tab and open it again.')}</p>}
+      </CardContent>
+    </Card>
   )
 }
 

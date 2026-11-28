@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"net/netip"
+	"testing"
+)
 
 func TestRules(t *testing.T) {
 	r := NewRules(&Config{
@@ -28,5 +31,42 @@ func TestRules(t *testing.T) {
 	}
 	if ports := r.Ports(); len(ports) != 3 {
 		t.Errorf("a rule without names shouldn't count: %v", ports)
+	}
+}
+
+func TestSites(t *testing.T) {
+	r := NewRules(&Config{
+		Proxies: []ProxyRule{
+			{Apps: []string{`C:\Games\Blocked\`}, Port: 9000},
+			{Apps: []string{`Discord.exe`}, Port: 9001},
+		},
+		Sites: &SitesRule{Range: "198.18.0.0/15", Port: 9100},
+	})
+	site := netip.MustParseAddr("198.18.0.7")
+	other := netip.MustParseAddr("142.250.1.1")
+	cases := []struct {
+		path string
+		dst  netip.Addr
+		want uint16
+	}{
+		{`C:\Program Files\Google\Chrome\Application\chrome.exe`, site, 9100},
+		{`C:\Program Files\Google\Chrome\Application\chrome.exe`, other, 0},
+		{``, site, 9100},
+		{`C:\Games\Blocked\game.exe`, site, 9000},
+		{`C:\x\Discord.exe`, site, 9001},
+		{`C:\x\Discord.exe`, other, 9001},
+		{`C:\x\Discord.exe`, netip.MustParseAddr("198.20.0.1"), 9001},
+		{`C:\x\other.exe`, netip.MustParseAddr("198.20.0.1"), 0},
+	}
+	for _, c := range cases {
+		if got := r.For(c.path, c.dst); got != c.want {
+			t.Errorf("%q to %s: got %d, want %d", c.path, c.dst, got, c.want)
+		}
+	}
+	if ports := r.Ports(); len(ports) != 3 || ports[2] != 9100 {
+		t.Errorf("the sites inbound needs its own local proxy: %v", ports)
+	}
+	if NewRules(&Config{}).For(``, site) != 0 {
+		t.Error("without sites, fake addresses are left alone")
 	}
 }

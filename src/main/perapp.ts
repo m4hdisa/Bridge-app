@@ -13,6 +13,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
+import { SITE_FAKE_RANGE } from '../shared/sites'
 import type { AppRule } from '../shared/types'
 
 const exec = promisify(execFile)
@@ -125,6 +126,8 @@ export interface PerAppOptions {
    */
   ports: number[]
   blockPort: number
+  /** The inbound for sites on the VPN (connections to fake addresses, from any app). */
+  sitesPort: number
   user: string
   password: string
   rules: AppRule[]
@@ -169,7 +172,9 @@ export function buildPerAppConfig(o: PerAppOptions): Record<string, unknown> {
     password: o.password,
     // Apps set to Direct or Other VPN need nothing: whatever no rule names keeps its own route.
     proxies: proxies.filter((p) => p.apps.length),
-    exclude: [...new Set(o.exclude)]
+    exclude: [...new Set(o.exclude)],
+    // Always on: which sites get fake addresses is up to Bridge's DNS, so the list can change while connected.
+    sites: { range: SITE_FAKE_RANGE, port: o.sitesPort }
   }
 }
 
