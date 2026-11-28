@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	A "github.com/wiresock/ndisapi-go"
@@ -26,8 +27,9 @@ type Router struct {
 	api     *A.NdisApi
 	rules   *Rules
 	nat     *NAT
-	lookup  *N.ProcessLookup
 	self    uint32
+	// New connections whose program Windows couldn't name (they keep their normal route), reported once a minute.
+	unknown atomic.Int64
 	proxies map[uint16]*Proxy // by SOCKS inbound
 	tcpOf   map[uint16]uint16 // SOCKS inbound -> local proxy TCP port
 	udpOf   map[uint16]uint16
@@ -65,7 +67,6 @@ func NewRouter(c *Config) (*Router, error) {
 		api:     api,
 		rules:   NewRules(c),
 		nat:     NewNAT(),
-		lookup:  N.NewProcessLookup(),
 		self:    uint32(os.Getpid()),
 		proxies: map[uint16]*Proxy{},
 		tcpOf:   map[uint16]uint16{},
@@ -93,7 +94,6 @@ func (r *Router) Start() error {
 	for _, p := range r.proxies {
 		go p.Serve(r.ctx)
 	}
-	go r.lookup.StartCleanup(r.ctx, 30*time.Second)
 	go r.sweep()
 	if err := r.attach(); err != nil {
 		return err
@@ -161,12 +161,19 @@ func (r *Router) networkChanged(_ uintptr, _ *windows.MibIpInterfaceRow, _ N.Mib
 func (r *Router) sweep() {
 	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
+	reported := time.Now()
 	for {
 		select {
 		case <-r.ctx.Done():
 			return
 		case now := <-t.C:
 			r.nat.Sweep(now)
+			if now.Sub(reported) >= time.Minute {
+				reported = now
+				if n := r.unknown.Swap(0); n > 0 {
+					log.Printf("%d new connection(s) in the last minute had no program Windows could name; they kept the normal route", n)
+				}
+			}
 		}
 	}
 }
@@ -188,11 +195,20 @@ func (r *Router) Close() {
 
 // program is the full path of the program behind a new connection, or "" (also for this one).
 func (r *Router) program(udp bool, src, dst netip.AddrPort) string {
-	info, err := r.lookup.FindProcessInfo(r.ctx, udp, src, dst, false)
-	if err != nil || info.ID == r.self || info.ID == 0 || info.ID == 4 {
+	pid, err := connectionOwner(udp, src, dst)
+	if err != nil {
+		r.unknown.Add(1)
 		return ""
 	}
-	return info.PathName
+	if pid == r.self || pid == 4 {
+		return ""
+	}
+	path, err := programPath(pid)
+	if err != nil {
+		r.unknown.Add(1)
+		return ""
+	}
+	return path
 }
 
 // outgoing decides about one packet leaving the computer.
@@ -220,7 +236,14 @@ func (r *Router) outgoing(_ A.Handle, b *A.IntermediateBuffer) A.FilterAction {
 	}
 
 	key := FlowKey{dst, f.SrcPort()}
-	if flow := r.nat.Get(tcp, key); flow != nil {
+	flow := r.nat.Get(tcp, key)
+	// A new connection on the port of one that closed a moment ago (or that went to another port)
+	// starts over, instead of being sent after the old one and forgotten 30 seconds later.
+	if flow != nil && tcp && f.Flags()&(tcpSYN|tcpACK) == tcpSYN && (flow.closed.Load() != 0 || flow.Dst.Port() != f.DstPort()) {
+		r.nat.Forget(tcp, key, flow)
+		flow = nil
+	}
+	if flow != nil {
 		flow.Touch()
 		if tcp && f.Flags()&(tcpFIN|tcpRST) != 0 {
 			flow.closed.CompareAndSwap(0, time.Now().Unix())
@@ -252,7 +275,7 @@ func (r *Router) outgoing(_ A.Handle, b *A.IntermediateBuffer) A.FilterAction {
 	if !tcp {
 		proxyPort = r.udpOf[inbound]
 	}
-	flow := r.nat.Add(tcp, key, &Flow{Dst: netip.AddrPortFrom(dst, f.DstPort()), ProxyPort: proxyPort})
+	flow = r.nat.Add(tcp, key, &Flow{Dst: netip.AddrPortFrom(dst, f.DstPort()), ProxyPort: proxyPort})
 	f.SetDstPort(flow.ProxyPort)
 	f.Turn()
 	f.Seal()

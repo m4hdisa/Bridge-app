@@ -68,6 +68,15 @@ func (n *NAT) Add(tcp bool, k FlowKey, f *Flow) *Flow {
 	return f
 }
 
+// Forget drops a flow, unless another one has taken its key since.
+func (n *NAT) Forget(tcp bool, k FlowKey, f *Flow) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.table(tcp)[k] == f {
+		delete(n.table(tcp), k)
+	}
+}
+
 // Sweep forgets TCP connections closed a while ago or idle for hours, and UDP ones idle for minutes.
 func (n *NAT) Sweep(now time.Time) {
 	t := now.Unix()
