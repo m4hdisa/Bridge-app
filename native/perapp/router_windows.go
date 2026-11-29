@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/netip"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,17 +25,21 @@ import (
 // untouched, so no other program notices anything. Built on the driver maker's Go library
 // (github.com/wiresock/ndisapi-go, MIT) and its ProxiFyre example.
 type Router struct {
-	api     *A.NdisApi
-	rules   *Rules
-	nat     *NAT
-	self    uint32
-	// New connections whose program Windows couldn't name (they keep their normal route), reported once a minute.
-	unknown atomic.Int64
-	proxies map[uint16]*Proxy // by SOCKS inbound
-	tcpOf   map[uint16]uint16 // SOCKS inbound -> local proxy TCP port
-	udpOf   map[uint16]uint16
-	isTCP   map[uint16]bool // local proxy ports, to spot their replies
-	isUDP   map[uint16]bool
+	api   *A.NdisApi
+	rules *Rules
+	nat   *NAT
+	self  uint32
+	// New connections whose program Windows couldn't name (they keep their normal route), with a
+	// few of them as examples, and the ones found only on a second look; reported once a minute.
+	unknown  atomic.Int64
+	late     atomic.Int64
+	sampleMu sync.Mutex
+	samples  []string
+	proxies  map[uint16]*Proxy // by SOCKS inbound
+	tcpOf    map[uint16]uint16 // SOCKS inbound -> local proxy TCP port
+	udpOf    map[uint16]uint16
+	isTCP    map[uint16]bool // local proxy ports, to spot their replies
+	isUDP    map[uint16]bool
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -170,8 +175,15 @@ func (r *Router) sweep() {
 			r.nat.Sweep(now)
 			if now.Sub(reported) >= time.Minute {
 				reported = now
+				r.sampleMu.Lock()
+				samples := r.samples
+				r.samples = nil
+				r.sampleMu.Unlock()
 				if n := r.unknown.Swap(0); n > 0 {
-					log.Printf("%d new connection(s) in the last minute had no program Windows could name; they kept the normal route", n)
+					log.Printf("%d new connection(s) in the last minute had no program Windows could name; they kept the normal route. For example: %s", n, strings.Join(samples, " | "))
+				}
+				if n := r.late.Swap(0); n > 0 {
+					log.Printf("%d new connection(s) in the last minute were found only on a second look", n)
 				}
 			}
 		}
@@ -196,8 +208,15 @@ func (r *Router) Close() {
 // program is the full path of the program behind a new connection, or "" (also for this one).
 func (r *Router) program(udp bool, src, dst netip.AddrPort) string {
 	pid, err := connectionOwner(udp, src, dst)
+	if err != nil && !udp {
+		// Windows may list a connection a moment after its first packet leaves.
+		time.Sleep(3 * time.Millisecond)
+		if pid, err = connectionOwner(udp, src, dst); err == nil {
+			r.late.Add(1)
+		}
+	}
 	if err != nil {
-		r.unknown.Add(1)
+		r.noProgram(udp, src, dst, err)
 		return ""
 	}
 	if pid == r.self || pid == 4 {
@@ -205,10 +224,23 @@ func (r *Router) program(udp bool, src, dst netip.AddrPort) string {
 	}
 	path, err := programPath(pid)
 	if err != nil {
-		r.unknown.Add(1)
+		r.noProgram(udp, src, dst, err)
 		return ""
 	}
 	return path
+}
+
+func (r *Router) noProgram(udp bool, src, dst netip.AddrPort, err error) {
+	r.unknown.Add(1)
+	proto := "tcp"
+	if udp {
+		proto = "udp"
+	}
+	r.sampleMu.Lock()
+	if len(r.samples) < 4 {
+		r.samples = append(r.samples, fmt.Sprintf("%s %s -> %s: %v", proto, src, dst, err))
+	}
+	r.sampleMu.Unlock()
 }
 
 // outgoing decides about one packet leaving the computer.

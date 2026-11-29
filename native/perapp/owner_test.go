@@ -112,3 +112,15 @@ func TestShortTable(t *testing.T) {
 		t.Error("no table, no rows")
 	}
 }
+
+func TestDescribe(t *testing.T) {
+	src := netip.MustParseAddrPort("192.168.1.20:51000")
+	tb := tcpTable(tcp4Rows, tcpRow{state: tcpTimeWait, src: src, dst: netip.MustParseAddrPort("57.144.248.34:443")})
+	want := "192.168.1.20 -> 57.144.248.34:443, state 11, pid 0"
+	if got := describe(tcp4Rows, tb, false, src); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := describe(tcp4Rows, tb, false, netip.MustParseAddrPort("192.168.1.20:1")); got != "nothing on that port" {
+		t.Errorf("got %q", got)
+	}
+}

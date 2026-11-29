@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/binary"
+	"fmt"
 	"net/netip"
+	"strings"
 )
 
 // The layout of the rows in Windows' connection tables with owning PIDs (GetExtendedTcpTable /
@@ -87,4 +89,28 @@ func udpOwner(l rowLayout, table []byte, src netip.AddrPort) (uint32, bool) {
 		}
 	}
 	return any, any != 0
+}
+
+// describe says what a table has on src's port, for the log when no row matched.
+func describe(l rowLayout, table []byte, udp bool, src netip.AddrPort) string {
+	var seen []string
+	for _, row := range l.rows(table) {
+		if l.port(row, l.localPort) != src.Port() {
+			continue
+		}
+		pid := binary.LittleEndian.Uint32(row[l.pid:])
+		if udp {
+			seen = append(seen, fmt.Sprintf("socket on %s, pid %d", l.addr(row, l.localAddr), pid))
+		} else {
+			seen = append(seen, fmt.Sprintf("%s -> %s:%d, state %d, pid %d", l.addr(row, l.localAddr), l.addr(row, l.remoteAddr),
+				l.port(row, l.remotePort), binary.LittleEndian.Uint32(row[l.state:]), pid))
+		}
+		if len(seen) == 3 {
+			break
+		}
+	}
+	if len(seen) == 0 {
+		return "nothing on that port"
+	}
+	return strings.Join(seen, "; ")
 }
