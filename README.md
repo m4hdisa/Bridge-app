@@ -1,44 +1,162 @@
+<div align="center">
+
+<img src="resources/icon.png" width="96" alt="Bridge">
+
 # Bridge
+
+**A Windows VPN client with per-app routing and a free VPN built in: Free WARP connects you to 12 countries, no config needed.**
+
+[![Windows](https://img.shields.io/github/v/release/m4hdisa/Bridge-app?label=Windows&color=2563eb)](https://github.com/m4hdisa/Bridge-app/releases/latest)
+[![Android](https://img.shields.io/github/v/release/m4hdisa/Bridge-Android?label=Android&logo=android&color=16a34a)](https://github.com/m4hdisa/Bridge-Android/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/m4hdisa/Bridge-app/total?label=downloads&color=64748b)](https://github.com/m4hdisa/Bridge-app/releases)
+[![License](https://img.shields.io/github/license/m4hdisa/Bridge-app?color=64748b)](LICENSE)
 
 **English** · [فارسی](README.fa.md)
 
-A Windows VPN client with **per-app routing**: you pick which apps go through the VPN, and everything else keeps using your normal internet. In English and Persian.
+</div>
 
 ![Bridge dashboard](docs/dashboard.png)
 
 ## Download
 
-Get the latest installer from [Releases](https://github.com/m4hdisa/Bridge-app/releases/latest) (`Bridge.Setup.x.y.z.exe`, Windows 10/11, x64). Install over an older version to update; your servers and settings are kept. After that, Bridge updates itself: it shows **Install and restart** when a new version is out.
+| | Platform | Get it | Notes |
+|---|---|---|---|
+| **Windows** | Windows 10 / 11, x64 | [**Download Bridge for Windows**](https://github.com/m4hdisa/Bridge-app/releases/latest) | `Bridge.Setup.x.y.z.exe`. Updates itself after that. |
+| **Android** | Android 7+ | [**Download Bridge for Android**](https://github.com/m4hdisa/Bridge-Android/releases/latest) | `arm64-v8a` fits almost every phone. [Source](https://github.com/m4hdisa/Bridge-Android) |
 
-**Android:** [Bridge for Android](https://github.com/m4hdisa/Bridge-Android) (its [releases](https://github.com/m4hdisa/Bridge-Android/releases), also posted here as `android-v…`), with Free WARP, Xray configs and a dashboard with a map. `arm64-v8a` is for almost every phone.
+Install over an older version to update; your servers and settings are kept. After that, Bridge shows **Install and restart** when a new version is out.
 
-Per-App and Full VPN modes need administrator rights. Bridge offers a "Restart as admin" button when needed.
+Per-App and Full VPN modes need administrator rights. Bridge offers a **Restart as admin** button when needed.
 
-## Features
+## At a glance
+
+> [!TIP]
+> **Free, and in 12 countries.** Free WARP needs no config, no subscription and no account. Pick a **location**: Germany, Netherlands, United Kingdom, France, Sweden, Finland, Switzerland, Austria, Canada, United States, Japan or Singapore, and Bridge connects you there for free.
+
+<p align="center"><img src="docs/warp-locations.png" width="760" alt="Free WARP locations"></p>
+
+- **Free WARP:** Cloudflare WARP with no config, no subscription and no account to make. [More below](#free-warp-no-config-needed).
+- **Free WARP in 12 countries:** pick a country and leave from outside Iran, so sites that refuse Iranian users open. [More below](#free-warp--psiphon-an-exit-outside-iran).
+- **Per-App routing:** only the apps you choose use the VPN. With the Per-App driver there is no VPN adapter at all, so connecting or switching servers never interrupts a game.
+- **Your own servers:** VLESS, VMess, Trojan, Shadowsocks, Hysteria2 and TUIC, on [sing-box](https://github.com/SagerNet/sing-box) or [Xray-core](https://github.com/XTLS/Xray-core), with subscriptions.
+- **English and Persian**, right to left in Persian.
+
+---
+
+## Free WARP: no config needed
+
+> [!TIP]
+> **No server? Start here.** Open **Servers**, find the **Free WARP** card, press **Use**, then **Connect** on the Dashboard. That's all.
+
+Bridge connects to **Cloudflare WARP** through the [Aether](https://github.com/CluvexStudio/Aether) core. Each time you connect, it **tries several ways through your network at once** and keeps the fastest one that works. The first connect can take up to a minute; a saved config connects in seconds. Sites see a Cloudflare address, and a few of them ask for a captcha.
+
+### Location
+
+**Free WARP isn't stuck in one place.** Choose where your traffic leaves from on the Free WARP card:
+
+| Location | What it does | Speed |
+|---|---|---|
+| **Fastest** *(default)* | Every fast way at once, keeps the first that works. The exit is usually registered in Iran: **filtering is bypassed**, but sites that block Iranian users may refuse. | Fastest |
+| **Iran** | WARP only, the same as Fastest. | Fastest |
+| **Any country** | **WARP + Psiphon**, with whatever exit Psiphon has. | Slower |
+| **A country** (12 to choose from) | **WARP + Psiphon** with an exit in that country. | Slower |
+
+### The ways Bridge tries
+
+| Way | Runs over | Good for |
+|---|---|---|
+| **MASQUE over HTTP/3** | UDP (QUIC) | The fastest. Some networks block UDP, often Irancell. |
+| **MASQUE over HTTP/2** | TCP | Networks that block QUIC / UDP. |
+| **HTTP/2 + fragment** | TCP, split TLS handshake | Networks that reset the handshake, some home internet. |
+| **HTTP/2 over IPv6** | TCP over IPv6 | Hamrah-e Aval (MCI), which filters Cloudflare's IPv4 addresses. |
+| **Gool** / **MASQUE in MASQUE** | Two hops | Tried by *Find configs*. Sometimes gets a foreign exit, but from Iran usually not. Slow. |
+| **WireGuard** | UDP | Classic WARP. Usually blocked in Iran, so Bridge doesn't try it on its own. |
+
+### Saved configs and sharing
+
+- **Find configs** tests every way on *your* network, looks for several gateways, measures each one's speed (about 10 MB each) and saves them fastest first. **Connecting to a saved config skips the search and takes seconds.**
+- **Share with someone** (the **⋯** menu on the card) copies a link with a WARP account of its own. A friend who can't reach Cloudflare's sign-up copies it and chooses **Add servers → Links from clipboard**.
+- **Can't make a WARP account?** When Cloudflare's sign-up is blocked, Bridge tries again with a TLS fragment, then through one of your own servers.
+
+### When the network blocks WARP
+
+**Bridge reconnects WARP by itself.** After two failed health checks in a row (about 40 s), if your own internet still works, Bridge opens a new tunnel. When that keeps failing it waits longer before each next try: **1, 2, 5, then 10 minutes**, so it doesn't hammer the network.
+
+> [!NOTE]
+> Some days the filtering lets WARP's handshake through and then drops its traffic. No setting fixes that on Bridge's side. Try another network (a mobile hotspot, for example), use **Find configs** again later, or use a server of your own.
+
+### Your own WARP+ key
+
+Have a **WARP+** subscription? Press the **key icon** on the Free WARP card and paste the key from the 1.1.1.1 app (**Menu → Account → Key**). It goes only to Cloudflare; Bridge doesn't keep it. One key works on up to five devices. WARP+ can be faster, but it **doesn't make WARP harder to block**.
+
+---
+
+## Free WARP + Psiphon: an exit outside Iran
+
+> [!IMPORTANT]
+> **From Iran, WARP usually exits in Iran, even with two hops.** To leave from another country, choose a **country** (or **Any country**) under **Location** on the Free WARP card.
+
+Bridge runs **[Psiphon](https://github.com/Psiphon-Labs/psiphon-tunnel-core) inside WARP**: WARP gets through the filtering, and Psiphon carries your traffic out of another country. Sites that refuse Iranian users open.
+
+| | What to expect |
+|---|---|
+| **Countries** | Germany, Netherlands, United Kingdom, France, Sweden, Finland, Switzerland, Austria, Canada, United States, Japan, Singapore, or **Any country**. Psiphon decides which it really has at any time. |
+| **Connecting** | Up to **a minute and a half** longer than WARP alone. |
+| **Speed** | Slower than WARP alone. |
+| **Calls and games** | Ones that use **UDP may not work**. |
+| **If Psiphon can't connect** | Bridge **connects with Fastest instead**, so you are never left offline. |
+| **Privacy** | Your traffic passes through the Psiphon network. |
+
+Bridge runs the official, unmodified `psiphon-tunnel-core.exe` from the Aether release. Bridge is **not affiliated with Psiphon Inc.** or with Cloudflare.
+
+---
+
+## All features
+
+<details open>
+<summary><b>Connecting</b></summary>
 
 - **Protocols:** VLESS (Reality, XTLS Vision, xhttp, VLESS Encryption), VMess, Trojan, Shadowsocks, Hysteria2, TUIC.
 - **Two cores:** [sing-box](https://github.com/SagerNet/sing-box) runs everything it supports, and [Xray-core](https://github.com/XTLS/Xray-core) takes over the configs sing-box can't run (xhttp, VLESS Encryption, HTTP header over TCP). Bridge picks the core automatically, and you can change it per server.
-- **Free WARP server:** no config needed. Bridge connects to Cloudflare WARP through the [Aether](https://github.com/CluvexStudio/Aether) core, trying several methods at once (MASQUE over HTTP/3 or HTTP/2, TLS fragment, IPv6, and with two hops Gool and MASQUE in MASQUE). A single tunnel from Iran usually gets an exit in Iran. Choose **Auto: fastest**, or **Auto: exit outside Iran**, which waits for the slower ways with two hops. It creates the WARP account through one of your own servers when Cloudflare's WARP service is blocked. **Find configs** tests every method, looks for several gateways and measures each one's speed, so later connects take seconds. **Share with someone** copies a link with a WARP account of its own, so a friend who can't reach Cloudflare's sign-up service can still connect: they copy it and choose Add servers, Links from clipboard.
-- **WARP + Psiphon for an exit outside Iran:** from Iran, WARP usually exits in Iran even with two hops. Choose **WARP + Psiphon** as the connection method on the Free WARP card to carry Psiphon inside WARP and leave from another country, which you can choose next to it. It is slower, takes longer to connect, and calls and games that use UDP may not work.
-- **Your own WARP+ key:** if you have a WARP+ subscription, press the key icon on the Free WARP card and enter the key from the 1.1.1.1 app. It goes only to Cloudflare and Bridge doesn't keep it. WARP+ can be faster, but it doesn't make WARP harder to block.
-- **More kinds of subscription:** besides share links, Bridge reads whole Xray, sing-box and Clash config files in JSON, keeping fragment settings. For a [BPB Panel](https://github.com/bia-pain-bache/BPB-Worker-Panel), you can add any of its subscription links or just the panel's own address. WireGuard-only subscriptions aren't imported.
-- **Free public configs (off until you turn them on):** Add servers, Free public configs downloads [a list rebuilt and tested every day](https://github.com/m4hdisa/Bridge-configs) and other public lists from GitHub, tests about 400 configs on your own network and keeps up to 8, fastest first, that really carry HTTPS, leave outside Iran and answer steadily. **Nobody knows who runs these servers.** They can see your IP address and which sites you open, so use them to get online and for ordinary browsing, not for logins or anything sensitive. Auto only uses them if you have no server of your own. Configs behind Cloudflare come from [a second daily list](https://github.com/m4hdisa/Bridge-configs) moved onto a Cloudflare address that answers from Iran, an idea from [patterniha/Free-Configs](https://github.com/patterniha/Free-Configs). Lists: [barry-far](https://github.com/barry-far/V2ray-Config), [MatinGhanbari](https://github.com/MatinGhanbari/v2ray-configs), [Danialsamadi](https://github.com/Danialsamadi/v2go), [Rayan-Config](https://github.com/Rayan-Config/C-Sub), [TGParse](https://github.com/Surfboardv2ray/TGParse), [hamedcode](https://github.com/hamedcode/port-based-v2ray-configs), [nyeinkokoaung404](https://github.com/nyeinkokoaung404/V2ray-Configs), [V2RayAggregator](https://github.com/mahdibland/V2RayAggregator).
 - **Four connection modes:**
   - **Per-App**: only the apps you choose use the VPN. With the optional Per-App driver (one click on the Apps page) it works like Proxifier: no VPN adapter, so connecting, disconnecting or switching servers never interrupts other apps, such as games.
   - **Full VPN**: the whole system goes through the VPN.
   - **System Proxy**: sets the Windows proxy.
   - **Proxy only**: a local SOCKS5/HTTP proxy on `127.0.0.1:2080`, with no system changes.
 - **Switching servers without reconnecting:** servers that answered their last test are kept ready, so picking another one while connected moves the VPN at once.
-- **App rules:** set each app to VPN, Direct, Other VPN (handed to another VPN tool already running, such as a game booster) or Block. Changes apply instantly, without reconnecting.
-- **Subscriptions:** shows traffic left, days left and config count, and updates automatically. When a panel doesn't send usage headers, Bridge reads usage from the config names.
-- **Works next to other VPN tools:** the defaults suit a PC with no other VPN or game tool open. When Bridge detects one (WARP, game VPNs such as EZConnect), it keeps its own traffic out of their way, and one click on the Dashboard switches to settings compatible with them.
-- **Iranian sites go direct** (`.ir` and the Iran geoip/geosite lists).
 - **Auto server:** pings every server in the background. **Auto (best ping)** connects to the fastest one and moves to another if it stops responding.
-- **Tools:** a speed test that also shows how much the VPN adapter costs, and an MTU finder for your line. The speed test contacts Cloudflare (speed.cloudflare.com) only when you start it.
+- **Iranian sites go direct** (`.ir` and the Iran geoip/geosite lists).
+
+</details>
+
+<details open>
+<summary><b>Apps and sites</b></summary>
+
+- **App rules:** set each app to VPN, Direct, Other VPN (handed to another VPN tool already running, such as a game booster) or Block. Changes apply instantly, without reconnecting.
+- **Sites on the VPN in Per-App:** add a site such as `youtube.com` and it goes through the VPN from any app.
+- **Works next to other VPN tools:** when Bridge detects one (WARP, game VPNs such as EZConnect), it keeps its own traffic out of their way, and one click on the Dashboard switches to settings compatible with them.
+
+</details>
+
+<details>
+<summary><b>Servers and subscriptions</b></summary>
+
+- **More kinds of subscription:** besides share links, Bridge reads whole Xray, sing-box and Clash config files in JSON, keeping fragment settings. For a [BPB Panel](https://github.com/bia-pain-bache/BPB-Worker-Panel), you can add any of its subscription links or just the panel's own address. WireGuard-only subscriptions aren't imported.
+- **Subscriptions:** shows traffic left, days left and config count, and updates automatically. When a panel doesn't send usage headers, Bridge reads usage from the config names.
+- **Free public configs (off until you turn them on):** Add servers, Free public configs downloads [a list rebuilt and tested every day](https://github.com/m4hdisa/Bridge-configs) and other public lists from GitHub, tests about 400 configs on your own network and keeps up to 8, fastest first, that really carry HTTPS, leave outside Iran and answer steadily. **Nobody knows who runs these servers.** They can see your IP address and which sites you open, so use them to get online and for ordinary browsing, not for logins or anything sensitive. Auto only uses them if you have no server of your own. Configs behind Cloudflare come from [a second daily list](https://github.com/m4hdisa/Bridge-configs) moved onto a Cloudflare address that answers from Iran, an idea from [patterniha/Free-Configs](https://github.com/patterniha/Free-Configs). Lists: [barry-far](https://github.com/barry-far/V2ray-Config), [MatinGhanbari](https://github.com/MatinGhanbari/v2ray-configs), [Danialsamadi](https://github.com/Danialsamadi/v2go), [Rayan-Config](https://github.com/Rayan-Config/C-Sub), [TGParse](https://github.com/Surfboardv2ray/TGParse), [hamedcode](https://github.com/hamedcode/port-based-v2ray-configs), [nyeinkokoaung404](https://github.com/nyeinkokoaung404/V2ray-Configs), [V2RayAggregator](https://github.com/mahdibland/V2RayAggregator).
+
+</details>
+
+<details>
+<summary><b>Status, tools and the rest</b></summary>
+
 - **Live status:** what Bridge is doing while it connects, real latency tests, health charts for the VPN and the direct internet, the VPN exit location with its flag, live speed and per-app traffic.
+- **Tools:** a speed test that also shows how much the VPN adapter costs, and an MTU finder for your line. The speed test contacts Cloudflare (speed.cloudflare.com) only when you start it.
 - **Discord activity:** shows your connection (server, mode, exit country with its flag) on your Discord profile. Your IP address is never shown. Can be turned off in Settings.
 - **English and Persian:** the whole interface, right to left in Persian.
 - **Updates:** Bridge checks this repository's releases and installs a new version in one click.
+
+</details>
 
 | Servers | Apps |
 |---|---|
@@ -70,7 +188,7 @@ npm run selftest
 
 ## Third-party software
 
-The installer bundles these programs. They are downloaded at build time and are not part of this repository:
+The installer bundles these programs. They are downloaded at build time, checked against pinned SHA-256 hashes, and are not part of this repository:
 
 - [sing-box](https://github.com/SagerNet/sing-box), GPL-3.0-or-later. Source: https://github.com/SagerNet/sing-box
 - [Xray-core](https://github.com/XTLS/Xray-core), MPL-2.0. Source: https://github.com/XTLS/Xray-core
