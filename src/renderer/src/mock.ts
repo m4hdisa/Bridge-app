@@ -1,6 +1,6 @@
 // Fake backend so the UI can run in a normal browser (npm run dev:ui).
 // Nothing here touches the network or the system.
-import type { AppState, BridgeApi, CoreStatus, LogLine, SpeedTestStatus, TrafficStats, UpdateStatus } from '../../shared/types'
+import type { AppState, BridgeApi, CoreStatus, LogLine, SpeedTestStatus, TrafficStats, UpdateStatus, WarpDiagnosis, WarpNameResult } from '../../shared/types'
 
 type Listener<T> = (v: T) => void
 
@@ -55,6 +55,12 @@ export function createMockBridge(): BridgeApi {
   let speedAborted = false
   let perAppDriver = false
   const speedListeners = new Set<Listener<SpeedTestStatus>>()
+  const diagListeners = new Set<Listener<WarpDiagnosis>>()
+  let diagStopped = false
+  let lastDiag: WarpDiagnosis | undefined
+  let warpName = 'chatgpt.com'
+  let warpChosen = false
+  let warpWorking: string[] = ['chatgpt.com', 'openai.com']
 
   const emitState = () => listeners.state.forEach((l) => l(structuredClone(state)))
   const setStatus = (s: CoreStatus) => {
@@ -118,6 +124,119 @@ export function createMockBridge(): BridgeApi {
       emitState()
       return 4
     },
+    diagnoseWarp: async (only) => {
+      diagStopped = false
+      const list = only?.length ? only : ['www.cloudflare.com', 'chatgpt.com', 'openai.com', 'stackoverflow.com', 'claude.ai', 'www.perplexity.ai', 'medium.com', 'www.coursera.org', 'www.indeed.com', 'hcaptcha.com', 'www.zendesk.com', 'www.fiverr.com', 'unpkg.com']
+      // How each name fares on the pretend network: a few are cut the way Iran's firewall does.
+      const fate = (n: string): WarpNameResult['state'] => (n === 'www.cloudflare.com' || n === 'claude.ai' || n === 'medium.com' ? 'cut' : n === 'unpkg.com' ? 'no-tunnel' : 'works')
+      const d: WarpDiagnosis = {
+        running: true,
+        startedAt: Date.now(),
+        checks: only?.length ? [] : (['internet', 'address', 'udp'] as const).map((id) => ({ id, state: 'waiting' })),
+        names: list.map((name) => ({ name, state: 'waiting' })),
+        current: warpName
+      }
+      const emit = () => {
+        lastDiag = structuredClone(d)
+        diagListeners.forEach((l) => l(structuredClone(d)))
+      }
+      emit()
+      for (const c of d.checks) {
+        c.state = 'running'
+        emit()
+        await wait(500)
+        Object.assign(c, c.id === 'udp' ? { state: 'fail' } : { state: 'ok', ms: c.id === 'internet' ? 120 : 95 })
+        emit()
+      }
+      for (let i = 0; i < d.names.length && !diagStopped; i += 4) {
+        const batch = d.names.slice(i, i + 4)
+        for (const n of batch) n.state = 'running'
+        emit()
+        for (let p = 1; p <= 6 && !diagStopped; p++) {
+          await wait(300)
+          for (const n of batch) {
+            const f = fate(n.name)
+            if (f === 'no-tunnel') continue
+            n.readyMs = 2400 + n.name.length * 120
+            n.probes = p
+            n.okProbes = f === 'cut' ? Math.min(p, 2) : p
+          }
+          emit()
+        }
+        for (const n of batch) {
+          n.state = diagStopped ? 'waiting' : fate(n.name)
+          if (n.state === 'cut') n.cutAfterS = 10
+        }
+        emit()
+      }
+      const works = d.names.filter((n) => n.state === 'works').map((n) => n.name)
+      if (works.length) warpWorking = [...works, ...warpWorking.filter((n) => !d.names.some((x) => x.name === n))]
+      if (!warpChosen && works.length && !only?.length) warpName = works[0]
+      d.current = warpName
+      d.running = false
+      d.finishedAt = Date.now()
+      if (diagStopped) d.error = 'Stopped'
+      emit()
+      return structuredClone(d)
+    },
+    stopWarpDiagnosis: async () => {
+      diagStopped = true
+    },
+    getWarpNames: async () => ({ current: warpName, chosen: warpChosen, last: lastDiag, working: warpWorking }),
+    setWarpName: async (name) => {
+      warpChosen = !!name
+      warpName = name || warpWorking[0] || 'chatgpt.com'
+      return { current: warpName, chosen: warpChosen, last: lastDiag, working: warpWorking }
+    },
+    findWarpNames: async (extra) => {
+      diagStopped = false
+      const pool = [...(extra ?? []), 'chatgpt.com', 'openai.com', 'stackoverflow.com', 'claude.ai', 'www.perplexity.ai', 'medium.com', 'superuser.com', 'serverfault.com', 'askubuntu.com', 'www.shopify.com', 'discord.com', 'www.quora.com', 'sora.com', 'poe.com']
+      // The pretend firewall: resets some names at the TLS check, cuts others in the tunnel.
+      const reset = ['www.shopify.com', 'discord.com', 'www.quora.com']
+      const cut = ['claude.ai', 'medium.com', 'poe.com']
+      const d: WarpDiagnosis = { running: true, startedAt: Date.now(), checks: [{ id: 'internet', state: 'ok', ms: 120 }], names: [], current: warpName, finder: { total: pool.length, checked: 0, passed: 0 } }
+      const emit = () => {
+        lastDiag = structuredClone(d)
+        diagListeners.forEach((l) => l(structuredClone(d)))
+      }
+      for (const name of pool) {
+        if (diagStopped) break
+        await wait(120)
+        d.finder!.checked++
+        if (!reset.includes(name)) {
+          d.finder!.passed++
+          d.names.push({ name, state: 'waiting' })
+        }
+        emit()
+      }
+      for (let i = 0; i < d.names.length && !diagStopped; i += 4) {
+        const batch = d.names.slice(i, i + 4)
+        for (const n of batch) n.state = 'running'
+        for (let p = 1; p <= 4 && !diagStopped; p++) {
+          await wait(300)
+          for (const n of batch) Object.assign(n, { readyMs: 2000 + n.name.length * 100, probes: p, okProbes: cut.includes(n.name) ? Math.min(p, 1) : p })
+          emit()
+        }
+        for (const n of batch) {
+          n.state = diagStopped ? 'waiting' : cut.includes(n.name) ? 'cut' : 'works'
+          if (n.state === 'cut') n.cutAfterS = 5
+        }
+        emit()
+      }
+      const works = d.names.filter((n) => n.state === 'works').map((n) => n.name)
+      const tested = d.names.filter((n) => n.state !== 'waiting').map((n) => n.name)
+      warpWorking = [...works, ...warpWorking.filter((n) => !tested.includes(n))]
+      if (!warpChosen && works.length) warpName = works[0]
+      Object.assign(d, { current: warpName, running: false, finishedAt: Date.now(), error: diagStopped ? 'Stopped' : undefined })
+      emit()
+      return structuredClone(d)
+    },
+    forgetWarpName: async (name) => {
+      warpWorking = warpWorking.filter((n) => n !== name)
+      if (warpName === name) [warpName, warpChosen] = [warpWorking[0] ?? 'chatgpt.com', false]
+      return { current: warpName, chosen: warpChosen, last: lastDiag, working: warpWorking }
+    },
+    onWarpDiagnosis: sub(diagListeners),
     shareWarp: async (id) => {
       await new Promise((r) => setTimeout(r, 1500))
       const link = `bridge://warp?m=${state.servers.find((s) => s.id === id)?.warp?.method}&a=preview`

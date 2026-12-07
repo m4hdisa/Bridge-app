@@ -374,23 +374,26 @@ function ControlSection({ label, action, children }: { label: string; action?: R
 /** The apps that use the VPN in Per-App mode: their icons, names, and a way to add more. */
 function VpnAppsCard({ rules, onAdd }: { rules: AppRule[]; onAdd: () => void }) {
   const apps = rules.filter((r) => r.enabled && r.action === 'proxy')
-  const shown = apps.slice(0, 5)
+  // Three icons at most, each on its own disc so overlapping ones stay readable; the rest is a count.
+  const shown = apps.slice(0, 3)
   const extra = apps.length - shown.length
   return (
-    <div className="bg-card/70 flex w-full items-center gap-4 rounded-xl border px-4 py-3 text-start">
+    <div className="bg-card/70 flex w-full items-center gap-3 rounded-xl border px-3.5 py-3 text-start">
       <div className="flex shrink-0 items-center -space-x-2.5">
         {shown.map((a) => (
-          <AppIcon key={a.id} src={a.icon} className="ring-card size-9 rounded-lg ring-2" />
+          <span key={a.id} className="bg-muted ring-card grid size-8 place-items-center rounded-full ring-2">
+            <AppIcon src={a.icon} className="size-5" />
+          </span>
         ))}
-        {extra > 0 && <span className="bg-muted ring-card text-muted-foreground flex size-9 items-center justify-center rounded-lg text-xs font-medium ring-2">+{extra}</span>}
+        {extra > 0 && <span className="bg-muted ring-card text-muted-foreground grid size-8 place-items-center rounded-full text-xs font-medium tabular-nums ring-2">+{extra}</span>}
         {!apps.length && (
-          <span className="text-muted-foreground flex size-9 items-center justify-center rounded-lg border border-dashed">
+          <span className="text-muted-foreground flex size-9 items-center justify-center rounded-full border border-dashed">
             <AppWindow className="size-4" />
           </span>
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium">{apps.length ? t(apps.length > 1 ? '{n} apps on VPN' : '{n} app on VPN', { n: apps.length }) : t('No apps on VPN yet')}</div>
+        <div className="truncate text-sm font-medium">{apps.length ? t(apps.length > 1 ? '{n} apps on VPN' : '{n} app on VPN', { n: apps.length }) : t('No apps on VPN yet')}</div>
         <div className="text-muted-foreground truncate text-xs">{apps.length ? apps.map((a) => a.name.replace(/\.exe$/i, '')).join(', ') : t('Everything uses your normal internet')}</div>
       </div>
       <Button size="sm" variant={apps.length ? 'secondary' : 'default'} onClick={onAdd}>

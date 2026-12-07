@@ -18,8 +18,9 @@
 [![Android](https://img.shields.io/github/v/release/m4hdisa/Bridge-Android?label=Android&logo=android&color=16a34a)](https://github.com/m4hdisa/Bridge-Android/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/m4hdisa/Bridge-app/total?label=downloads&color=64748b)](https://github.com/m4hdisa/Bridge-app/releases)
 [![License](https://img.shields.io/github/license/m4hdisa/Bridge-app?color=64748b)](LICENSE)
+[![Telegram](https://img.shields.io/badge/Telegram-Bridge__solution-229ED9?logo=telegram&logoColor=white)](https://t.me/Bridge_solution)
 
-[English](README.md) · **فارسی**
+[English](README.md) · **فارسی** · خبرها و آپدیت‌ها: [**t.me/Bridge_solution**](https://t.me/Bridge_solution)
 
 </div>
 
@@ -90,7 +91,12 @@ Bridge با هسته‌ی [Aether](https://github.com/CluvexStudio/Aether) به 
 
 **Bridge خودش WARP را دوباره وصل می‌کند.** اگر دو بار پشت سر هم بررسی سلامت شکست بخورد (حدود ۴۰ ثانیه) و اینترنت خودتان هنوز کار کند، Bridge تونل تازه‌ای باز می‌کند. اگر باز هم نشد، قبل از هر تلاش بعدی بیشتر صبر می‌کند: **۱، ۲، ۵ و بعد ۱۰ دقیقه**، تا به شبکه فشار نیاورد.
 
-> **توجه:** بعضی روزها فیلترینگ اجازه می‌دهد handshake WARP انجام شود و بعد ترافیکش را دور می‌ریزد. هیچ تنظیمی در Bridge این را درست نمی‌کند. شبکه‌ی دیگری را امتحان کنید (مثلاً هات‌اسپات موبایل)، بعداً دوباره **Find configs** را بزنید، یا از سرور خودتان استفاده کنید.
+**اسم سرور (SNI).** فیلترینگ ایران می‌گذارد تونل WARP وصل شود و بعد قطعش می‌کند، اگر تونل اسم سروری نشان بدهد که فیلترینگ یادش گرفته، مثل `www.cloudflare.com` که پیش‌فرض Aether است. Bridge به جای آن `chatgpt.com` نشان می‌دهد و وقتی فیلترینگ اسم فعلی را یاد بگیرد، خودش سراغ اسم تمیز بعدی می‌رود.
+
+- **تست شبکه** (آیکون گوشی پزشکی روی کارت WARP رایگان) نشان می‌دهد WARP روی شبکه‌ی شما کجا بسته است و کدام اسم‌ها رد می‌شوند. می‌توانید اسم دلخواه خودتان را هم بنویسید، تستش کنید یا مستقیم از آن استفاده کنید.
+- **یابنده‌ی SNI** (صفحه‌ی Tools) ده‌ها اسم را روی شبکه‌ی شما بررسی می‌کند و اسم‌های تمیز را نگه می‌دارد؛ WARP رایگان اول از همین‌ها استفاده می‌کند.
+
+> **توجه:** اگر هیچ اسمی رد نشد، فیلترینگ خود WARP را بسته است. شبکه‌ی دیگری را امتحان کنید (مثلاً هات‌اسپات موبایل)، یک کشور از طریق Psiphon، یا سرور خودتان.
 
 ### کلید WARP+ خودتان
 

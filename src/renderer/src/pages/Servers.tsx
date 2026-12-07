@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react'
-import { Check, ChevronRight, ClipboardPaste, Cloud, Copy, Ellipsis, FileText, Globe, KeyRound, Link2, LoaderCircle, Plus, RefreshCw, Repeat, Server as ServerIcon, Share2, Trash2, TriangleAlert, Zap } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, ClipboardPaste, Cloud, Copy, Ellipsis, FileText, Gift, Globe, KeyRound, Link2, LoaderCircle, Plus, RefreshCw, Repeat, Server as ServerIcon, Share2, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
 import { PSIPHON_REGIONS, WARP_METHODS, type AppState, type ImportResult, type ServerProfile, type Subscription } from '../../../shared/types'
 import { api, type PageProps } from '../App'
 import { ago, bytes } from '../format'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
-import { CloudflareMark, countryName, EmptyState, FASTEST, Flag, LatencyPill, PageHeader, RoundFlag, WarpMark, warpLocation, warpUsesPsiphon } from '@/components/common'
+import { CloudflareMark, countryName, EmptyState, FASTEST, Flag, LatencyPill, PageHeader, RoundFlag, warpLocation, warpUsesPsiphon } from '@/components/common'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -16,6 +16,7 @@ import { Label } from '@/components/ui/label'
 import { Alert, AlertDescription, Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/misc'
 import { Progress } from '@/components/ui/progress'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { WarpTestButton } from '@/components/WarpTest'
 
 const DAY = 86400_000
 
@@ -23,11 +24,66 @@ function importMessage(r: ImportResult): string {
   return r.errors.length ? t('{added} added · {skipped} not supported', { added: r.added, skipped: r.errors.length }) : t(r.added === 1 ? '{n} server added' : '{n} servers added', { n: r.added })
 }
 
+/** Whether a card on this page is folded down to its title, remembered per card between visits. */
+function useFolded(id: string): [boolean, () => void] {
+  const key = `bridge.folded.${id}`
+  const [folded, setFolded] = useState(() => localStorage.getItem(key) === '1')
+  const toggle = () =>
+    setFolded((v) => {
+      localStorage.setItem(key, v ? '0' : '1')
+      return !v
+    })
+  return [folded, toggle]
+}
+
+/** The arrow at the end of a card's header that folds the card. */
+function FoldButton({ folded, onToggle }: { folded: boolean; onToggle: () => void }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-expanded={!folded} aria-label={folded ? t('Expand') : t('Collapse')} onClick={onToggle}>
+          <ChevronDown className={cn('transition-transform', folded && '-rotate-90 rtl:rotate-90')} />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{folded ? t('Expand') : t('Collapse')}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** A card title that folds the card when clicked, like its arrow. */
+const foldTitle = 'flex cursor-pointer items-center gap-2 select-none'
+/** A folded card is just its header: one row, title and buttons centred on each other. */
+const foldedCard = 'py-3'
+const foldedHeader = 'grid-rows-1 items-center *:data-[slot=card-action]:row-span-1 *:data-[slot=card-action]:self-center'
+
+/** A free way in that isn't on the page: what it is, and a button that adds it. */
+function FreeOption({ icon, title, description, onAdd }: { icon: ReactNode; title: string; description: string; onAdd: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onAdd}
+      className="group hover:border-brand/40 hover:bg-primary/5 flex items-center gap-3 rounded-lg border border-dashed p-3 text-start transition-colors active:scale-[0.99]"
+    >
+      <span className="bg-muted grid size-10 shrink-0 place-items-center rounded-md">{icon}</span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-sm font-medium">{title}</span>
+        <span className="text-muted-foreground text-xs">{description}</span>
+      </span>
+      <span className="text-muted-foreground group-hover:text-foreground flex shrink-0 items-center gap-1 text-xs font-medium">
+        <Plus className="size-3.5" />
+        {t('Add')}
+      </span>
+    </button>
+  )
+}
+
 export function Servers({ state, status, run }: PageProps) {
   const [testing, setTesting] = useState<string>()
   const [pasteOpen, setPasteOpen] = useState(false)
   const [subOpen, setSubOpen] = useState(false)
   const [publicOpen, setPublicOpen] = useState(false)
+  const [manualFolded, foldManual] = useFolded('manual')
+  const [freeFolded, foldFree] = useFolded('free')
 
   const test = async (key: string, ids?: string[]) => {
     setTesting(key)
@@ -126,6 +182,33 @@ export function Servers({ state, status, run }: PageProps) {
           </Card>
         )}
 
+        {/* While no free way is on the page, one card offers them; once one is chosen it becomes its own card and this goes. */}
+        {!warp && !hasPublic && !empty && (
+          <Card className={cn(freeFolded && foldedCard)}>
+            <CardHeader className={cn(freeFolded && foldedHeader)}>
+              <CardTitle className={foldTitle} onClick={foldFree}>
+                <Gift className="text-brand size-4" />
+                {t('Free ways to connect')}
+              </CardTitle>
+              {!freeFolded && <CardDescription>{t('No account or config of your own needed.')}</CardDescription>}
+              <CardAction>
+                <FoldButton folded={freeFolded} onToggle={foldFree} />
+              </CardAction>
+            </CardHeader>
+            {!freeFolded && (
+              <CardContent className="grid gap-2 sm:grid-cols-2">
+                <FreeOption icon={<CloudflareMark className="h-4 w-6" />} title={t('Free WARP')} description={t('Cloudflare’s network. Gets through on most connections.')} onAdd={addWarp} />
+                <FreeOption
+                  icon={<Globe className="text-brand size-5" />}
+                  title={t('Public configs')}
+                  description={t('Free servers shared online, tested on your network.')}
+                  onAdd={() => setPublicOpen(true)}
+                />
+              </CardContent>
+            )}
+          </Card>
+        )}
+
         {warp && (
           <WarpCard
             server={warp}
@@ -138,8 +221,9 @@ export function Servers({ state, status, run }: PageProps) {
           />
         )}
 
-        {state.subscriptions.map((sub) =>
-          sub.public ? (
+        {state.subscriptions
+          .filter((sub) => sub.public)
+          .map((sub) => (
             <PublicCard
               key={sub.id}
               sub={sub}
@@ -151,7 +235,11 @@ export function Servers({ state, status, run }: PageProps) {
               onTest={(ids) => test(sub.id, ids)}
               run={run}
             />
-          ) : (
+          ))}
+
+        {state.subscriptions
+          .filter((sub) => !sub.public)
+          .map((sub) => (
             <SubscriptionCard
               key={sub.id}
               sub={sub}
@@ -162,26 +250,30 @@ export function Servers({ state, status, run }: PageProps) {
               onTest={(ids) => test(sub.id, ids)}
               run={run}
             />
-          )
-        )}
+          ))}
 
         {manual.length > 0 && (
-          <Card>
-            <CardHeader>
-              <CardTitle>{t('Manual configs')}</CardTitle>
-              <CardDescription>{t('Imported from links.')}</CardDescription>
-              <CardAction>
+          <Card className={cn(manualFolded && foldedCard)}>
+            <CardHeader className={cn(manualFolded && foldedHeader)}>
+              <CardTitle className={foldTitle} onClick={foldManual}>
+                {t('Manual configs')}
+              </CardTitle>
+              {!manualFolded && <CardDescription>{t('Imported from links.')}</CardDescription>}
+              <CardAction className="flex items-center gap-1">
                 <Button variant="ghost" size="sm" disabled={!!testing} onClick={() => test('manual', manual.map((s) => s.id))}>
                   <Zap />
                   {t('Test')}
                 </Button>
+                <FoldButton folded={manualFolded} onToggle={foldManual} />
               </CardAction>
             </CardHeader>
-            <CardContent className="flex flex-col gap-1.5">
-              {manual.map((s) => (
-                <ServerRow key={s.id} server={s} selected={s.id === state.selectedServerId} pinging={state.pinging?.includes(s.id)} run={run} />
-              ))}
-            </CardContent>
+            {!manualFolded && (
+              <CardContent className="flex flex-col gap-1.5">
+                {manual.map((s) => (
+                  <ServerRow key={s.id} server={s} selected={s.id === state.selectedServerId} pinging={state.pinging?.includes(s.id)} run={run} />
+                ))}
+              </CardContent>
+            )}
           </Card>
         )}
       </div>
@@ -213,10 +305,11 @@ function publicStep(status: NonNullable<AppState['publicStatus']>): string {
 function PublicCard(props: { sub: Subscription; servers: ServerProfile[]; selectedId?: string; pinging?: string[]; status: AppState['publicStatus']; testing: boolean; onTest: (ids: string[]) => void; run: PageProps['run'] }) {
   const { sub, servers, selectedId, pinging, status, testing, onTest, run } = props
   const responding = servers.filter((s) => s.latency !== undefined && s.latency >= 0).length
+  const [folded, fold] = useFolded(`public-${sub.id}`)
   return (
-    <Card className={cn(sub.lastError && !status && 'border-destructive/40')}>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
+    <Card className={cn(sub.lastError && !status && 'border-destructive/40', folded && foldedCard)}>
+      <CardHeader className={cn(folded && foldedHeader)}>
+        <CardTitle className={foldTitle} onClick={fold}>
           <Globe className="text-brand size-4" />
           {t('Public configs')}
           <Badge variant="warning">{t('Unknown servers')}</Badge>
@@ -243,16 +336,18 @@ function PublicCard(props: { sub: Subscription; servers: ServerProfile[]; select
             </TooltipTrigger>
             <TooltipContent>{t('Look for new configs')}</TooltipContent>
           </Tooltip>
+          <FoldButton folded={folded} onToggle={fold} />
           <Tooltip>
             <TooltipTrigger asChild>
               <Button variant="ghost" size="icon-sm" disabled={!!status} aria-label={t('Remove public configs')} onClick={() => run(() => api.removeSubscription(sub.id), () => t('Public configs removed'))}>
-                <Trash2 />
+                <X />
               </Button>
             </TooltipTrigger>
             <TooltipContent>{t('Remove public configs')}</TooltipContent>
           </Tooltip>
         </CardAction>
       </CardHeader>
+      {!folded && (
       <CardContent className="flex flex-col gap-3">
         <Alert>
           <TriangleAlert />
@@ -278,6 +373,7 @@ function PublicCard(props: { sub: Subscription; servers: ServerProfile[]; select
           </div>
         )}
       </CardContent>
+      )}
     </Card>
   )
 }
@@ -331,15 +427,16 @@ function SubscriptionCard(props: {
   const expired = daysLeft !== undefined && daysLeft <= 0
   const responding = servers.filter((s) => s.latency !== undefined && s.latency >= 0).length
   const tested = servers.some((s) => s.latency !== undefined)
+  const [folded, fold] = useFolded(`sub-${sub.id}`)
 
   return (
-    <Card className={cn((sub.lastError || expired) && 'border-destructive/40')}>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
+    <Card className={cn((sub.lastError || expired) && 'border-destructive/40', folded && foldedCard)}>
+      <CardHeader className={cn(folded && foldedHeader)}>
+        <CardTitle className={foldTitle} onClick={fold}>
           <Link2 className="text-brand size-4" />
           {sub.name || t('Subscription')}
         </CardTitle>
-        <CardDescription className="truncate font-mono text-xs">{sub.url}</CardDescription>
+        {!folded && <CardDescription className="truncate font-mono text-xs">{sub.url}</CardDescription>}
         <CardAction className="flex items-center gap-1">
           <Tooltip>
             <TooltipTrigger asChild>
@@ -384,9 +481,11 @@ function SubscriptionCard(props: {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          <FoldButton folded={folded} onToggle={fold} />
         </CardAction>
       </CardHeader>
 
+      {!folded && (
       <CardContent className="flex flex-col gap-4">
         <div className="bg-muted/20 grid grid-cols-2 overflow-hidden rounded-lg border md:grid-cols-4">
           <Tile label={t('Traffic')} className="border-b md:border-b-0">
@@ -461,6 +560,7 @@ function SubscriptionCard(props: {
           </Collapsible>
         )}
       </CardContent>
+      )}
     </Card>
   )
 }
@@ -594,6 +694,7 @@ function WarpCard({
   // (Settings.warpPsiphon). Picking one also puts Free WARP in use, unless one of its saved configs already is.
   const location = warpLocation(psiphon)
   const inUse = selected || configs.some((c) => c.id === selectedId)
+  const [folded, fold] = useFolded('warp')
   const locate = (v: string) =>
     run(async () => {
       await api.updateSettings({ warpPsiphon: v })
@@ -614,16 +715,20 @@ function WarpCard({
     ? `${t('WARP from Iran usually exits in Iran, even with two hops. Psiphon, carried inside WARP, leaves from another country, so sites that refuse Iranian users open. It is slower, connecting takes up to a minute and a half longer, and calls and games that use UDP may not work. The traffic passes through the Psiphon network.')} ${t("If Psiphon doesn't connect on your network at the time, Bridge connects with Fastest instead.")}`
     : t('Tries every fast way at once and keeps the fastest that works. The exit is usually registered in Iran: filtering is bypassed, but sites that block Iranian users may refuse.')
   return (
-    <Card className={cn(selected && 'border-brand/50')}>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <WarpMark code={location} />
+    <Card className={cn(selected && 'border-brand/50', folded && foldedCard)}>
+      <CardHeader className={cn(folded && foldedHeader)}>
+        <CardTitle className={foldTitle} onClick={fold}>
+          <CloudflareMark className="h-4 w-6" />
           {t('Free WARP')}
           <Badge variant="success">{plus ? 'WARP+' : t('Free')}</Badge>
+          {/* Folded, the card still says where it leaves from. */}
+          {folded && <RoundFlag code={location} className="size-4" />}
         </CardTitle>
-        <CardDescription>
-          {t('Cloudflare WARP, no config or subscription needed. Bridge finds a way through your network each time you connect, which can take up to a minute; a saved config below connects in seconds. Sites see a Cloudflare address, and some of them ask for a captcha.')}
-        </CardDescription>
+        {!folded && (
+          <CardDescription>
+            {t('No config needed. Connecting can take up to a minute; a saved config connects in seconds.')}
+          </CardDescription>
+        )}
         <CardAction className="flex items-center gap-1">
           {selected ? (
             <Badge variant="primary">
@@ -635,6 +740,25 @@ function WarpCard({
               {t('Use')}
             </Button>
           )}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              {/* A span, so the tooltip still shows while the button is disabled. */}
+              <span>
+                <Button variant="ghost" size="icon-sm" aria-label={configs.length ? t('Find again') : t('Find configs')} disabled={finding || connected} onClick={find}>
+                  <RefreshCw className={cn(finding && 'animate-spin')} />
+                </Button>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-72">
+              <div className="font-medium">{finding ? t('Finding… (up to 4 min)') : configs.length ? t('Find again') : t('Find configs')}</div>
+              <div>
+                {connected
+                  ? t('Disconnect to find configs: Bridge tests every way on your own network.')
+                  : t('Tests every way through your network, looks for several gateways, measures the speed of each (about 10 MB per config) and saves them fastest first. Connecting to a saved config skips the search, so it takes seconds. Got a link from someone? Copy it, then choose Add servers, Links from clipboard.')}
+              </div>
+            </TooltipContent>
+          </Tooltip>
+          <WarpTestButton connected={connected} run={run} />
           <WarpPlusKey active={plus} run={run} />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -647,15 +771,20 @@ function WarpCard({
                 <Share2 />
                 {sharing ? t('Making a link…') : t('Share with someone')}
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onClick={() => run(() => api.removeServer(s.id), () => t('Free WARP removed'))}>
-                <Trash2 />
-                {t('Remove')}
-              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          <FoldButton folded={folded} onToggle={fold} />
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label={t('Remove Free WARP')} onClick={() => run(() => api.removeServer(s.id), () => t('Free WARP removed'))}>
+                <X />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t('Remove Free WARP')}</TooltipContent>
+          </Tooltip>
         </CardAction>
       </CardHeader>
+      {!folded && (
       <CardContent className="flex flex-col gap-1.5">
         <div className="text-sm font-medium">{t('Location')}</div>
         <div role="radiogroup" aria-label={t('Location')} className="flex flex-col">
@@ -688,30 +817,17 @@ function WarpCard({
         </div>
         <p className="text-muted-foreground text-xs">{hint}</p>
 
-        <div className="mt-3 flex flex-col gap-2 border-t pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-sm font-medium">{t('Saved configs')}</div>
-              <p className="text-muted-foreground text-xs">
-                {connected
-                  ? t('Disconnect to find configs: Bridge tests every way on your own network.')
-                  : t('Tests every way through your network, looks for several gateways, measures the speed of each (about 10 MB per config) and saves them fastest first. Connecting to a saved config skips the search, so it takes seconds. Got a link from someone? Copy it, then choose Add servers, Links from clipboard.')}
-              </p>
-            </div>
-            <Button size="sm" variant="outline" disabled={finding || connected} onClick={find}>
-              <RefreshCw className={cn(finding && 'animate-spin')} />
-              {finding ? t('Finding… (up to 4 min)') : configs.length ? t('Find again') : t('Find configs')}
-            </Button>
+        {/* Found with the refresh icon in the header; the section shows only once there are some. */}
+        {configs.length > 0 && (
+          <div className="mt-3 flex flex-col gap-1 border-t pt-3">
+            <div className="text-sm font-medium">{t('Saved configs')}</div>
+            {configs.map((c) => (
+              <WarpConfigRow key={c.id} server={c} selected={c.id === selectedId} psiphon={psiphon} run={run} />
+            ))}
           </div>
-          {configs.length > 0 && (
-            <div className="flex flex-col gap-1">
-              {configs.map((c) => (
-                <WarpConfigRow key={c.id} server={c} selected={c.id === selectedId} psiphon={psiphon} run={run} />
-              ))}
-            </div>
-          )}
-        </div>
+        )}
       </CardContent>
+      )}
     </Card>
   )
 }

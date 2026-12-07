@@ -3,7 +3,7 @@
 // the server two ways (see SpeedPath), and the difference shows what the VPN adapter costs.
 import { randomBytes } from 'node:crypto'
 import { connect as tcpConnect, type Socket } from 'node:net'
-import { connect as tlsConnect, type TLSSocket } from 'node:tls'
+import { checkServerIdentity, connect as tlsConnect, type TLSSocket } from 'node:tls'
 import { SPEED_TEST_PORTS } from './config'
 import type { SpeedResult } from '../shared/types'
 
@@ -370,6 +370,86 @@ export async function quickSpeed(port: number): Promise<{ downMbps?: number; upM
   }
   const up = await quickPost(port).catch(() => undefined)
   return { downMbps: down && Math.round(down), upMbps: up && Math.round(up) }
+}
+
+/** The same small request without any tunnel: whether this computer's own internet works. Rejects when it doesn't. */
+export function directPing(deadlineMs = 8000): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const t0 = performance.now()
+    const s = tlsConnect({ host: 'www.google.com', port: 443, servername: 'www.google.com', ALPNProtocols: ['http/1.1'] })
+    const timer = setTimeout(() => s.destroy(new Error('timeout')), deadlineMs)
+    s.once('secureConnect', () => s.write('GET /generate_204 HTTP/1.1\r\nHost: www.google.com\r\nUser-Agent: Bridge\r\nConnection: close\r\n\r\n'))
+    s.once('data', (d: Buffer) => {
+      clearTimeout(timer)
+      s.destroy()
+      if (/^HTTP\/1\.[01] 204/.test(d.toString('latin1', 0, 12))) resolve(Math.round(performance.now() - t0))
+      else reject(new Error('unexpected answer'))
+    })
+    s.once('error', (e) => {
+      clearTimeout(timer)
+      reject(e)
+    })
+  })
+}
+
+/** A plain TCP connection: how long it took in ms. Rejects when it doesn't open. */
+export function tcpPing(host: string, port: number, deadlineMs = 5000): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const t0 = performance.now()
+    const s = tcpConnect({ host, port })
+    const timer = setTimeout(() => s.destroy(new Error('timeout')), deadlineMs)
+    s.once('connect', () => {
+      clearTimeout(timer)
+      s.destroy()
+      resolve(Math.round(performance.now() - t0))
+    })
+    s.once('error', (e) => {
+      clearTimeout(timer)
+      reject(e)
+    })
+  })
+}
+
+/**
+ * A TLS handshake with `servername` at `host`: the ms it took when the certificate that came back
+ * is for that name (so the address serves the site, and the firewall let the name through), or
+ * undefined when the handshake was reset, timed out, or got some other site's certificate.
+ */
+export function tlsScreen(host: string, port: number, servername: string, deadlineMs = 5000): Promise<number | undefined> {
+  return new Promise((resolve) => {
+    const t0 = performance.now()
+    const s = tlsConnect({ host, port, servername, ALPNProtocols: ['h2', 'http/1.1'], rejectUnauthorized: false })
+    const done = (ms?: number) => {
+      clearTimeout(timer)
+      s.destroy()
+      resolve(ms)
+    }
+    const timer = setTimeout(() => done(), deadlineMs)
+    s.once('secureConnect', () => {
+      const cert = s.getPeerCertificate()
+      done(cert && checkServerIdentity(servername, cert) === undefined ? Math.round(performance.now() - t0) : undefined)
+    })
+    s.once('error', () => done())
+  })
+}
+
+/** One small HTTPS request through the local SOCKS port: how long it took in ms, or undefined when nothing answered. */
+export async function quickPing(port: number, deadlineMs = 6000): Promise<number | undefined> {
+  const t0 = performance.now()
+  let ok = false
+  await withDeadline(
+    quickSocket(
+      port,
+      'www.google.com',
+      (s) => s.write('GET /generate_204 HTTP/1.1\r\nHost: www.google.com\r\nUser-Agent: Bridge\r\nConnection: close\r\n\r\n'),
+      (d) => {
+        if (/^HTTP\/1\.[01] 204/.test(d.toString('latin1', 0, 12))) ok = true
+      },
+      deadlineMs
+    ),
+    deadlineMs + 2000
+  ).catch(() => undefined)
+  return ok ? Math.round(performance.now() - t0) : undefined
 }
 
 /** Download only, for trying many servers, in Mbps. A server that goes quiet just gives no reading. */

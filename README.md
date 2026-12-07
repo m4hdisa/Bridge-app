@@ -10,8 +10,9 @@
 [![Android](https://img.shields.io/github/v/release/m4hdisa/Bridge-Android?label=Android&logo=android&color=16a34a)](https://github.com/m4hdisa/Bridge-Android/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/m4hdisa/Bridge-app/total?label=downloads&color=64748b)](https://github.com/m4hdisa/Bridge-app/releases)
 [![License](https://img.shields.io/github/license/m4hdisa/Bridge-app?color=64748b)](LICENSE)
+[![Telegram](https://img.shields.io/badge/Telegram-Bridge__solution-229ED9?logo=telegram&logoColor=white)](https://t.me/Bridge_solution)
 
-**English** · [فارسی](README.fa.md)
+**English** · [فارسی](README.fa.md) · News and updates: [**t.me/Bridge_solution**](https://t.me/Bridge_solution)
 
 </div>
 
@@ -82,8 +83,13 @@ Bridge connects to **Cloudflare WARP** through the [Aether](https://github.com/C
 
 **Bridge reconnects WARP by itself.** After two failed health checks in a row (about 40 s), if your own internet still works, Bridge opens a new tunnel. When that keeps failing it waits longer before each next try: **1, 2, 5, then 10 minutes**, so it doesn't hammer the network.
 
+**The server name.** Iran's firewall lets a WARP tunnel connect and then cuts it when the tunnel shows a server name it has learned, such as Aether's `www.cloudflare.com`. Bridge shows `chatgpt.com` instead, and moves on to the next clean name by itself when the firewall learns the one in use.
+
+- **Network test** (the stethoscope on the Free WARP card) shows where WARP is blocked on your network and which names get through. You can also type a name of your own, test it, or use it straight away.
+- **SNI finder** (Tools) checks dozens of names on your network and keeps the clean ones; Free WARP moves through those first.
+
 > [!NOTE]
-> Some days the filtering lets WARP's handshake through and then drops its traffic. No setting fixes that on Bridge's side. Try another network (a mobile hotspot, for example), use **Find configs** again later, or use a server of your own.
+> If no name gets through, the firewall is blocking WARP itself. Try another network (a mobile hotspot, for example), a location through Psiphon, or a server of your own.
 
 ### Your own WARP+ key
 

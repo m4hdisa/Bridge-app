@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { LoaderCircle } from 'lucide-react'
+import { LoaderCircle, Send } from 'lucide-react'
+import { openTelegram } from '@/components/TelegramInvite'
 import type { Settings, UpdateStatus } from '../../../shared/types'
 import { ago } from '../format'
 import { api, type PageProps } from '../App'
@@ -203,6 +204,12 @@ export function SettingsPage({ state, update, run }: PageProps) {
                   {t('Check for updates')}
                 </Button>
               )}
+            </Row>
+            <Row title={t('Telegram channel')} description={t('News, new versions, and new ways through the filtering reach the channel first.')}>
+              <Button variant="outline" size="sm" onClick={openTelegram}>
+                <Send />
+                {t('Join the channel')}
+              </Button>
             </Row>
             <Row
               title={t('Cores')}

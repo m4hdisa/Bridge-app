@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils'
 import { isRtl, setLanguage, t } from './i18n'
 import { BridgeLogo, Flag, StatusDot, WarpMark, warpLocation, type Tone } from '@/components/common'
 import { Toaster } from '@/components/ui/misc'
+import { TelegramInvite } from '@/components/TelegramInvite'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
@@ -323,6 +324,7 @@ export function App() {
         </main>
       </div>
       <Toaster />
+      <TelegramInvite />
     </TooltipProvider>
   )
 }

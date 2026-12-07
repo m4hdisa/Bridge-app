@@ -14,7 +14,7 @@ import { deflateRawSync } from 'node:zlib'
 import { Core } from '../src/main/core'
 import { parseLink } from '../src/main/parser'
 import { DEFAULT_SETTINGS } from '../src/main/store'
-import { GOOL_RETRY_MS, isWarpConfig, MASQUE_SNIS, masqueSni, nextMasqueSni, WARP_STALLED, newWarpConfig, newWarpServer, parseWarpLine, parseWarpShareLink, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpMethods, warpReady, warpServerFromLink, warpShareLink } from '../src/main/warp'
+import { GOOL_RETRY_MS, isHostName, isWarpConfig, MASQUE_SNIS, WARP_SNI_CANDIDATES, masqueSni, nextMasqueSni, WARP_STALLED, newWarpConfig, newWarpServer, parseWarpLine, parseWarpShareLink, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpMethods, warpReady, warpServerFromLink, warpShareLink } from '../src/main/warp'
 
 const root = join(__dirname, '..')
 let failed = 0
@@ -43,7 +43,9 @@ function offline() {
   check(waitForH3({}) && !waitForH3({ h3MissedAt: Date.now() - 60_000 }), "Auto doesn't wait for HTTP/3 right after a miss")
   check(['h2', 'h3', 'gool', 'mim-h2', 'h2-ipv6'].every((m) => warpArgs(m as never, 1234, 'C:\\data\\aether.toml').join(' ').includes('--masque-sni chatgpt.com')) && !warpArgs('wireguard', 1234, 'C:\\data\\aether.toml').includes('--masque-sni'), 'MASQUE names chatgpt.com in its ClientHello; WireGuard has none')
   check(warpArgs('h2', 1234, 'C:\\data\\aether.toml', undefined, false, false, undefined, 'openai.com').join(' ').includes('--masque-sni openai.com'), 'the server name Bridge moved to is used')
-  check(masqueSni({}) === 'chatgpt.com' && masqueSni({ sni: 'openai.com' }) === 'openai.com' && masqueSni({ sni: 'removed.example' }) === 'chatgpt.com', 'the saved server name is used while it is still on the list')
+  check(masqueSni({}) === 'chatgpt.com' && masqueSni({ sni: 'openai.com' }) === 'openai.com' && masqueSni({ sni: 'my-site.example.com' }) === 'my-site.example.com' && masqueSni({ sni: 'not a name' }) === 'chatgpt.com', 'the saved server name is used, a typed one too, when it is a real host name')
+  check(masqueSni({ sniWorking: ['gitlab.com'] }) === 'gitlab.com' && nextMasqueSni('gitlab.com', { sniWorking: ['gitlab.com', 'claude.ai'] }) === 'claude.ai' && nextMasqueSni('claude.ai', { sniWorking: ['gitlab.com', 'claude.ai'] }) === 'chatgpt.com', 'names the network test found working come first, then Bridge\'s own')
+  check(isHostName('www.canva.com') && !isHostName('chatgpt') && !isHostName('http://chatgpt.com') && WARP_SNI_CANDIDATES[0] === 'www.cloudflare.com', 'host names are checked; the test starts with Aether\'s default to show whether it is blocked')
   check(nextMasqueSni('chatgpt.com') === 'openai.com' && nextMasqueSni(MASQUE_SNIS[MASQUE_SNIS.length - 1]) === MASQUE_SNIS[0], 'the names are tried in turn, then from the start')
   check(WARP_STALLED.test('[h2] keepalive ping failed: broken pipe') && WARP_STALLED.test('[h2] data-plane validation timed out; edge accepts control but drops traffic') && !WARP_STALLED.test('[+] socks5 server listening on 127.0.0.1:1234'), 'a tunnel losing its traffic is spotted in the log')
   shareLinks()

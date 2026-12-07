@@ -162,18 +162,98 @@ export function warpLabel(method: WarpMethod): string {
  * Server names MASQUE can put in its ClientHello, in the order Bridge tries them, in place of
  * Aether's www.cloudflare.com. Since December 2026 Iran's firewall lets an HTTP/2 MASQUE tunnel
  * that names www.cloudflare.com (or speed.cloudflare.com) connect over IPv4, then drops its traffic
- * within seconds; names of sites it keeps open still get through (tested on TCI, 2026-12-07).
- * When the firewall learns the one in use, Bridge moves on to the next (see nextMasqueSni).
+ * within seconds. It behaves like a short allow-list, not a block-list: on TCI (2026-12-07) only
+ * chatgpt.com, openai.com and stackoverflow.com carried traffic; registry.npmjs.org, gitlab.com,
+ * www.canva.com, www.notion.so, www.upwork.com and www.digitalocean.com were cut within 20 s, and
+ * claude.ai mostly. When the firewall learns the one in use, Bridge moves on to the next (see nextMasqueSni).
  */
-export const MASQUE_SNIS = ['chatgpt.com', 'openai.com']
+export const MASQUE_SNIS = ['chatgpt.com', 'openai.com', 'stackoverflow.com']
 
-/** The name to use now: the one Bridge last moved to, or the first. */
-export function masqueSni(state: WarpState): string {
-  return state.sni && MASQUE_SNIS.includes(state.sni) ? state.sni : MASQUE_SNIS[0]
+/**
+ * What the network test tries: Aether's default first, to show whether this network blocks it,
+ * then Bridge's own names, then sites on Cloudflare that passed a TLS check on TCI but haven't
+ * carried a tunnel yet (the ones that were cut are left out). A name works only if Cloudflare
+ * serves that site; the test finds out which get through here.
+ */
+export const WARP_SNI_CANDIDATES = [
+  'www.cloudflare.com',
+  ...MASQUE_SNIS,
+  'claude.ai',
+  'www.perplexity.ai',
+  'medium.com',
+  'www.coursera.org',
+  'www.indeed.com',
+  'hcaptcha.com',
+  'www.zendesk.com',
+  'www.fiverr.com',
+  'unpkg.com'
+]
+
+/**
+ * The SNI finder's long list: sites served by Cloudflare that Iran's firewall may keep open,
+ * related ones to the names that work (OpenAI's and Stack Exchange's other hosts) among them.
+ * A quick TLS check at a WARP address drops the ones Cloudflare doesn't serve or the firewall
+ * resets; only the rest get a real tunnel. Names that were cut on TCI are left out.
+ */
+export const SNI_FINDER_POOL = [
+  ...WARP_SNI_CANDIDATES.filter((n) => n !== 'www.cloudflare.com'),
+  'auth.openai.com',
+  'cdn.openai.com',
+  'platform.openai.com',
+  'sora.com',
+  'superuser.com',
+  'serverfault.com',
+  'askubuntu.com',
+  'stackexchange.com',
+  'math.stackexchange.com',
+  'www.namecheap.com',
+  'www.npmjs.com',
+  'www.hubspot.com',
+  'www.udemy.com',
+  'www.patreon.com',
+  'www.glassdoor.com',
+  'www.wattpad.com',
+  'www.grammarly.com',
+  'character.ai',
+  'poe.com',
+  'www.mediafire.com',
+  'www.crunchyroll.com',
+  'www.khanacademy.org',
+  'www.duolingo.com',
+  'www.deepl.com'
+]
+/** The quick TLS check: how long a name gets, and how many at once. */
+export const SNI_SCREEN_MS = 5_000
+export const SNI_SCREEN_PARALLEL = 8
+
+/** The network test: a WARP address to reach, and how long each part may take. */
+export const WARP_TEST_ADDRESS = '162.159.198.1'
+export const WARP_TEST_UDP_MS = 40_000
+export const WARP_TEST_NAME_MS = 45_000
+/** The firewall cuts a tunnel with a name it has learned within about 20 s, so each is kept busy this long. */
+export const WARP_TEST_PROBE_MS = 30_000
+export const WARP_TEST_PROBE_EVERY_MS = 5_000
+/** Names tested at once: about three minutes for the whole list. */
+export const WARP_TEST_PARALLEL = 4
+
+/** A plain host name such as chatgpt.com: what the user may type as a server name. */
+export function isHostName(name: string): boolean {
+  return /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(name)
 }
 
-export function nextMasqueSni(current: string): string {
-  return MASQUE_SNIS[(MASQUE_SNIS.indexOf(current) + 1) % MASQUE_SNIS.length]
+/** The name to use now: the one the user picked or Bridge last moved to, or the first. */
+export function masqueSni(state: WarpState): string {
+  return state.sni && isHostName(state.sni) ? state.sni : (state.sniWorking?.[0] ?? MASQUE_SNIS[0])
+}
+
+/** The names to move through, in order: what the last network test found working, then Bridge's own. */
+export function masqueSniOrder(state: WarpState): string[] {
+  return [...new Set([...(state.sniWorking ?? []), ...MASQUE_SNIS])]
+}
+
+export function nextMasqueSni(current: string, state: WarpState = {}): string {
+  const order = masqueSniOrder(state)
+  return order[(order.indexOf(current) + 1) % order.length]
 }
 
 /**
@@ -256,6 +336,10 @@ export interface WarpState {
   plusOriginalLicense?: string
   /** The server name MASQUE uses, once Bridge has moved past the first (see MASQUE_SNIS). */
   sni?: string
+  /** The user picked `sni` (in the network test); otherwise Bridge did. */
+  sniChosen?: boolean
+  /** The names the last network test found working on this network, best first. */
+  sniWorking?: string[]
 }
 
 export const WARP_STATE_FILE = 'bridge-warp-state.json'

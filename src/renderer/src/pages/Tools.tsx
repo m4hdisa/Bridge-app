@@ -8,6 +8,7 @@ import { t } from '@/i18n'
 import { PageHeader } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { SniFinder } from '@/components/WarpTest'
 
 /** Below this share of the speed without the adapter, the adapter itself is what limits it. */
 const ADAPTER_SLOW = 0.7
@@ -19,6 +20,7 @@ export function Tools({ state, status, run, go }: PageProps) {
       <div className="flex flex-col gap-4">
         <SpeedTest connected={status.state === 'running'} go={go} />
         <MtuFinder current={state.settings.tunMtu} run={run} />
+        <SniFinder connected={status.state !== 'stopped'} run={run} />
       </div>
     </div>
   )

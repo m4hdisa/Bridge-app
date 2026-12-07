@@ -72,6 +72,54 @@ export interface WarpFound {
   upMbps?: number
 }
 
+export type WarpCheckState = 'waiting' | 'running' | 'ok' | 'fail' | 'skipped'
+
+/** One step of the network test. */
+export interface WarpCheck {
+  id: 'internet' | 'address' | 'udp'
+  state: WarpCheckState
+  /** How long it took, when it worked. */
+  ms?: number
+}
+
+/**
+ * One server name the network test tried in a real WARP tunnel (MASQUE over HTTP/2). `cut`: the
+ * tunnel connected, then lost its traffic, which is how the firewall treats a name it has learned.
+ */
+export interface WarpNameResult {
+  name: string
+  state: 'waiting' | 'running' | 'works' | 'cut' | 'no-tunnel'
+  /** Time to a working tunnel. */
+  readyMs?: number
+  /** Requests through the tunnel over half a minute, and how many got an answer. */
+  probes?: number
+  okProbes?: number
+  /** Seconds after connecting that the traffic stopped, for `cut`. */
+  cutAfterS?: number
+}
+
+export interface WarpDiagnosis {
+  running: boolean
+  startedAt: number
+  finishedAt?: number
+  checks: WarpCheck[]
+  names: WarpNameResult[]
+  /** The name Free WARP uses after the test. */
+  current: string
+  error?: string
+  /** The SNI finder: a quick TLS check of a long list first, then a real tunnel for the names that pass. */
+  finder?: { total: number; checked: number; passed: number }
+}
+
+export interface WarpNames {
+  current: string
+  /** The user picked it; otherwise Bridge chooses, and moves on when the firewall learns one. */
+  chosen: boolean
+  last?: WarpDiagnosis
+  /** Clean names the last test or SNI finder kept, best first; Free WARP moves through these first. */
+  working: string[]
+}
+
 /** `auto`: raced by the "fastest" Auto mode. Gool joins only the "exit outside Iran" one. */
 export const WARP_METHODS: { id: WarpMethod; label: string; hint: string; auto: boolean }[] = [
   { id: 'gool', label: 'Gool (WARP in WARP)', hint: 'Exits outside Iran: a second WARP hop is opened from inside the first, so Cloudflare gives a foreign address. Much slower than the others, upload most of all.', auto: false },
@@ -387,6 +435,22 @@ export interface BridgeApi {
   setWarpMethod(id: string, method: WarpOptions['method']): Promise<void>
   /** Tries every WARP method on this network (while disconnected) and saves the ones that work as configs. Returns how many. */
   findWarpConfigs(): Promise<number>
+  /**
+   * The network test (while disconnected): finds where WARP is blocked on this network and which
+   * server names get through, and moves Free WARP to the best one. With `names`, tests only those.
+   * Progress arrives through onWarpDiagnosis.
+   */
+  diagnoseWarp(names?: string[]): Promise<WarpDiagnosis>
+  stopWarpDiagnosis(): Promise<void>
+  /** The server name Free WARP uses now, and the last network test. */
+  getWarpNames(): Promise<WarpNames>
+  /** Makes Free WARP use this server name; empty goes back to choosing by itself. */
+  setWarpName(name: string): Promise<WarpNames>
+  onWarpDiagnosis(cb: (d: WarpDiagnosis) => void): () => void
+  /** The SNI finder: checks a long list of names (and the user's own), keeps the clean ones for Free WARP. */
+  findWarpNames(extra?: string[]): Promise<WarpDiagnosis>
+  /** Drops a name from the clean ones. */
+  forgetWarpName(name: string): Promise<WarpNames>
   /** Makes a share link for a WARP server or config, with a new WARP account made just for it. */
   shareWarp(id: string): Promise<string>
   /** Puts the user's own WARP+ key on the Free WARP account. */
