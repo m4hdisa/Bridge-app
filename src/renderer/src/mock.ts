@@ -41,9 +41,9 @@ export function createMockBridge(): BridgeApi {
   // Starts on the latest version; Check for updates then pretends a newer one is out.
   let update: UpdateStatus = {
     state: 'latest',
-    current: '0.3.3',
+    current: '0.7.9',
     checkedAt: Date.now(),
-    update: { version: '0.4.0', title: 'Bridge 0.4.0', notes: '', pageUrl: 'https://github.com/m4hdisa/Bridge-app/releases', installerUrl: 'https://example.com/Bridge.Setup.0.4.0.exe' }
+    update: { version: '0.8.0', title: 'Bridge 0.8.0', notes: '', pageUrl: 'https://github.com/m4hdisa/Bridge-app/releases', installerUrl: 'https://example.com/Bridge.Setup.0.8.0.exe' }
   }
   const setUpdate = (u: UpdateStatus) => {
     update = u
@@ -67,12 +67,41 @@ export function createMockBridge(): BridgeApi {
   const firefox: FirefoxInfo = {
     installed: true,
     accounts: [],
+    // The 33 countries Mozilla offers (as of 0.7.8). Mozilla gives the country again as the city, so no city shows.
     locations: [
-      { code: 'DE', name: 'Germany', city: 'Frankfurt', recommended: true },
-      { code: 'NL', name: 'Netherlands', city: 'Amsterdam', recommended: false },
-      { code: 'GB', name: 'United Kingdom', city: 'London', recommended: false },
-      { code: 'FR', name: 'France', city: 'Paris', recommended: false },
-      { code: 'US', name: 'United States', city: 'New York', recommended: false }
+      { code: 'AR', name: 'Argentina', city: 'Argentina', recommended: false },
+      { code: 'AU', name: 'Australia', city: 'Australia', recommended: false },
+      { code: 'AT', name: 'Austria', city: 'Austria', recommended: false },
+      { code: 'BE', name: 'Belgium', city: 'Belgium', recommended: false },
+      { code: 'BR', name: 'Brazil', city: 'Brazil', recommended: false },
+      { code: 'BG', name: 'Bulgaria', city: 'Bulgaria', recommended: false },
+      { code: 'CA', name: 'Canada', city: 'Canada', recommended: false },
+      { code: 'CL', name: 'Chile', city: 'Chile', recommended: false },
+      { code: 'CO', name: 'Colombia', city: 'Colombia', recommended: false },
+      { code: 'DK', name: 'Denmark', city: 'Denmark', recommended: false },
+      { code: 'FI', name: 'Finland', city: 'Finland', recommended: false },
+      { code: 'FR', name: 'France', city: 'France', recommended: false },
+      { code: 'DE', name: 'Germany', city: 'Germany', recommended: true },
+      { code: 'GH', name: 'Ghana', city: 'Ghana', recommended: false },
+      { code: 'IE', name: 'Ireland', city: 'Ireland', recommended: false },
+      { code: 'IT', name: 'Italy', city: 'Italy', recommended: false },
+      { code: 'JP', name: 'Japan', city: 'Japan', recommended: false },
+      { code: 'KR', name: 'South Korea', city: 'South Korea', recommended: false },
+      { code: 'MY', name: 'Malaysia', city: 'Malaysia', recommended: false },
+      { code: 'MX', name: 'Mexico', city: 'Mexico', recommended: false },
+      { code: 'NL', name: 'Netherlands', city: 'Netherlands', recommended: false },
+      { code: 'NZ', name: 'New Zealand', city: 'New Zealand', recommended: false },
+      { code: 'NO', name: 'Norway', city: 'Norway', recommended: false },
+      { code: 'PE', name: 'Peru', city: 'Peru', recommended: false },
+      { code: 'PH', name: 'Philippines', city: 'Philippines', recommended: false },
+      { code: 'PT', name: 'Portugal', city: 'Portugal', recommended: false },
+      { code: 'SG', name: 'Singapore', city: 'Singapore', recommended: false },
+      { code: 'ZA', name: 'South Africa', city: 'South Africa', recommended: false },
+      { code: 'ES', name: 'Spain', city: 'Spain', recommended: false },
+      { code: 'SE', name: 'Sweden', city: 'Sweden', recommended: false },
+      { code: 'TH', name: 'Thailand', city: 'Thailand', recommended: false },
+      { code: 'GB', name: 'United Kingdom', city: 'United Kingdom', recommended: false },
+      { code: 'US', name: 'United States', city: 'United States', recommended: false }
     ]
   }
   let firefoxPending = ''
@@ -266,7 +295,7 @@ export function createMockBridge(): BridgeApi {
     },
     firefoxPingLocations: async () => {
       await wait(2500)
-      firefox.locations.forEach((l) => (l.pingMs = Math.random() < 0.15 ? -1 : Math.round(80 + Math.random() * 300)))
+      firefox.locations.forEach((l) => (l.pingMs = Math.random() < 0.05 ? -1 : Math.round(80 + Math.random() * 280)))
       return structuredClone(firefox)
     },
     firefoxRemoveAccount: async (id) => {

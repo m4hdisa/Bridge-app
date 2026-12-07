@@ -1,22 +1,26 @@
 <div align="center">
 
-<img src="resources/icon.png" width="96" alt="Bridge">
+<a href="https://github.com/m4hdisa/Bridge-app/releases/latest"><img src="docs/hero.png" alt="Bridge: a free VPN for Windows and Android. Free WARP in 12 countries, Firefox VPN, Per-App routing and your own V2Ray / Xray configs"></a>
 
-# Bridge
+# Bridge: free VPN for Windows and Android
 
-**A Windows VPN client with per-app routing and a free VPN built in: Free WARP connects you to 12 countries, no config needed.**
+**Free WARP in 12 countries and Firefox VPN in 33, with no config to find. Per-App routing, and a V2Ray / Xray / sing-box client for your own servers. Made to get through heavy internet filtering, such as Iran's.**
 
-[![Windows](https://img.shields.io/github/v/release/m4hdisa/Bridge-app?label=Windows&color=2563eb)](https://github.com/m4hdisa/Bridge-app/releases/latest)
-[![Android](https://img.shields.io/github/v/release/m4hdisa/Bridge-Android?label=Android&logo=android&color=16a34a)](https://github.com/m4hdisa/Bridge-Android/releases/latest)
+[![Download for Windows](https://img.shields.io/badge/Download-Windows-2563eb?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0id2hpdGUiIGQ9Ik0yIDQuNWw4LjUtMS4ydjguMkgyek0xMS41IDMuMkwyMiAxLjh2OS43SDExLjV6TTIgMTIuNWg4LjV2OC4yTDIgMTkuNXpNMTEuNSAxMi41SDIydjkuN2wtMTAuNS0xLjR6Ii8+PC9zdmc+)](https://github.com/m4hdisa/Bridge-app/releases/latest)
+[![Download for Android](https://img.shields.io/badge/Download-Android-16a34a?style=for-the-badge&logo=android&logoColor=white)](https://github.com/m4hdisa/Bridge-Android/releases/latest)
+[![Star Bridge on GitHub](https://img.shields.io/github/stars/m4hdisa/Bridge-app?style=for-the-badge&logo=github&label=Star&color=f5b301)](https://github.com/m4hdisa/Bridge-app/stargazers)
+
+[![Windows version](https://img.shields.io/github/v/release/m4hdisa/Bridge-app?label=Windows&color=2563eb)](https://github.com/m4hdisa/Bridge-app/releases/latest)
+[![Android version](https://img.shields.io/github/v/release/m4hdisa/Bridge-Android?label=Android&color=16a34a)](https://github.com/m4hdisa/Bridge-Android/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/m4hdisa/Bridge-app/total?label=downloads&color=64748b)](https://github.com/m4hdisa/Bridge-app/releases)
 [![License](https://img.shields.io/github/license/m4hdisa/Bridge-app?color=64748b)](LICENSE)
 [![Telegram](https://img.shields.io/badge/Telegram-Bridge__solution-229ED9?logo=telegram&logoColor=white)](https://t.me/Bridge_solution)
 
-**English** · [فارسی](README.fa.md) · News and updates: [**t.me/Bridge_solution**](https://t.me/Bridge_solution)
+**English** · [فارسی](README.fa.md) · [Русский](README.ru.md) · [中文](README.zh.md)
+
+⭐ **If Bridge gets you online, star it.** Stars help other people looking for a free VPN find it.
 
 </div>
-
-![Bridge dashboard](docs/dashboard.png)
 
 ## Download
 
@@ -29,18 +33,54 @@ Install over an older version to update; your servers and settings are kept. Aft
 
 Per-App and Full VPN modes need administrator rights. Bridge offers a **Restart as admin** button when needed.
 
+## What Bridge is
+
+Bridge is a **free, open-source VPN app** for people whose internet is filtered. You don't need to buy a server or hunt for configs: open it, pick **Free WARP** or **Firefox VPN**, and press Connect. When you do have servers of your own, Bridge is also a full **V2Ray / Xray / sing-box client** for VLESS, VMess, Trojan, Shadowsocks, Hysteria2 and TUIC links and subscriptions.
+
+It is built and tested against Iran's filtering, and the interface is in **English and Persian**.
+
+| You want to… | Use | Cost |
+|---|---|---|
+| Just get online, no setup | **Free WARP** (Cloudflare) | Free, no account |
+| Leave from another country, so sites that block your country open | **Free WARP + Psiphon**: 12 countries | Free, no account |
+| Another free way in when WARP is blocked | **Firefox VPN**: Mozilla's proxies in 33 countries | Free Mozilla account |
+| Use servers you already have | **Your own configs**: VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC | Your server |
+| Send only some apps (a browser, Telegram) through the VPN | **Per-App** mode | Free |
+
+## Screenshots
+
+### Windows
+
+| Dashboard | Free WARP locations |
+|---|---|
+| ![Bridge dashboard, connected through Free WARP](docs/dashboard.png) | ![Free WARP: Fastest, Iran, or one of 12 countries through Psiphon](docs/servers.png) |
+| **Firefox VPN in 33 countries, with pings** | **WARP speed finder** |
+| ![Firefox VPN: Mozilla account and 33 locations, each with its ping](docs/firefox-locations.png) | ![WARP speed finder measuring each way into Free WARP](docs/speed-finder.png) |
+| **Per-App: pick the apps that use the VPN** | **In Persian** |
+| ![Apps page: each app set to VPN, Direct or Block](docs/apps.png) | ![Bridge dashboard in Persian](docs/dashboard-fa.png) |
+
+### Android
+
+<p align="center">
+<img src="docs/android-home.png" width="200" alt="Bridge for Android: connected through Free WARP with a map of the route">
+<img src="docs/android-locations.png" width="200" alt="Bridge for Android: Free WARP locations">
+<img src="docs/android-firefox.png" width="200" alt="Bridge for Android: connected through Firefox VPN">
+<img src="docs/android-firefox-accounts.png" width="200" alt="Bridge for Android: Mozilla accounts and Firefox VPN locations with pings">
+</p>
+
 ## At a glance
 
 > [!TIP]
 > **Free, and in 12 countries.** Free WARP needs no config, no subscription and no account. Pick a **location**: Germany, Netherlands, United Kingdom, France, Sweden, Finland, Switzerland, Austria, Canada, United States, Japan or Singapore, and Bridge connects you there for free.
 
-<p align="center"><img src="docs/warp-locations.png" width="760" alt="Free WARP locations"></p>
-
 - **Free WARP:** Cloudflare WARP with no config, no subscription and no account to make. [More below](#free-warp-no-config-needed).
 - **Free WARP in 12 countries:** pick a country and leave from outside Iran, so sites that refuse Iranian users open. [More below](#free-warp--psiphon-an-exit-outside-iran).
+- **Firefox VPN in 33 countries:** Mozilla's free proxies, with a free Mozilla account. [More below](#firefox-vpn-mozillas-free-proxies).
 - **Per-App routing:** only the apps you choose use the VPN. With the Per-App driver there is no VPN adapter at all, so connecting or switching servers never interrupts a game.
 - **Your own servers:** VLESS, VMess, Trojan, Shadowsocks, Hysteria2 and TUIC, on [sing-box](https://github.com/SagerNet/sing-box) or [Xray-core](https://github.com/XTLS/Xray-core), with subscriptions.
 - **English and Persian**, right to left in Persian.
+
+News and updates: [**t.me/Bridge_solution**](https://t.me/Bridge_solution)
 
 ---
 
@@ -123,10 +163,10 @@ Bridge runs the official, unmodified `psiphon-tunnel-core.exe` from the Aether r
 Another free way in, for when WARP doesn't get through. On the **Servers** page choose **Add servers → Firefox VPN**, then **Add account** and sign in with a **Mozilla account** (free at accounts.firefox.com). If Mozilla asks for a code from your email, a two-step code or a CAPTCHA, Bridge shows it.
 
 - **Data:** each account has its own **monthly allowance**; the card shows what's left and when it resets. Add more accounts and Bridge moves on to the next when one runs out.
-- **Location:** Recommended, or a country, with each one's ping.
+- **Location:** Recommended (Mozilla picks), or one of **33 countries** across Europe, the Americas, Asia, Africa and Oceania. **Test ping** shows each one's ping while you are connected.
 - **From Iran:** Mozilla refuses Iranian addresses, so the connection goes through a shared relay first.
 
-It runs through the core of [Arman VPN](https://github.com/armanlife/arman-vpn-client) (GPL-3.0), unmodified, as a separate program. Your password goes only to Mozilla. Bridge and Arman VPN are **not made, owned, sponsored or endorsed by Mozilla**, and Mozilla may stop this working at any time.
+It runs through the core of [Arman VPN](https://github.com/armanlife/arman-vpn-client) (GPL-3.0), unmodified, as a separate program. Your password goes only to Mozilla. Bridge and Arman VPN are **not made, owned, sponsored or endorsed by Mozilla**, and Mozilla may stop this working at any time. Firefox and the Firefox logo are trademarks of the Mozilla Foundation.
 
 ---
 
@@ -176,12 +216,6 @@ It runs through the core of [Arman VPN](https://github.com/armanlife/arman-vpn-c
 - **Updates:** Bridge checks this repository's releases and installs a new version in one click.
 
 </details>
-
-| Servers | Apps |
-|---|---|
-| ![Servers](docs/servers.png) | ![Apps](docs/apps.png) |
-
-![Bridge in Persian](docs/dashboard-fa.png)
 
 ## Build from source
 

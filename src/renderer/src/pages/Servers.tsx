@@ -1257,7 +1257,7 @@ function FirefoxCard({ server: s, selectedId, connected, run }: { server: Server
                   </TooltipContent>
                 </Tooltip>
               </div>
-              <div role="radiogroup" aria-label={t('Location')} className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-1">
+              <div role="radiogroup" aria-label={t('Location')} className="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-1">
                 {places.map((l) => {
                   const on = selected && location === l.code
                   return (

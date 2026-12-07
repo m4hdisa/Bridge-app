@@ -1,30 +1,40 @@
 <div align="center">
 
-<img src="resources/icon.png" width="96" alt="Bridge">
-
-# Bridge
+<a href="https://github.com/m4hdisa/Bridge-app/releases/latest"><img src="docs/hero-fa.png" alt="Bridge: فیلترشکن و VPN رایگان برای ویندوز و اندروید، با WARP رایگان در ۱۲ کشور، Firefox VPN، حالت برنامه‌محور و کانفیگ‌های V2Ray / Xray"></a>
 
 </div>
 
 <div dir="rtl" align="center">
 
-**کلاینت VPN ویندوز با مسیریابی برنامه‌محور و VPN رایگان داخل خود برنامه: WARP رایگان شما را به ۱۲ کشور وصل می‌کند، بدون نیاز به کانفیگ.**
+# Bridge: فیلترشکن و VPN رایگان برای ویندوز و اندروید
+
+**WARP رایگان در ۱۲ کشور و Firefox VPN در ۳۳ کشور، بدون گشتن دنبال کانفیگ. حالت برنامه‌محور، و کلاینت V2Ray / Xray / sing-box برای سرورهای خودتان. ساخته‌شده برای عبور از فیلترینگ سنگین ایران.**
 
 </div>
 
 <div align="center">
 
-[![Windows](https://img.shields.io/github/v/release/m4hdisa/Bridge-app?label=Windows&color=2563eb)](https://github.com/m4hdisa/Bridge-app/releases/latest)
-[![Android](https://img.shields.io/github/v/release/m4hdisa/Bridge-Android?label=Android&logo=android&color=16a34a)](https://github.com/m4hdisa/Bridge-Android/releases/latest)
+[![Download for Windows](https://img.shields.io/badge/Download-Windows-2563eb?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0id2hpdGUiIGQ9Ik0yIDQuNWw4LjUtMS4ydjguMkgyek0xMS41IDMuMkwyMiAxLjh2OS43SDExLjV6TTIgMTIuNWg4LjV2OC4yTDIgMTkuNXpNMTEuNSAxMi41SDIydjkuN2wtMTAuNS0xLjR6Ii8+PC9zdmc+)](https://github.com/m4hdisa/Bridge-app/releases/latest)
+[![Download for Android](https://img.shields.io/badge/Download-Android-16a34a?style=for-the-badge&logo=android&logoColor=white)](https://github.com/m4hdisa/Bridge-Android/releases/latest)
+[![Star Bridge on GitHub](https://img.shields.io/github/stars/m4hdisa/Bridge-app?style=for-the-badge&logo=github&label=Star&color=f5b301)](https://github.com/m4hdisa/Bridge-app/stargazers)
+
+[![Windows version](https://img.shields.io/github/v/release/m4hdisa/Bridge-app?label=Windows&color=2563eb)](https://github.com/m4hdisa/Bridge-app/releases/latest)
+[![Android version](https://img.shields.io/github/v/release/m4hdisa/Bridge-Android?label=Android&color=16a34a)](https://github.com/m4hdisa/Bridge-Android/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/m4hdisa/Bridge-app/total?label=downloads&color=64748b)](https://github.com/m4hdisa/Bridge-app/releases)
 [![License](https://img.shields.io/github/license/m4hdisa/Bridge-app?color=64748b)](LICENSE)
 [![Telegram](https://img.shields.io/badge/Telegram-Bridge__solution-229ED9?logo=telegram&logoColor=white)](https://t.me/Bridge_solution)
 
-[English](README.md) · **فارسی** · خبرها و آپدیت‌ها: [**t.me/Bridge_solution**](https://t.me/Bridge_solution)
+[English](README.md) · **فارسی** · [Русский](README.ru.md) · [中文](README.zh.md)
 
 </div>
 
-![Bridge به فارسی](docs/dashboard-fa.png)
+<div dir="rtl" align="center">
+
+⭐ **اگر Bridge وصلتان کرد، به آن ستاره بدهید.** ستاره‌ها کمک می‌کنند بقیه‌ی کسانی که دنبال فیلترشکن رایگان هستند هم پیدایش کنند.
+
+خبرها و آپدیت‌ها: [**t.me/Bridge_solution**](https://t.me/Bridge_solution)
+
+</div>
 
 <div dir="rtl">
 
@@ -39,14 +49,46 @@
 
 حالت‌های «برنامه‌محور» و «VPN کامل» به دسترسی مدیر (Administrator) نیاز دارند. هر وقت لازم باشد، Bridge دکمه‌ی **اجرای دوباره با دسترسی مدیر** را نشان می‌دهد. زبان برنامه را از **Settings → Language** عوض کنید.
 
+## Bridge چیست
+
+Bridge یک **فیلترشکن و VPN رایگان و متن‌باز** است برای کسانی که اینترنتشان فیلتر است. لازم نیست سرور بخرید یا دنبال کانفیگ بگردید: برنامه را باز کنید، **WARP رایگان** یا **Firefox VPN** را انتخاب کنید و وصل شوید. اگر سرور خودتان را دارید، Bridge یک **کلاینت کامل V2Ray / Xray / sing-box** هم هست، برای لینک‌ها و اشتراک‌های VLESS، VMess، Trojan، Shadowsocks، Hysteria2 و TUIC.
+
+| می‌خواهید… | از این استفاده کنید | هزینه |
+|---|---|---|
+| فقط وصل شوید، بدون هیچ تنظیمی | **WARP رایگان** (Cloudflare) | رایگان، بدون حساب |
+| از کشور دیگری خارج شوید تا سایت‌هایی که ایران را تحریم کرده‌اند باز شوند | **WARP رایگان + Psiphon**: ۱۲ کشور | رایگان، بدون حساب |
+| یک راه رایگان دیگر، وقتی WARP بسته است | **Firefox VPN**: پراکسی‌های موزیلا در ۳۳ کشور | حساب رایگان موزیلا |
+| از سرورهایی که دارید استفاده کنید | **کانفیگ‌های خودتان**: VLESS، VMess، Trojan، Shadowsocks، Hysteria2، TUIC | سرور خودتان |
+| فقط بعضی برنامه‌ها (مرورگر، تلگرام) از VPN رد شوند | حالت **برنامه‌محور** | رایگان |
+
+## تصویرها
+
+### ویندوز
+
+| داشبورد | لوکیشن‌های WARP رایگان |
+|---|---|
+| ![داشبورد Bridge، وصل با WARP رایگان](docs/dashboard-fa.png) | ![WARP رایگان: سریع‌ترین، ایران، یا یکی از ۱۲ کشور از راه Psiphon](docs/servers.png) |
+| **Firefox VPN در ۳۳ کشور، با پینگ** | **یابنده‌ی سریع‌ترین راه WARP** |
+| ![Firefox VPN: حساب موزیلا و ۳۳ لوکیشن، هر کدام با پینگ](docs/firefox-locations.png) | ![یابنده‌ی سریع‌ترین راه WARP در حال اندازه‌گیری](docs/speed-finder.png) |
+| **برنامه‌محور: انتخاب برنامه‌هایی که از VPN رد می‌شوند** | **به انگلیسی** |
+| ![صفحه‌ی برنامه‌ها: هر برنامه روی VPN، مستقیم یا مسدود](docs/apps.png) | ![داشبورد Bridge به انگلیسی](docs/dashboard.png) |
+
+### اندروید
+
+<p align="center">
+<img src="docs/android-home-fa.png" width="200" alt="Bridge برای اندروید: وصل با WARP رایگان، با نقشه‌ی مسیر">
+<img src="docs/android-locations.png" width="200" alt="Bridge برای اندروید: لوکیشن‌های WARP رایگان">
+<img src="docs/android-firefox.png" width="200" alt="Bridge برای اندروید: وصل با Firefox VPN">
+<img src="docs/android-firefox-accounts.png" width="200" alt="Bridge برای اندروید: حساب‌های موزیلا و لوکیشن‌های Firefox VPN با پینگ">
+</p>
+
 ## در یک نگاه
 
 > **رایگان، و در ۱۲ کشور.** WARP رایگان نه کانفیگ می‌خواهد، نه اشتراک، نه حساب. یک **لوکیشن** انتخاب کنید: آلمان، هلند، انگلستان، فرانسه، سوئد، فنلاند، سوئیس، اتریش، کانادا، آمریکا، ژاپن یا سنگاپور، و Bridge شما را رایگان به همان‌جا وصل می‌کند.
 
-<p align="center"><img src="docs/warp-locations-fa.png" width="760" alt="لوکیشن‌های WARP رایگان"></p>
-
 - **WARP رایگان:** Cloudflare WARP بدون کانفیگ، بدون اشتراک و بدون ساختن حساب. [توضیح کامل](#warp-رایگان-بدون-کانفیگ)
 - **WARP رایگان در ۱۲ کشور:** کشوری انتخاب کنید و از خارج ایران بیرون بروید، تا سایت‌هایی که کاربر ایرانی را قبول نمی‌کنند باز شوند. [توضیح کامل](#warp-رایگان--psiphon-خروجی-خارج-از-ایران)
+- **Firefox VPN در ۳۳ کشور:** پراکسی‌های رایگان موزیلا، با یک حساب رایگان موزیلا. [توضیح کامل](#firefox-vpn-پراکسیهای-رایگان-موزیلا)
 - **مسیریابی برنامه‌محور:** فقط برنامه‌هایی که انتخاب می‌کنید از VPN رد می‌شوند. با درایور برنامه‌محور اصلاً آداپتور VPN ساخته نمی‌شود، پس وصل شدن یا عوض کردن سرور بازی را قطع نمی‌کند.
 - **سرورهای خودتان:** VLESS، VMess، Trojan، Shadowsocks، Hysteria2 و TUIC، روی [sing-box](https://github.com/SagerNet/sing-box) یا [Xray-core](https://github.com/XTLS/Xray-core)، همراه با اشتراک.
 - **فارسی و انگلیسی**، و در فارسی راست‌به‌چپ.
@@ -129,10 +171,10 @@ Bridge فایل رسمی و دست‌نخورده‌ی `psiphon-tunnel-core.exe`
 یک راه رایگان دیگر، برای وقتی که WARP رد نمی‌شود. در صفحه‌ی **Servers** گزینه‌ی **Add servers ← Firefox VPN** را بزنید، بعد **افزودن حساب** و با یک **حساب موزیلا** وارد شوید (رایگان در accounts.firefox.com). اگر موزیلا کد ایمیل، کد دومرحله‌ای یا کپچا بخواهد، Bridge نشانش می‌دهد.
 
 - **حجم:** هر حساب **حجم ماهانه‌ی خودش** را دارد؛ کارت نشان می‌دهد چقدر مانده و کی شارژ می‌شود. چند حساب اضافه کنید تا وقتی حجم یکی تمام شد، Bridge سراغ بعدی برود.
-- **لوکیشن:** پیشنهادی، یا یک کشور، با پینگ هر کدام.
+- **لوکیشن:** پیشنهادی (انتخاب موزیلا)، یا یکی از **۳۳ کشور** در اروپا، آمریکا، آسیا، آفریقا و اقیانوسیه. وقتی وصل هستید، **تست پینگ** پینگ هر کدام را نشان می‌دهد.
 - **از ایران:** موزیلا آدرس‌های ایران را رد می‌کند، برای همین اتصال اول از یک رله‌ی مشترک رد می‌شود.
 
-از طریق هسته‌ی [Arman VPN](https://github.com/armanlife/arman-vpn-client) (مجوز GPL-3.0)، بدون تغییر و به‌عنوان برنامه‌ی جدا کار می‌کند. رمز شما فقط به موزیلا می‌رود. Bridge و Arman VPN **ساخته، متعلق یا تأییدشده‌ی موزیلا نیستند** و موزیلا هر وقت بخواهد ممکن است جلویش را بگیرد.
+از طریق هسته‌ی [Arman VPN](https://github.com/armanlife/arman-vpn-client) (مجوز GPL-3.0)، بدون تغییر و به‌عنوان برنامه‌ی جدا کار می‌کند. رمز شما فقط به موزیلا می‌رود. Bridge و Arman VPN **ساخته، متعلق یا تأییدشده‌ی موزیلا نیستند** و موزیلا هر وقت بخواهد ممکن است جلویش را بگیرد. Firefox و لوگوی Firefox علامت تجاری بنیاد موزیلا هستند.
 
 ---
 
@@ -182,10 +224,6 @@ Bridge فایل رسمی و دست‌نخورده‌ی `psiphon-tunnel-core.exe`
 - **به‌روزرسانی:** Bridge نسخه‌های جدید را از همین مخزن پیدا می‌کند و با یک کلیک نصب می‌کند.
 
 </details>
-
-| سرورها | برنامه‌ها |
-|---|---|
-| ![سرورها](docs/servers.png) | ![برنامه‌ها](docs/apps.png) |
 
 ## ساخت از کد منبع
 
