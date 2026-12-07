@@ -16,6 +16,29 @@ import { Input } from '@/components/ui/input'
 import { Emoji } from '@/components/Emoji'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
+/** Stop for a running test or finder: shows "Stopping…" until it has really ended. */
+function StopButton({ running, small }: { running: boolean; small?: boolean }) {
+  const [stopping, setStopping] = useState(false)
+  useEffect(() => {
+    if (!running) setStopping(false)
+  }, [running])
+  return (
+    <Button
+      variant="outline"
+      size={small ? 'sm' : undefined}
+      className={small ? 'shrink-0' : undefined}
+      disabled={stopping}
+      onClick={() => {
+        setStopping(true)
+        void api.stopWarpDiagnosis()
+      }}
+    >
+      {stopping ? <LoaderCircle className="animate-spin" /> : <Square />}
+      {stopping ? t('Stopping the test…') : t('Stop')}
+    </Button>
+  )
+}
+
 /** Aether's own default: a name the test tries to show whether this network blocks it. */
 const AETHER_DEFAULT = 'www.cloudflare.com'
 
@@ -259,10 +282,7 @@ export function WarpTestButton({ connected, run }: { connected: boolean; run: Pa
               </Button>
             )}
             {running ? (
-              <Button variant="outline" onClick={() => api.stopWarpDiagnosis()}>
-                <Square />
-                {t('Stop')}
-              </Button>
+              <StopButton running={running} />
             ) : (
               <Button onClick={() => start()}>
                 <Play />
@@ -330,10 +350,7 @@ export function SniFinder({ connected, run }: { connected: boolean; run: PagePro
             </CardDescription>
           </div>
           {running ? (
-            <Button variant="outline" size="sm" className="shrink-0" onClick={() => void api.stopWarpDiagnosis()}>
-              <Square />
-              {t('Stop')}
-            </Button>
+            <StopButton running={running} small />
           ) : (
             <Button size="sm" className="shrink-0" disabled={!!badOwn} onClick={start}>
               <Search />
@@ -497,10 +514,7 @@ export function WarpSpeedFinder({ connected, run }: { connected: boolean; run: P
             </CardDescription>
           </div>
           {running ? (
-            <Button variant="outline" size="sm" className="shrink-0" onClick={() => void api.stopWarpDiagnosis()}>
-              <Square />
-              {t('Stop')}
-            </Button>
+            <StopButton running={running} small />
           ) : (
             <Button size="sm" className="shrink-0" onClick={start}>
               <Gauge />

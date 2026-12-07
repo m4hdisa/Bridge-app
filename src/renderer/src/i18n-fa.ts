@@ -546,6 +546,7 @@ export const fa: Record<string, string> = {
   'None yet. Run the finder; Free WARP uses chatgpt.com until then.': 'هنوز هیچ. یابنده را اجرا کنید؛ تا آن موقع WARP رایگان از chatgpt.com استفاده می‌کند.',
   Forget: 'فراموش کردن',
   'WARP speed finder': 'یابنده‌ی سریع‌ترین راه WARP',
+  'Stopping the test…': 'در حال توقف…',
   'Measures the download of each way into Free WARP with your best clean names, on your own network, and Free WARP connects with the fastest. Takes about five minutes and up to 250 MB of data.':
     'سرعت دانلود هر راه ورود به WARP رایگان را با بهترین اسم‌های تمیز شما، روی اینترنت خودتان، اندازه می‌گیرد و WARP رایگان با سریع‌ترین راه وصل می‌شود. حدود پنج دقیقه طول می‌کشد و تا ۲۵۰ مگابایت اینترنت مصرف می‌کند.',
   'Find the fastest': 'پیدا کردن سریع‌ترین',

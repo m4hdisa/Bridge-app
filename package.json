@@ -17,7 +17,7 @@
     "selftest": "tsx scripts/selftest.ts",
     "bundle-collector": "esbuild scripts/collect-configs.ts --bundle --platform=node --target=node22 --format=cjs --outfile=out/collect.cjs",
     "bundle-warp-accounts": "esbuild scripts/warp-accounts.ts --bundle --platform=node --target=node22 --format=cjs --outfile=out/warp-accounts.cjs",
-    "dist": "npm run build && electron-builder --win --x64 --publish never && node scripts/build-setup.mjs"
+    "dist": "node scripts/check-resources.mjs && npm run build && electron-builder --win --x64 --publish never && node scripts/build-setup.mjs"
   },
   "devDependencies": {
     "@phosphor-icons/react": "^2.1.7",

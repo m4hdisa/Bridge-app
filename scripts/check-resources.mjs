@@ -1,0 +1,33 @@
+// Run before every installer build (npm run dist): refuses to build when a file Bridge needs at
+// run time is missing from resources/. scripts/fetch-core.mjs puts them there, and if a run of it
+// stops halfway (bridge-perapp.exe needs Go, for one), the build would otherwise ship without them.
+// That happened with 0.7.7 to 0.7.9: no bridge-perapp.exe, so Per-App said "The driver is not
+// installed" even after installing it.
+import { existsSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+
+const root = join(import.meta.dirname, '..')
+const needed = [
+  'core/sing-box.exe',
+  'xray/xray.exe',
+  'aether/aether.exe',
+  'aether/pt/psiphon-tunnel-core.exe',
+  'fox/bridge-fox.exe',
+  'fox/LICENSE',
+  'perapp/bridge-perapp.exe',
+  'perapp/install-driver.ps1',
+  'perapp/WindowsPacketFilter-3.6.2.1-x64.msi.bin',
+  'perapp/WindowsPacketFilter-EULA.rtf',
+  'rules/geoip-ir.srs',
+  'rules/geosite-ir.srs',
+  'icon.png'
+]
+const missing = needed.filter((f) => {
+  const p = join(root, 'resources', f)
+  return !existsSync(p) || statSync(p).size === 0
+})
+if (missing.length) {
+  console.error(`Missing from resources/: ${missing.join(', ')}. Run: GO=<path to go.exe> npm run fetch-core`)
+  process.exit(1)
+}
+console.log(`resources/: all ${needed.length} files Bridge needs are there`)

@@ -1232,7 +1232,7 @@ export class Core extends EventEmitter {
     try {
       w = await this.launchWarp(x.method, await freePort(), { fresh: true, timeoutMs: x.method === 'h3' ? WARP_TEST_UDP_MS : WARP_TEST_NAME_MS, sni: x.name })
     } catch {
-      x.state = 'no-tunnel'
+      x.state = this.diagnosisHalted ? 'waiting' : 'no-tunnel'
       return
     }
     try {
@@ -1252,7 +1252,7 @@ export class Core extends EventEmitter {
       emit()
       let held = !!got && got.mbps > 0
       while (held && Date.now() - t0 < SPEED_FIND_HOLD_MS && !this.diagnosisHalted) {
-        await new Promise((r) => setTimeout(r, 5000))
+        await this.testPause(5000)
         const ms = await quickPing(w.port, 5000)
         if (ms === undefined) held = false
         else x.pingMs = Math.min(x.pingMs ?? ms, ms)
@@ -1292,6 +1292,19 @@ export class Core extends EventEmitter {
   stopWarpDiagnosis(): void {
     this.diagnosisStopped = true
     this.speedAbort?.abort()
+    // The test tunnels go at once: otherwise one still connecting holds Stop up for up to 45 s.
+    // Only while disconnected, when every WARP core running belongs to a test, not a connection.
+    if (this.scanningWarp && this.status.state === 'stopped') {
+      const tests = [...this.warpChildren]
+      this.warpChildren.clear()
+      for (const c of tests) void killProcess(c)
+    }
+  }
+
+  /** Waits `ms`, or less once the test is stopped. */
+  private async testPause(ms: number): Promise<void> {
+    const until = Date.now() + ms
+    while (Date.now() < until && !this.diagnosisHalted) await new Promise((r) => setTimeout(r, Math.min(250, until - Date.now())))
   }
 
   /** Stopped by the user, or Bridge started connecting: the test would only measure the VPN. */
@@ -1342,7 +1355,8 @@ export class Core extends EventEmitter {
       c.state = 'running'
       emit()
       const ms = await test().catch(() => undefined)
-      Object.assign(c, ms === undefined ? { state: 'fail' } : { state: 'ok', ms })
+      // A check cut short by Stop has no verdict.
+      Object.assign(c, ms === undefined ? { state: this.diagnosisHalted ? 'skipped' : 'fail' } : { state: 'ok', ms })
       emit()
     }
     // Keeps the names that worked, best first (the most answers, then the quickest to connect).
@@ -1453,7 +1467,7 @@ export class Core extends EventEmitter {
     try {
       w = await this.launchWarp('h2', await freePort(), { fresh: true, timeoutMs: WARP_TEST_NAME_MS, sni: n.name })
     } catch {
-      n.state = 'no-tunnel'
+      n.state = this.diagnosisHalted ? 'waiting' : 'no-tunnel'
       return
     }
     try {
@@ -1471,7 +1485,7 @@ export class Core extends EventEmitter {
           lastOkAt = Date.now() - t0
         }
         emit()
-        await new Promise((r) => setTimeout(r, Math.max(0, WARP_TEST_PROBE_EVERY_MS - (Date.now() - at))))
+        await this.testPause(Math.max(0, WARP_TEST_PROBE_EVERY_MS - (Date.now() - at)))
       }
       // Stopped halfway: no verdict on a name that hasn't had its half minute.
       if (this.diagnosisHalted) return void (n.state = 'waiting')
