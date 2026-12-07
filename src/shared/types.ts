@@ -275,7 +275,8 @@ export interface Settings {
   autoServer: boolean
   /**
    * Show the connection status as the user's Discord activity (while the Discord app runs). On by
-   * default. (0.4.5 called it discordActivity and had it off; the new name drops that saved value.)
+   * default. (0.4.5 called it discordActivity and had it off; the new name drops that saved value.
+   * 0.7.6 turns it on once more for everyone: settingsVersion 3.)
    */
   showInDiscord: boolean
   /** The app's language: English, or Persian (right to left, Yekan Bakh). */

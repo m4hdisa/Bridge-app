@@ -398,6 +398,9 @@ console.log('Defaults (a PC with no other VPN or game tool open)')
   const chosen = load({ dnsMode: 'real', strictRoute: false, settingsVersion: 2 })
   if (chosen.dnsMode === 'real' && !chosen.strictRoute) ok('a choice made after the move stays')
   else fail('choice after the move', JSON.stringify(chosen))
+  if (load({ showInDiscord: false, settingsVersion: 2 }).showInDiscord && !load({ showInDiscord: false, settingsVersion: 3 }).showInDiscord)
+    ok('the Discord activity turns on once, and stays off when turned off after that')
+  else fail('Discord activity once', 'wrong')
   const strictTun = (localDns?: DirectDns) =>
     (buildConfig({ server: profiles[0], settings: { ...settings, strictRoute: true }, appRules, clashApi: { port: 19090, secret: 'x' }, appRulesDir: join(dir, 'apps'), localDns }) as { inbounds: { type: string; strict_route?: boolean }[] }).inbounds.find((i) => i.type === 'tun')?.strict_route
   if (strictTun({ type: 'https', server: '1.1.1.1' }) === true) ok('Strict mode is on with DNS-over-HTTPS')

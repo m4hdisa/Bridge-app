@@ -53,7 +53,9 @@ async function fetchCore() {
   const extracted = join(work, name)
   rmSync(coreDir, { recursive: true, force: true })
   mkdirSync(coreDir, { recursive: true })
-  for (const file of readdirSync(extracted)) cpSync(join(extracted, file), join(coreDir, file))
+  // libcronet.dll (9 MB) is only for NaiveProxy outbounds, which Bridge doesn't import; sing-box
+  // runs every other protocol without it.
+  for (const file of readdirSync(extracted)) if (file.toLowerCase() !== 'libcronet.dll') cpSync(join(extracted, file), join(coreDir, file))
   rmSync(work, { recursive: true, force: true })
   console.log(`sing-box ${SING_BOX_VERSION} -> ${coreDir}`)
 }

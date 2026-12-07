@@ -20,7 +20,7 @@ export const DEFAULT_SETTINGS: Settings = {
   language: 'en',
   buttonStyle: 'dashboard',
   warpPsiphon: '',
-  settingsVersion: 2
+  settingsVersion: 3
 }
 
 export class Store {
@@ -43,11 +43,14 @@ export class Store {
       // Until 0.4.14 the defaults suited a PC with another VPN or game tool open. Settings saved
       // then mostly hold those old defaults, so they move once to the new ones. Home offers the
       // way back when such a tool is active.
-      if ((saved.settings?.settingsVersion ?? 1) < 2) {
+      const version = saved.settings?.settingsVersion ?? 1
+      if (version < 2) {
         settings.dnsMode = DEFAULT_SETTINGS.dnsMode
         settings.strictRoute = DEFAULT_SETTINGS.strictRoute
-        settings.settingsVersion = DEFAULT_SETTINGS.settingsVersion
       }
+      // 0.7.6 turns the Discord activity on once for everyone, also where it was turned off.
+      if (version < 3) settings.showInDiscord = true
+      settings.settingsVersion = DEFAULT_SETTINGS.settingsVersion
       // The "Via EZConnect" server of the 0.4.7 test builds was removed again.
       const servers = (saved.servers || []).filter((s) => !(s as { otherVpn?: boolean }).otherVpn)
       const selectedServerId = servers.some((s) => s.id === saved.selectedServerId) ? saved.selectedServerId : undefined

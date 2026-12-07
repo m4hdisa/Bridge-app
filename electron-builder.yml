@@ -5,6 +5,12 @@ directories:
 files:
   - out/**/*
   - package.json
+# Chromium's own strings (menus, dialogs) only in the app's two languages; the other 50 or so add 40 MB.
+electronLanguages:
+  - en-US
+  - fa
+# Smaller installer for a slower build.
+compression: maximum
 extraResources:
   - from: resources/core
     to: core
