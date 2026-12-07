@@ -159,6 +159,45 @@ export interface WarpNames {
   last?: WarpDiagnosis
   /** Clean names the last test or SNI finder kept, best first; Free WARP moves through these first. */
   working: string[]
+  /** The fastest way the WARP speed finder found, while Free WARP still connects with it. */
+  fast?: WarpFastWay
+}
+
+/** A way into WARP the speed finder measured: Fastest connects with it first, on its gateway. */
+export interface WarpFastWay {
+  method: WarpMethod
+  /** The server name in its ClientHello. */
+  name: string
+  /** The Cloudflare gateway it reached, ip:port. */
+  peer: string
+  mbps: number
+  at: number
+}
+
+/**
+ * One way the WARP speed finder tried: a transport and a server name, on the gateway its scan
+ * found. `cut`: it connected, then stopped carrying traffic within half a minute.
+ */
+export interface WarpSpeedTry {
+  method: WarpMethod
+  name: string
+  state: 'waiting' | 'running' | 'ok' | 'cut' | 'no-tunnel'
+  /** Another gateway for the best way of the first round. */
+  again?: boolean
+  peer?: string
+  readyMs?: number
+  pingMs?: number
+  mbps?: number
+}
+
+export interface WarpSpeedFind {
+  running: boolean
+  startedAt: number
+  finishedAt?: number
+  tries: WarpSpeedTry[]
+  /** What Free WARP connects with from now on, when something carried traffic. */
+  best?: WarpFastWay
+  error?: string
 }
 
 /** `auto`: raced by the "fastest" Auto mode. Gool joins only the "exit outside Iran" one. */
@@ -493,6 +532,17 @@ export interface BridgeApi {
   findWarpNames(extra?: string[]): Promise<WarpDiagnosis>
   /** Drops a name from the clean ones. */
   forgetWarpName(name: string): Promise<WarpNames>
+  /**
+   * The WARP speed finder: measures the download of each transport with each clean name, keeps
+   * the fastest that holds for half a minute, and Free WARP connects with it. Bridge must be
+   * disconnected; stopped with stopWarpDiagnosis. Progress arrives through onWarpSpeed.
+   */
+  findWarpSpeed(): Promise<WarpSpeedFind>
+  /** The last speed finder run, if any. */
+  getWarpSpeed(): Promise<WarpSpeedFind | undefined>
+  onWarpSpeed(cb: (f: WarpSpeedFind) => void): () => void
+  /** Free WARP goes back to racing every way instead of the saved fastest one. */
+  forgetWarpSpeed(): Promise<WarpNames>
   /** Firefox VPN: accounts and locations (starts its core if needed). */
   firefoxInfo(): Promise<FirefoxInfo>
   firefoxSignIn(email: string, password: string): Promise<FirefoxSignIn>

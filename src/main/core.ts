@@ -12,16 +12,16 @@ import { networkInterfaces } from 'node:os'
 import { DnsRelay } from './dnsrelay'
 import { DOH_SERVERS, pickDirectDns, ServerResolver } from './resolve'
 import { buildXrayConfig, needsRelay, xrayServer, xrayWithServerIp, type XrayOutbound } from './xray'
-import { GOOL_RETRY_MS, isHostName, isWarp, masqueSni, SNI_FINDER_POOL, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, warpRegisterArgs, warpShareLink, type WarpState } from './warp'
+import { fastestTry, fastWay, GOOL_RETRY_MS, isHostName, isWarp, masqueSni, masqueSniOrder, SPEED_FIND_AGAIN, SPEED_FIND_HOLD_MS, SPEED_FIND_MEASURE, speedFindTries, SNI_FINDER_POOL, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, warpRegisterArgs, warpShareLink, type WarpState } from './warp'
 import { clearSystemProxy, flushDns, freePort, hasInternetIpv6, networkInfo, setHostRoutes, setSystemProxy } from './system'
 import { handoffCandidates } from './handoff'
 import { findPathMtu, MTU_TARGETS } from './mtu'
 import { FirefoxVpn, isFirefox } from './firefox'
-import { adapterDialer, directPing, quickDown, quickExit, quickPing, quickSpeed, runPath, socksDialer, tcpPing, tlsScreen } from './speedtest'
+import { adapterDialer, directPing, measure, quickDown, quickExit, quickPing, quickSpeed, runPath, socksDialer, tcpPing, tlsScreen } from './speedtest'
 import { isPrivateAddress, middleOf, PUBLIC_KEEP, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MAX, PUBLIC_MEASURE_MS, PUBLIC_SAMPLE_BYTES, PUBLIC_SAMPLE_MAX, PUBLIC_SAMPLE_MS, PUBLIC_SAMPLE_WORKERS, rankPublic, spreadOut } from './publicconfigs'
 import { getWarpAccount, isWarpKey, putWarpLicense, WarpApiError, warpCredentials, type WarpAccountInfo, type WarpCredentials } from './warpplus'
 import { HEALTH_INTERVAL_MS, usesTun } from '../shared/types'
-import type { AppRoute, AppRule, AppTraffic, CoreStatus, HealthCheck, LogLine, MtuResult, ServerProfile, Settings, SpeedPath, SpeedResult, SpeedTestResult, TrafficStats, WarpCheck, WarpDiagnosis, WarpFound, WarpMethod, WarpNameResult, WarpNames } from '../shared/types'
+import type { AppRoute, AppRule, AppTraffic, CoreStatus, HealthCheck, LogLine, MtuResult, ServerProfile, Settings, SpeedPath, SpeedResult, SpeedTestResult, TrafficStats, WarpCheck, WarpDiagnosis, WarpSpeedFind, WarpSpeedTry, WarpFound, WarpMethod, WarpNameResult, WarpNames } from '../shared/types'
 
 export interface CorePaths {
   singBox: string
@@ -785,6 +785,23 @@ export class Core extends EventEmitter {
       })
       this.checkCancelled(gen)
     }
+    // Fastest starts with the way the speed finder measured fastest, on its gateway, and races
+    // every way only if that doesn't answer.
+    const fast = !shared && !peer ? fastWay(this.readWarpState()) : undefined
+    if (fast && !winner) {
+      this.log(`Free WARP: connecting the fastest way the speed finder found, ${warpLabel(fast.method)} with ${fast.name} via ${fast.peer}`)
+      this.progress('Connecting the fastest way the speed finder found')
+      winner = await this.launchWarp(fast.method, await freePort(), { peer: fast.peer, timeoutMs: WARP_PEER_MS, account, sni: fast.name }).catch((e) => {
+        this.checkCancelled(gen)
+        // A gateway that stopped answering would only slow every connect down: race from now on.
+        const state = this.readWarpState()
+        this.writeWarpState({ ...state, fast: undefined })
+        this.log(`Free WARP: the speed finder's way didn't answer (${e instanceof Error ? e.message : e}); racing every way, and from now on too. Run the speed finder again to find a new one.`, 'warn')
+        this.progress("The fastest way didn't answer; looking for another")
+        return undefined
+      })
+      this.checkCancelled(gen)
+    }
     // What worked on the sender's network may not work on this one, so a received config may
     // change its method too.
     if (!winner) winner = await this.raceWarpMethods(shared ? warpMethods({ method: 'auto' }) : methods, gen, account)
@@ -1123,7 +1140,129 @@ export class Core extends EventEmitter {
   /** The server name Free WARP uses now, and the last network test. */
   warpNames(): WarpNames {
     const state = this.readWarpState()
-    return { current: masqueSni(state), chosen: !!state.sniChosen, last: this.lastDiagnosis, working: state.sniWorking ?? [] }
+    return { current: masqueSni(state), chosen: !!state.sniChosen, last: this.lastDiagnosis, working: state.sniWorking ?? [], fast: fastWay(state) }
+  }
+
+  /** Free WARP races every way again instead of starting with the speed finder's. */
+  forgetWarpSpeed(): WarpNames {
+    const state = this.readWarpState()
+    if (state.fast) {
+      this.writeWarpState({ ...state, fast: undefined })
+      this.log('Free WARP: forgot the speed finder\'s fastest way; Fastest races every way again')
+    }
+    return this.warpNames()
+  }
+
+  lastSpeedFind?: WarpSpeedFind
+  private speedAbort?: AbortController
+
+  /**
+   * The WARP speed finder, on the real network (Bridge must be disconnected): for each of the best
+   * clean names, a WARP tunnel over HTTP/2, over HTTP/2 with a split ClientHello and (once) over
+   * HTTP/3, each on the gateway a fresh scan finds; then a download through it, and pings until it
+   * has held for half a minute. The best way of that round is tried on two more gateways. The
+   * fastest that held is saved, and Fastest connects with it, on that gateway, before racing.
+   */
+  async findWarpSpeed(onUpdate: (f: WarpSpeedFind) => void): Promise<WarpSpeedFind> {
+    if (this.status.state !== 'stopped') throw new Error('Disconnect first: the test runs on your own network, not through the VPN')
+    if (this.scanningWarp) throw new Error('Already testing or finding WARP configs')
+    const exe = this.paths.aether
+    if (!exe || !existsSync(exe)) throw new Error('WARP core (aether.exe) not found; reinstall Bridge')
+    this.scanningWarp = true
+    this.diagnosisStopped = false
+    this.speedAbort = new AbortController()
+    const f: WarpSpeedFind = { running: true, startedAt: Date.now(), tries: speedFindTries(masqueSniOrder(this.readWarpState())) }
+    const emit = () => {
+      this.lastSpeedFind = structuredClone(f)
+      onUpdate(this.lastSpeedFind)
+    }
+    const show = (x: WarpSpeedTry) =>
+      `${warpLabel(x.method)} + ${x.name}${x.again ? ' (another gateway)' : ''}: ${x.state === 'ok' || x.state === 'cut' ? `${x.mbps ?? 0} Mbps${x.pingMs ? `, ${x.pingMs} ms` : ''}${x.state === 'cut' ? ', then cut' : ''}` : x.state}${x.peer ? ` via ${x.peer}` : ''}`
+    try {
+      emit()
+      this.log(`WARP speed finder: ${f.tries.length} ways`)
+      mkdirSync(this.warpDir, { recursive: true })
+      if (!existsSync(join(this.warpDir, WARP_IDENTITY_FILE))) await this.registerWarp(() => {
+        if (this.diagnosisHalted) throw new Cancelled()
+      })
+      if ((await directPing(8000).catch(() => undefined)) === undefined) throw new Error("Your own internet doesn't work right now, so WARP can't be tested")
+      // One at a time: tunnels measured together would share the line and each look slower.
+      const runAll = async () => {
+        for (const x of f.tries) {
+          if (this.diagnosisHalted) throw new Cancelled()
+          if (x.state !== 'waiting') continue
+          x.state = 'running'
+          emit()
+          await this.measureWarpWay(x, emit)
+          if (this.diagnosisHalted) throw new Cancelled()
+          this.log(`WARP speed finder: ${show(x)}`)
+          emit()
+        }
+      }
+      await runAll()
+      const first = fastestTry(f.tries)
+      if (first) {
+        f.tries.push(...Array.from({ length: SPEED_FIND_AGAIN }, (): WarpSpeedTry => ({ method: first.method, name: first.name, state: 'waiting', again: true })))
+        emit()
+        await runAll()
+      }
+      const best = fastestTry(f.tries)
+      if (!best) throw new Error('No way into WARP carried traffic for half a minute on this network. Run the SNI finder for other clean names, or try Firefox VPN.')
+      f.best = { method: best.method, name: best.name, peer: best.peer!, mbps: best.mbps!, at: Date.now() }
+      const state = this.readWarpState()
+      // Its name becomes the one in use, as Bridge's own choice: the firewall may still learn it.
+      this.writeWarpState({ ...state, fast: f.best, sni: best.name, sniChosen: undefined })
+      this.log(`WARP speed finder: fastest is ${warpLabel(best.method)} with ${best.name} via ${best.peer} (${best.mbps} Mbps); Fastest connects with it from now on`)
+    } catch (e) {
+      f.error = e instanceof Cancelled || this.speedAbort.signal.aborted ? 'Stopped' : e instanceof Error ? e.message : String(e)
+      for (const x of f.tries) if (x.state === 'running') x.state = 'waiting'
+    } finally {
+      this.scanningWarp = false
+      this.speedAbort = undefined
+      f.running = false
+      f.finishedAt = Date.now()
+      emit()
+    }
+    return this.lastSpeedFind!
+  }
+
+  /** One way: a fresh tunnel, a download through it, then pings until it has held SPEED_FIND_HOLD_MS. */
+  private async measureWarpWay(x: WarpSpeedTry, emit: () => void): Promise<void> {
+    let w: WarpWinner
+    try {
+      w = await this.launchWarp(x.method, await freePort(), { fresh: true, timeoutMs: x.method === 'h3' ? WARP_TEST_UDP_MS : WARP_TEST_NAME_MS, sni: x.name })
+    } catch {
+      x.state = 'no-tunnel'
+      return
+    }
+    try {
+      x.peer = w.peer
+      x.readyMs = w.readyMs
+      const t0 = Date.now()
+      x.pingMs = await quickPing(w.port, 5000)
+      emit()
+      const got = await measure(socksDialer(w.port), false, SPEED_FIND_MEASURE, {
+        signal: this.speedAbort?.signal,
+        onMbps: (m) => {
+          x.mbps = Math.round(m * 10) / 10
+          emit()
+        }
+      }).catch(() => undefined)
+      x.mbps = got ? Math.round(got.mbps * 10) / 10 : 0
+      emit()
+      let held = !!got && got.mbps > 0
+      while (held && Date.now() - t0 < SPEED_FIND_HOLD_MS && !this.diagnosisHalted) {
+        await new Promise((r) => setTimeout(r, 5000))
+        const ms = await quickPing(w.port, 5000)
+        if (ms === undefined) held = false
+        else x.pingMs = Math.min(x.pingMs ?? ms, ms)
+      }
+      if (this.diagnosisHalted) return void (x.state = 'waiting')
+      x.state = held ? 'ok' : 'cut'
+    } finally {
+      this.warpChildren.delete(w.child)
+      await killProcess(w.child)
+    }
   }
 
   /** Drops a name from the clean ones; if Free WARP was using it, Bridge picks the next. */
@@ -1152,6 +1291,7 @@ export class Core extends EventEmitter {
 
   stopWarpDiagnosis(): void {
     this.diagnosisStopped = true
+    this.speedAbort?.abort()
   }
 
   /** Stopped by the user, or Bridge started connecting: the test would only measure the VPN. */

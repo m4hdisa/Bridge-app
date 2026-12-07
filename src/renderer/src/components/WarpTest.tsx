@@ -2,8 +2,9 @@
 // names (the name a WARP tunnel shows the firewall) get through. The best one becomes the one Free
 // WARP uses; the user can pick another, or type a name of their own and test it.
 import { useEffect, useState } from 'react'
-import { Check, CircleDashed, Copy, LoaderCircle, Minus, Play, RotateCcw, Search, Square, Stethoscope, X } from 'lucide-react'
-import type { WarpCheck, WarpDiagnosis, WarpNameResult, WarpNames } from '../../../shared/types'
+import { Check, CircleDashed, Copy, Gauge, LoaderCircle, Minus, Play, RotateCcw, Search, Square, Stethoscope, X } from 'lucide-react'
+import type { WarpCheck, WarpDiagnosis, WarpMethod, WarpNameResult, WarpNames, WarpSpeedFind, WarpSpeedTry } from '../../../shared/types'
+import { mbps } from '../format'
 import { api, type PageProps } from '../App'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
@@ -432,6 +433,130 @@ export function SniFinder({ connected, run }: { connected: boolean; run: PagePro
             })
           )}
         </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+const SPEED_METHOD_LABELS: Partial<Record<WarpMethod, string>> = {
+  h2: 'HTTP/2',
+  'h2-fragment': 'HTTP/2 + fragment',
+  h3: 'HTTP/3'
+}
+
+function speedText(x: WarpSpeedTry, finished: boolean): string {
+  if (x.state === 'waiting') return finished ? t('Not tested') : t('Waiting')
+  if (x.state === 'running') return x.mbps ? mbps(x.mbps) : x.peer ? t('Measuring…') : t('Connecting…')
+  if (x.state === 'no-tunnel') return t("Doesn't connect")
+  if (x.state === 'cut') return x.mbps ? t('{speed}, then cut', { speed: mbps(x.mbps) }) : t('Connects, but no traffic gets through')
+  return x.pingMs ? `${mbps(x.mbps ?? 0)} · ${x.pingMs} ms` : mbps(x.mbps ?? 0)
+}
+
+/**
+ * The WARP speed finder on the Tools page: each way into Free WARP with the best clean names,
+ * measured one at a time on your own network. The fastest that holds is what Fastest connects with.
+ */
+export function WarpSpeedFinder({ connected, run }: { connected: boolean; run: PageProps['run'] }) {
+  const [f, setF] = useState<WarpSpeedFind>()
+  const [names, setNames] = useState<WarpNames>()
+
+  useEffect(() => {
+    void api.getWarpSpeed().then((x) => x && setF(x))
+    void api.getWarpNames().then(setNames)
+    return api.onWarpSpeed((x) => {
+      setF(x)
+      if (!x.running) void api.getWarpNames().then(setNames)
+    })
+  }, [])
+
+  const running = !!f?.running
+  const start = () =>
+    void run(async () => {
+      if (connected) await api.disconnect()
+      return api.findWarpSpeed()
+    }).then(() => api.getWarpNames().then(setNames))
+  const forget = () => run(async () => setNames(await api.forgetWarpSpeed()), () => t('Free WARP races every way again'))
+  const done = f?.tries.filter((x) => x.state !== 'waiting' && x.state !== 'running').length ?? 0
+  const fast = names?.fast
+  // One row only, even when two tries reached the same gateway.
+  const best = f?.best
+  const bestIndex = best && !running ? f.tries.findIndex((x) => x.state === 'ok' && x.method === best.method && x.name === best.name && x.peer === best.peer && x.mbps === best.mbps) : -1
+  const isBest = (i: number) => i === bestIndex
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <CardTitle className="flex items-center gap-2">
+              <Emoji name="rocket" className="size-6" />
+              {t('WARP speed finder')}
+            </CardTitle>
+            <CardDescription className="mt-1.5 max-w-lg">
+              {t('Measures the download of each way into Free WARP with your best clean names, on your own network, and Free WARP connects with the fastest. Takes about five minutes and up to 250 MB of data.')}
+            </CardDescription>
+          </div>
+          {running ? (
+            <Button variant="outline" size="sm" className="shrink-0" onClick={() => void api.stopWarpDiagnosis()}>
+              <Square />
+              {t('Stop')}
+            </Button>
+          ) : (
+            <Button size="sm" className="shrink-0" onClick={start}>
+              <Gauge />
+              {t('Find the fastest')}
+            </Button>
+          )}
+        </div>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {connected && !running && <p className="text-warning text-xs">{t('Bridge is connected. The finder disconnects first, because it tests WARP on your own network.')}</p>}
+
+        {f && (
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-3 text-xs">
+              <span className="text-muted-foreground">{t('{done} of {total} ways measured', { done, total: f.tries.length })}</span>
+              {running && <LoaderCircle className="text-muted-foreground size-3.5 shrink-0 animate-spin" />}
+            </div>
+            <div className="bg-muted h-1 overflow-hidden rounded-full">
+              <div className="bg-brand h-full rounded-full transition-[width] duration-500" style={{ width: `${Math.round((done / Math.max(1, f.tries.length)) * 100)}%` }} />
+            </div>
+            <div className="flex flex-col">
+              {f.tries.map((x, i) => (
+                <div key={i} className={cn('flex items-center gap-2.5 rounded-lg border px-3 py-1.5 text-xs', isBest(i) ? 'border-brand/50 bg-primary/8' : 'border-transparent')}>
+                  <StateIcon state={x.state === 'ok' ? 'works' : x.state} />
+                  <span className="shrink-0 font-medium" dir="ltr">
+                    {t(SPEED_METHOD_LABELS[x.method] ?? x.method)}
+                  </span>
+                  <span dir="ltr" className="text-muted-foreground min-w-0 truncate font-mono">
+                    {x.name}
+                  </span>
+                  {x.again && <span className="text-muted-foreground shrink-0">{t('another gateway')}</span>}
+                  <span dir="auto" className={cn('tabular ms-auto shrink-0', x.state === 'ok' ? 'font-semibold' : 'text-muted-foreground')}>{speedText(x, !running)}</span>
+                  {isBest(i) && <Badge variant="primary">{t('Fastest')}</Badge>}
+                </div>
+              ))}
+            </div>
+            {f.error && <p className="text-destructive text-xs">{f.error === 'Stopped' ? t('Stopped. Free WARP keeps connecting as before.') : t(f.error)}</p>}
+          </div>
+        )}
+
+        {fast ? (
+          <div className="flex items-center justify-between gap-4">
+            <p className="text-sm">
+              {t('Free WARP connects with {way} and {name} first ({speed} when measured).', {
+                way: t(SPEED_METHOD_LABELS[fast.method] ?? fast.method),
+                name: fast.name,
+                speed: mbps(fast.mbps)
+              })}
+            </p>
+            <Button variant="ghost" size="sm" className="shrink-0" disabled={running} onClick={() => void forget()}>
+              {t('Forget')}
+            </Button>
+          </div>
+        ) : (
+          !running && <p className="text-muted-foreground text-xs">{t('Not run yet, so Free WARP races every way and takes the first that works.')}</p>
+        )}
       </CardContent>
     </Card>
   )

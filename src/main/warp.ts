@@ -5,7 +5,7 @@
 //   app -> TUN -> sing-box (rules) -> socks 127.0.0.1 -> aether.exe -> Cloudflare WARP
 import { randomUUID } from 'node:crypto'
 import { deflateRawSync, inflateRawSync } from 'node:zlib'
-import { WARP_METHODS, type ServerProfile, type WarpFound, type WarpMethod, type WarpOptions } from '../shared/types'
+import { WARP_METHODS, type ServerProfile, type WarpFastWay, type WarpFound, type WarpMethod, type WarpOptions, type WarpSpeedTry } from '../shared/types'
 
 /** Name of the identity file Aether keeps beside `--config` (its WARP account); keep it, or Cloudflare rate-limits new sign-ups. */
 export const WARP_IDENTITY_FILE = 'aether-masque.toml'
@@ -340,6 +340,43 @@ export interface WarpState {
   sniChosen?: boolean
   /** The names the last network test found working on this network, best first. */
   sniWorking?: string[]
+  /** The fastest way the speed finder found; used while its name is still the one in use (see fastWay). */
+  fast?: WarpFastWay
+}
+
+/**
+ * The speed finder's fastest way, while Free WARP still uses its server name: once the firewall
+ * learns that name and Bridge moves on (or the user picks another), Fastest races every way again.
+ */
+export function fastWay(state: WarpState): WarpFastWay | undefined {
+  const f = state.fast
+  return f && f.peer && f.name === masqueSni(state) && WARP_METHODS.some((m) => m.id === f.method) ? f : undefined
+}
+
+/** How many clean names the speed finder measures (the best ones), and the download it makes with each way. */
+export const SPEED_FIND_NAMES = 3
+export const SPEED_FIND_MEASURE = { streams: 4, durationMs: 8000, warmupMs: 2000, maxBytes: 25_000_000 }
+/** After measuring, the tunnel is kept and pinged this long: the firewall cuts a learned name within about 20 s. */
+export const SPEED_FIND_HOLD_MS = 30_000
+/** The best way of the first round is tried this many more times, each on the gateway a fresh scan finds. */
+export const SPEED_FIND_AGAIN = 2
+
+/**
+ * The ways the speed finder measures, in order: HTTP/2 with and without the split ClientHello for
+ * each of the best clean names, and HTTP/3 once (it fails fast where UDP is blocked).
+ */
+export function speedFindTries(names: string[]): WarpSpeedTry[] {
+  const list = names.slice(0, SPEED_FIND_NAMES)
+  return list.flatMap((name, i): WarpSpeedTry[] => [
+    { method: 'h2', name, state: 'waiting' },
+    { method: 'h2-fragment', name, state: 'waiting' },
+    ...(i === 0 ? [{ method: 'h3' as const, name, state: 'waiting' as const }] : [])
+  ])
+}
+
+/** The fastest try that held, if any. */
+export function fastestTry(tries: WarpSpeedTry[]): WarpSpeedTry | undefined {
+  return tries.filter((x) => x.state === 'ok' && !!x.peer && (x.mbps ?? 0) > 0).sort((a, b) => (b.mbps ?? 0) - (a.mbps ?? 0))[0]
 }
 
 export const WARP_STATE_FILE = 'bridge-warp-state.json'

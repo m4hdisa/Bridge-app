@@ -87,6 +87,7 @@ Bridge connects to **Cloudflare WARP** through the [Aether](https://github.com/C
 
 - **Network test** (the stethoscope on the Free WARP card) shows where WARP is blocked on your network and which names get through. You can also type a name of your own, test it, or use it straight away.
 - **SNI finder** (Tools) checks dozens of names on your network and keeps the clean ones; Free WARP moves through those first.
+- **WARP speed finder** (Tools) measures the download of each way in (HTTP/2, HTTP/2 with a split ClientHello, HTTP/3) with your best clean names, keeps the fastest that isn't cut within half a minute, and Fastest connects with it on the same Cloudflare gateway.
 
 > [!NOTE]
 > If no name gets through, the firewall is blocking WARP itself. Try another network (a mobile hotspot, for example), a location through Psiphon, or a server of your own.

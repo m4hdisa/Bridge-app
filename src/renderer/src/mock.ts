@@ -1,6 +1,6 @@
 // Fake backend so the UI can run in a normal browser (npm run dev:ui).
 // Nothing here touches the network or the system.
-import type { AppState, BridgeApi, FirefoxInfo, CoreStatus, LogLine, SpeedTestStatus, TrafficStats, UpdateStatus, WarpDiagnosis, WarpNameResult } from '../../shared/types'
+import type { AppState, BridgeApi, FirefoxInfo, CoreStatus, LogLine, SpeedTestStatus, TrafficStats, UpdateStatus, WarpDiagnosis, WarpFastWay, WarpNameResult, WarpSpeedFind } from '../../shared/types'
 
 type Listener<T> = (v: T) => void
 
@@ -61,6 +61,9 @@ export function createMockBridge(): BridgeApi {
   let warpName = 'chatgpt.com'
   let warpChosen = false
   let warpWorking: string[] = ['chatgpt.com', 'openai.com']
+  const warpSpeedListeners = new Set<Listener<WarpSpeedFind>>()
+  let lastSpeed: WarpSpeedFind | undefined
+  let warpFast: WarpFastWay | undefined
   const firefox: FirefoxInfo = {
     installed: true,
     accounts: [],
@@ -194,11 +197,11 @@ export function createMockBridge(): BridgeApi {
     stopWarpDiagnosis: async () => {
       diagStopped = true
     },
-    getWarpNames: async () => ({ current: warpName, chosen: warpChosen, last: lastDiag, working: warpWorking }),
+    getWarpNames: async () => ({ current: warpName, chosen: warpChosen, last: lastDiag, working: warpWorking, fast: warpFast?.name === warpName ? warpFast : undefined }),
     setWarpName: async (name) => {
       warpChosen = !!name
       warpName = name || warpWorking[0] || 'chatgpt.com'
-      return { current: warpName, chosen: warpChosen, last: lastDiag, working: warpWorking }
+      return { current: warpName, chosen: warpChosen, last: lastDiag, working: warpWorking, fast: warpFast?.name === warpName ? warpFast : undefined }
     },
     findWarpNames: async (extra) => {
       diagStopped = false
@@ -287,9 +290,76 @@ export function createMockBridge(): BridgeApi {
     forgetWarpName: async (name) => {
       warpWorking = warpWorking.filter((n) => n !== name)
       if (warpName === name) [warpName, warpChosen] = [warpWorking[0] ?? 'chatgpt.com', false]
-      return { current: warpName, chosen: warpChosen, last: lastDiag, working: warpWorking }
+      return { current: warpName, chosen: warpChosen, last: lastDiag, working: warpWorking, fast: warpFast?.name === warpName ? warpFast : undefined }
     },
     onWarpDiagnosis: sub(diagListeners),
+    // The pretend network: UDP is blocked, the split ClientHello is a little faster, openai.com gets cut.
+    findWarpSpeed: async () => {
+      diagStopped = false
+      const names = warpWorking.slice(0, 3)
+      const f: WarpSpeedFind = {
+        running: true,
+        startedAt: Date.now(),
+        tries: names.flatMap((name, i) => [
+          { method: 'h2' as const, name, state: 'waiting' as const },
+          { method: 'h2-fragment' as const, name, state: 'waiting' as const },
+          ...(i === 0 ? [{ method: 'h3' as const, name, state: 'waiting' as const }] : [])
+        ])
+      }
+      const emit = () => {
+        lastSpeed = structuredClone(f)
+        warpSpeedListeners.forEach((l) => l(structuredClone(f)))
+      }
+      const runAll = async () => {
+        for (const x of f.tries) {
+          if (diagStopped) break
+          if (x.state !== 'waiting') continue
+          x.state = 'running'
+          emit()
+          await wait(600)
+          if (x.method === 'h3') {
+            x.state = 'no-tunnel'
+            emit()
+            continue
+          }
+          x.peer = `162.159.198.${1 + Math.floor(Math.random() * 3)}:443`
+          x.pingMs = 180 + Math.round(Math.random() * 120)
+          const top = (x.method === 'h2-fragment' ? 14 : 9) + Math.random() * 6
+          for (let k = 1; k <= 4 && !diagStopped; k++) {
+            await wait(250)
+            x.mbps = Math.round(top * (k / 4) * 10) / 10
+            emit()
+          }
+          x.state = diagStopped ? 'waiting' : x.name === 'openai.com' ? 'cut' : 'ok'
+          emit()
+        }
+      }
+      emit()
+      await runAll()
+      const fastest = () => f.tries.filter((x) => x.state === 'ok').sort((a, b) => (b.mbps ?? 0) - (a.mbps ?? 0))[0]
+      const first = fastest()
+      if (first && !diagStopped) {
+        f.tries.push({ method: first.method, name: first.name, state: 'waiting', again: true }, { method: first.method, name: first.name, state: 'waiting', again: true })
+        await runAll()
+      }
+      const best = fastest()
+      if (diagStopped) f.error = 'Stopped'
+      else if (best) {
+        f.best = { method: best.method, name: best.name, peer: best.peer!, mbps: best.mbps!, at: Date.now() }
+        warpFast = f.best
+        warpName = best.name
+        warpChosen = false
+      }
+      Object.assign(f, { running: false, finishedAt: Date.now() })
+      emit()
+      return structuredClone(f)
+    },
+    getWarpSpeed: async () => lastSpeed,
+    onWarpSpeed: sub(warpSpeedListeners),
+    forgetWarpSpeed: async () => {
+      warpFast = undefined
+      return { current: warpName, chosen: warpChosen, last: lastDiag, working: warpWorking }
+    },
     shareWarp: async (id) => {
       await new Promise((r) => setTimeout(r, 1500))
       const link = `bridge://warp?m=${state.servers.find((s) => s.id === id)?.warp?.method}&a=preview`

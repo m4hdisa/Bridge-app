@@ -15,6 +15,7 @@ import { answerAddresses } from '../src/main/dnsrelay'
 import { hasInternetIpv6, proxyCleanupCommand } from '../src/main/system'
 import { findPathMtu, recommendMtu } from '../src/main/mtu'
 import { adapterDialer, averageMbps } from '../src/main/speedtest'
+import { fastestTry, fastWay, speedFindTries } from '../src/main/warp'
 import { Store } from '../src/main/store'
 import type { DirectDns } from '../src/main/resolve'
 import type { AppRule, ConnectionMode, ServerProfile, Settings } from '../src/shared/types'
@@ -401,6 +402,22 @@ console.log('Defaults (a PC with no other VPN or game tool open)')
   if (load({ showInDiscord: false, settingsVersion: 2 }).showInDiscord && !load({ showInDiscord: false, settingsVersion: 3 }).showInDiscord)
     ok('the Discord activity turns on once, and stays off when turned off after that')
   else fail('Discord activity once', 'wrong')
+  {
+    const tries = speedFindTries(['chatgpt.com', 'openai.com', 'stackoverflow.com', 'claude.ai'])
+    if (tries.length === 7 && tries.filter((x) => x.method === 'h3').length === 1 && !tries.some((x) => x.name === 'claude.ai')) ok('the speed finder measures HTTP/2, the split ClientHello and HTTP/3 once, for the three best names')
+    else fail('speed finder ways', JSON.stringify(tries))
+    const best = fastestTry([
+      { method: 'h2', name: 'a.com', state: 'cut', peer: '1.1.1.1:443', mbps: 40 },
+      { method: 'h2-fragment', name: 'a.com', state: 'ok', peer: '1.1.1.2:443', mbps: 12 },
+      { method: 'h2', name: 'b.com', state: 'ok', mbps: 30 },
+      { method: 'h2', name: 'c.com', state: 'ok', peer: '1.1.1.3:443', mbps: 9 }
+    ])
+    if (best?.peer === '1.1.1.2:443') ok('the fastest way that held wins; a faster one that was cut, or one without a gateway, does not')
+    else fail('fastest way', JSON.stringify(best))
+    const fast = { method: 'h2-fragment' as const, name: 'openai.com', peer: '1.1.1.2:443', mbps: 12, at: 0 }
+    if (fastWay({ fast, sni: 'openai.com' }) && !fastWay({ fast, sni: 'stackoverflow.com' }) && !fastWay({ fast })) ok('Fastest uses the measured way only while its server name is the one in use')
+    else fail('fast way and its name', 'wrong')
+  }
   const strictTun = (localDns?: DirectDns) =>
     (buildConfig({ server: profiles[0], settings: { ...settings, strictRoute: true }, appRules, clashApi: { port: 19090, secret: 'x' }, appRulesDir: join(dir, 'apps'), localDns }) as { inbounds: { type: string; strict_route?: boolean }[] }).inbounds.find((i) => i.type === 'tun')?.strict_route
   if (strictTun({ type: 'https', server: '1.1.1.1' }) === true) ok('Strict mode is on with DNS-over-HTTPS')

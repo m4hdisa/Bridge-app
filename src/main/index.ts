@@ -769,6 +769,9 @@ handle('stopWarpDiagnosis', () => core.stopWarpDiagnosis())
 handle('getWarpNames', () => core.warpNames())
 handle('findWarpNames', (extra?: string[]) => core.diagnoseWarp(Array.isArray(extra) ? extra.map(String) : undefined, (d) => send('warpDiagnosis', d), true))
 handle('forgetWarpName', (name: string) => core.forgetWarpName(String(name ?? '')))
+handle('findWarpSpeed', () => core.findWarpSpeed((f) => send('warpSpeed', f)))
+handle('getWarpSpeed', () => core.lastSpeedFind)
+handle('forgetWarpSpeed', () => core.forgetWarpSpeed())
 handle('setWarpName', async (name: string) => {
   const names = core.setWarpName(String(name ?? ''))
   // Every WARP connection uses the name, a received config's too.
