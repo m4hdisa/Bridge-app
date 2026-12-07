@@ -18,8 +18,8 @@ extraResources:
     to: xray
   - from: resources/aether
     to: aether
-  - from: resources/arman
-    to: arman
+  - from: resources/fox
+    to: fox
   - from: resources/rules
     to: rules
   - from: resources/perapp

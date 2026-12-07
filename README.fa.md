@@ -221,7 +221,7 @@ npm run selftest
 - [sing-box](https://github.com/SagerNet/sing-box)، مجوز GPL-3.0-or-later. کد منبع: https://github.com/SagerNet/sing-box
 - [Xray-core](https://github.com/XTLS/Xray-core)، مجوز MPL-2.0. کد منبع: https://github.com/XTLS/Xray-core
 - [Aether](https://github.com/CluvexStudio/Aether) ساخته‌ی CluvexStudio ([تلگرام](https://t.me/CluvexStudio))، مجوز AGPL-3.0، برای سرور رایگان WARP، همراه با [Psiphon](https://github.com/Psiphon-Labs/psiphon-tunnel-core) (مجوز GPL-3.0) از همان Release خود Aether برای WARP + Psiphon. Bridge فایل‌های رسمی `aether.exe` و `psiphon-tunnel-core.exe` را بدون تغییر و به‌عنوان برنامه‌ی جدا اجرا می‌کند. کد منبع: https://github.com/CluvexStudio/Aether
-- [Arman VPN](https://github.com/armanlife/arman-vpn-client) ساخته‌ی armanlife، مجوز GPL-3.0، برای Firefox VPN. Bridge فایل `arman-vpn-core.exe` آن را بدون تغییر و به‌عنوان برنامه‌ی جدا اجرا می‌کند. کد منبع: https://github.com/armanlife/arman-vpn-client
+- [Arman VPN](https://github.com/armanlife/arman-vpn-client) ساخته‌ی armanlife، مجوز GPL-3.0، برای Firefox VPN. Bridge فایل `arman-vpn-core.exe` آن را با نام `bridge-fox.exe` (فقط تغییر نام، بدون تغییر دیگر) همراه دارد و به‌عنوان برنامه‌ی جدا اجرا می‌کند. کد منبع: https://github.com/armanlife/arman-vpn-client
 - [rule-setهای ایران برای sing-box](https://github.com/Chocolate4U/Iran-sing-box-rules) ساخته‌ی Chocolate4U.
 - [Telegram Animated Emojis](https://github.com/Tarikul-Islam-Anik/Telegram-Animated-Emojis) ساخته‌ی Tarikul Islam Anik، برای ایموجی‌های متحرک برنامه (طرح ایموجی‌ها مال تلگرام است).
 

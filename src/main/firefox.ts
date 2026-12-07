@@ -1,7 +1,7 @@
 // Firefox VPN: Mozilla's free proxies (the VPN built into Firefox), reached through Arman VPN's core
-// (github.com/armanlife/arman-vpn-client, GPL-3.0). Bridge runs arman-vpn-core.exe unmodified as a
-// separate program, drives it through its local control API (core/doc/DASHBOARD.md), and points
-// sing-box at the SOCKS5 port it opens. The user signs in with their own Mozilla account; Arman keeps
+// (github.com/armanlife/arman-vpn-client, GPL-3.0). Bridge ships arman-vpn-core.exe renamed to
+// bridge-fox.exe, otherwise unmodified, runs it as a separate program, drives it through its local
+// control API (core/doc/DASHBOARD.md), and points sing-box at the SOCKS5 port it opens. The user signs in with their own Mozilla account; Arman keeps
 // the account in Bridge's own folder for it. Not made, owned, sponsored or endorsed by Mozilla.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
@@ -64,7 +64,7 @@ export class FirefoxVpn {
   }
 
   private async start(): Promise<void> {
-    if (!this.installed) throw new Error('The Firefox VPN core (arman-vpn-core.exe) is missing; reinstall Bridge')
+    if (!this.installed) throw new Error('The Firefox VPN core (bridge-fox.exe) is missing; reinstall Bridge')
     mkdirSync(this.dataDir, { recursive: true })
     const tokenFile = join(this.dataDir, 'local-api.token')
     const before = existsSync(tokenFile) ? statSync(tokenFile).mtimeMs : 0
@@ -112,12 +112,12 @@ export class FirefoxVpn {
     throw new Error('The Firefox VPN core did not answer in time')
   }
 
-  private async call<T = Json>(method: string, path: string, body?: unknown): Promise<T> {
+  private async call<T = Json>(method: string, path: string, body?: unknown, timeoutMs = 15_000): Promise<T> {
     const res = await fetch(`http://127.0.0.1:${this.panelPort}${path}`, {
       method,
       headers: { 'X-Local-Token': this.token, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(15_000)
+      signal: AbortSignal.timeout(timeoutMs)
     })
     const text = await res.text()
     const json = (text ? JSON.parse(text) : {}) as Json
@@ -125,9 +125,9 @@ export class FirefoxVpn {
     return json as T
   }
 
-  private async api<T = Json>(method: string, path: string, body?: unknown): Promise<T> {
+  private async api<T = Json>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
     await this.ensure()
-    return this.call<T>(method, path, body)
+    return this.call<T>(method, path, body, timeoutMs)
   }
 
   async info(): Promise<FirefoxInfo> {
@@ -152,7 +152,8 @@ export class FirefoxVpn {
       code: String(l.code ?? ''),
       name: String(l.name ?? l.code ?? ''),
       city: typeof l.city === 'string' ? l.city : undefined,
-      pingMs: typeof l.ping_ms === 'number' ? l.ping_ms : undefined,
+      // -1 is a location that didn't answer, as Bridge shows a timeout everywhere.
+      pingMs: typeof l.ping_ms === 'number' ? l.ping_ms : l.ping_error ? -1 : undefined,
       recommended: !!l.recommended
     }))
     return { installed: true, accounts, locations }
@@ -167,6 +168,15 @@ export class FirefoxVpn {
       errorCode: typeof j.error_code === 'string' ? j.error_code : undefined,
       captcha: typeof j.captcha === 'string' && j.captcha.startsWith('data:image/') ? j.captcha : undefined
     }
+  }
+
+  /**
+   * Measures each location's real delay through the tunnel, so only while Firefox VPN is
+   * connected (the core answers 409 otherwise). Takes up to two minutes.
+   */
+  async pingLocations(): Promise<FirefoxInfo> {
+    await this.api('POST', '/api/locations/ping', {}, 150_000)
+    return this.info()
   }
 
   async signIn(email: string, password: string): Promise<FirefoxSignIn> {

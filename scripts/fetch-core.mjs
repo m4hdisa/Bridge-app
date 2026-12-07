@@ -22,7 +22,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const coreDir = join(root, 'resources', 'core')
 const xrayDir = join(root, 'resources', 'xray')
 const aetherDir = join(root, 'resources', 'aether')
-const armanDir = join(root, 'resources', 'arman')
+// Shipped as bridge-fox.exe: Arman's arman-vpn-core.exe, renamed, otherwise unmodified.
+const foxDir = join(root, 'resources', 'fox')
 const rulesDir = join(root, 'resources', 'rules')
 
 // Windows' own bsdtar reads .zip; a GNU tar earlier in PATH (Git Bash) does not.
@@ -203,14 +204,15 @@ async function fetchArman() {
   const zipPath = join(work, 'arman.zip')
   writeFileSync(zipPath, zip)
   execFileSync(TAR, ['-xf', zipPath, '-C', work])
-  rmSync(armanDir, { recursive: true, force: true })
-  mkdirSync(armanDir, { recursive: true })
-  cpSync(join(work, 'Arman VPN', 'core', 'arman-vpn-core.exe'), join(armanDir, 'arman-vpn-core.exe'))
-  writeFileSync(join(armanDir, 'LICENSE'), await download(`https://raw.githubusercontent.com/armanlife/arman-vpn-client/v${ARMAN_VERSION}/LICENSE`))
+  rmSync(foxDir, { recursive: true, force: true })
+  mkdirSync(foxDir, { recursive: true })
+  cpSync(join(work, 'Arman VPN', 'core', 'arman-vpn-core.exe'), join(foxDir, 'bridge-fox.exe'))
+  writeFileSync(join(foxDir, 'LICENSE'), await download(`https://raw.githubusercontent.com/armanlife/arman-vpn-client/v${ARMAN_VERSION}/LICENSE`))
   writeFileSync(
-    join(armanDir, 'SOURCE.txt'),
+    join(foxDir, 'SOURCE.txt'),
     [
-      `arman-vpn-core.exe from Arman VPN ${ARMAN_VERSION}, licensed under GPL-3.0 (see LICENSE).`,
+      `bridge-fox.exe is arman-vpn-core.exe from Arman VPN ${ARMAN_VERSION}, renamed and otherwise unmodified,`,
+      'licensed under GPL-3.0 (see LICENSE).',
       `Source code: https://github.com/armanlife/arman-vpn-client/tree/v${ARMAN_VERSION}`,
       '',
       'Bridge runs this program unmodified, as a separate program, for its Firefox VPN way in.',
@@ -218,7 +220,7 @@ async function fetchArman() {
     ].join('\r\n')
   )
   rmSync(work, { recursive: true, force: true })
-  console.log(`Arman VPN core ${ARMAN_VERSION} -> ${armanDir}`)
+  console.log(`Arman VPN core ${ARMAN_VERSION} -> ${join(foxDir, 'bridge-fox.exe')}`)
 }
 
 async function fetchRules() {
@@ -240,5 +242,5 @@ if (!existsSync(join(coreDir, 'sing-box.exe'))) throw new Error('sing-box.exe mi
 if (!existsSync(join(xrayDir, 'xray.exe'))) throw new Error('xray.exe missing after extraction')
 if (!existsSync(join(aetherDir, 'aether.exe'))) throw new Error('aether.exe missing after extraction')
 if (!existsSync(join(aetherDir, 'pt', 'psiphon-tunnel-core.exe'))) throw new Error('psiphon-tunnel-core.exe missing after extraction')
-if (!existsSync(join(armanDir, 'arman-vpn-core.exe'))) throw new Error('arman-vpn-core.exe missing after extraction')
+if (!existsSync(join(foxDir, 'bridge-fox.exe'))) throw new Error('bridge-fox.exe missing after extraction')
 if (!existsSync(join(perAppDir, 'bridge-perapp.exe'))) throw new Error('bridge-perapp.exe missing after the build')

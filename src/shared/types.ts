@@ -500,6 +500,8 @@ export interface BridgeApi {
   firefoxSignInAnswer(id: string, value: string): Promise<FirefoxSignIn>
   firefoxSignInCancel(id: string): Promise<void>
   firefoxRemoveAccount(id: string): Promise<void>
+  /** Each location's delay through the tunnel; only while Firefox VPN is connected. Up to two minutes. */
+  firefoxPingLocations(): Promise<FirefoxInfo>
   /** Adds the Firefox VPN server (once) and selects it. */
   addFirefoxServer(): Promise<void>
   /** A country code, or '' for the recommended one. Reconnects if Firefox VPN is in use. */

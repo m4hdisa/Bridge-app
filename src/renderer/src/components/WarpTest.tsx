@@ -98,9 +98,13 @@ export function WarpTestButton({ connected, run }: { connected: boolean; run: Pa
   }, [])
 
   const running = !!d?.running
+  // The test runs on the user's own network, so a connection is ended first.
   const start = (only?: string[]) => {
     setOpen(true)
-    void run(() => api.diagnoseWarp(only)).then(() => api.getWarpNames().then(setNames))
+    void run(async () => {
+      if (connected) await api.disconnect()
+      return api.diagnoseWarp(only)
+    }).then(() => api.getWarpNames().then(setNames))
   }
   const choose = (name: string) =>
     run(
@@ -148,7 +152,7 @@ export function WarpTestButton({ connected, run }: { connected: boolean; run: Pa
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Emoji name="stethoscope" className="size-6" />
+              <Emoji name="test-tube" className="size-6" />
               {t('Network test')}
             </DialogTitle>
             <DialogDescription>
@@ -224,9 +228,9 @@ export function WarpTestButton({ connected, run }: { connected: boolean; run: Pa
                 className="font-mono text-xs"
                 value={custom}
                 onChange={(e) => setCustom(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && !running && !connected && testCustom()}
+                onKeyDown={(e) => e.key === 'Enter' && !running && testCustom()}
               />
-              <Button size="sm" variant="outline" disabled={running || connected || !typedOk} onClick={testCustom}>
+              <Button size="sm" variant="outline" disabled={running || !typedOk} onClick={testCustom}>
                 <Play />
                 {t('Test')}
               </Button>
@@ -236,6 +240,8 @@ export function WarpTestButton({ connected, run }: { connected: boolean; run: Pa
               </Button>
             </div>
             {!!typed && !typedOk && <p className="text-destructive text-xs">{t('Type a site name, like example.com')}</p>}
+            {typedOk && typed === current && <p className="text-muted-foreground text-xs">{t('Free WARP already uses this name.')}</p>}
+            {connected && !running && <p className="text-warning text-xs">{t('Bridge is connected. A test disconnects first, because it runs on your own network.')}</p>}
           </div>
 
           <DialogFooter className="flex-wrap gap-2">
@@ -257,9 +263,9 @@ export function WarpTestButton({ connected, run }: { connected: boolean; run: Pa
                 {t('Stop')}
               </Button>
             ) : (
-              <Button disabled={connected} onClick={() => start()}>
+              <Button onClick={() => start()}>
                 <Play />
-                {d ? t('Test again') : t('Start test')}
+                {connected ? t('Disconnect and test') : d ? t('Test again') : t('Start test')}
               </Button>
             )}
           </DialogFooter>
@@ -296,11 +302,18 @@ export function SniFinder({ connected, run }: { connected: boolean; run: PagePro
     .map((n) => n.trim().toLowerCase())
     .filter(Boolean)
   const badOwn = own.find((n) => !HOST_NAME.test(n))
-  const start = () => void run(() => api.findWarpNames(own)).then(() => api.getWarpNames().then(setNames))
+  const start = () =>
+    void run(async () => {
+      if (connected) await api.disconnect()
+      return api.findWarpNames(own)
+    }).then(() => api.getWarpNames().then(setNames))
   const choose = (name: string) => run(async () => setNames(await api.setWarpName(name)), () => t('Free WARP now uses {name}', { name }))
   const forget = (name: string) => run(async () => setNames(await api.forgetWarpName(name)))
   const tested = d?.names.filter((n) => n.state !== 'waiting') ?? []
-  const clean = names?.working ?? []
+  // Names that pass show up as soon as their tunnel does, not only once the whole search ends.
+  const saved = names?.working ?? []
+  const found = d?.finder ? d.names.filter((n) => n.state === 'works' && !saved.includes(n.name)).map((n) => n.name) : []
+  const clean = [...saved, ...found]
 
   return (
     <Card>
@@ -321,7 +334,7 @@ export function SniFinder({ connected, run }: { connected: boolean; run: PagePro
               {t('Stop')}
             </Button>
           ) : (
-            <Button size="sm" className="shrink-0" disabled={connected || !!badOwn} onClick={start}>
+            <Button size="sm" className="shrink-0" disabled={!!badOwn} onClick={start}>
               <Search />
               {t('Find names')}
             </Button>
@@ -329,7 +342,7 @@ export function SniFinder({ connected, run }: { connected: boolean; run: PagePro
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {connected && !running && <p className="text-muted-foreground text-xs">{t('Disconnect first: the finder tests WARP on your own network.')}</p>}
+        {connected && !running && <p className="text-warning text-xs">{t('Bridge is connected. The finder disconnects first, because it tests WARP on your own network.')}</p>}
 
         <div className="flex flex-col gap-1.5">
           <label className="text-xs font-medium" htmlFor="sni-extra">

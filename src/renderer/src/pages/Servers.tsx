@@ -1150,6 +1150,21 @@ function FirefoxCard({ server: s, selectedId, connected, run }: { server: Server
       if (!selected) await api.selectServer(s.id)
     })
   const places = [{ code: '', name: t('Recommended'), city: t('Picked by Mozilla'), pingMs: undefined as number | undefined }, ...(info?.locations ?? [])]
+  // Mozilla's list often gives the country again as the city ("Argentina, Argentina", "South Korea, Korea").
+  const cityOf = (l: (typeof places)[number]) => {
+    const city = l.city?.trim()
+    if (!city || !l.code) return city
+    const names = [l.name, countryName(l.code)].map((n) => n.toLowerCase())
+    return names.some((n) => n.includes(city.toLowerCase())) ? undefined : city
+  }
+  // The core measures through the tunnel, so only while Bridge is connected through Firefox VPN.
+  const [pinging, setPinging] = useState(false)
+  const canPing = connected && selected
+  const ping = async () => {
+    setPinging(true)
+    await run(async () => setInfo(await api.firefoxPingLocations()))
+    setPinging(false)
+  }
 
   return (
     <Card className={cn(selected && 'border-brand/50', folded && foldedCard)}>
@@ -1224,7 +1239,23 @@ function FirefoxCard({ server: s, selectedId, connected, run }: { server: Server
 
           {info && (
             <div className="flex flex-col gap-1.5">
-              <div className="text-sm font-medium">{t('Location')}</div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-sm font-medium">{t('Location')}</div>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    {/* A span, so the tooltip still shows while the button is disabled. */}
+                    <span>
+                      <Button variant="ghost" size="sm" disabled={!canPing || pinging} onClick={ping}>
+                        <Zap className={cn(pinging && 'text-brand animate-pulse')} />
+                        {pinging ? t('Testing…') : t('Test ping')}
+                      </Button>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-64">
+                    {canPing ? t('Measures each location through Firefox VPN. Takes up to two minutes.') : t('Connect with Firefox VPN to measure each location.')}
+                  </TooltipContent>
+                </Tooltip>
+              </div>
               <div role="radiogroup" aria-label={t('Location')} className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-1">
                 {places.map((l) => {
                   const on = location === l.code
@@ -1242,7 +1273,7 @@ function FirefoxCard({ server: s, selectedId, connected, run }: { server: Server
                       <RoundFlag code={l.code || FASTEST} className="size-5" />
                       <span className="flex min-w-0 flex-1 flex-col leading-tight">
                         <span className="truncate text-sm font-medium">{l.code ? countryName(l.code) : l.name}</span>
-                        {l.city && <span className="text-muted-foreground truncate text-xs">{l.city}</span>}
+                        {cityOf(l) && <span className="text-muted-foreground truncate text-xs">{cityOf(l)}</span>}
                       </span>
                       {on ? <Check className="text-brand size-4 shrink-0" /> : l.pingMs !== undefined && <LatencyPill ms={l.pingMs} className="shrink-0" />}
                     </button>
@@ -1312,6 +1343,23 @@ function FirefoxAccountRow({ account: a, onRemove }: { account: FirefoxAccount; 
   )
 }
 
+/** Where people make a Mozilla account. It may need a connection to open from Iran. */
+const MOZILLA_SIGNUP = 'https://accounts.firefox.com/'
+/** Mozilla's sign-in problems (the core's error_code), in Bridge's words. */
+const SIGN_IN_PROBLEMS: Record<string, string> = {
+  no_account: 'There is no Mozilla account with this email. Make one first, then sign in here.',
+  wrong_password: 'Wrong password.',
+  no_password: 'This account was made with Google or Apple and has no password. Set one at accounts.firefox.com, then sign in here.',
+  too_many_attempts: 'Too many tries. Wait a while, then try again.',
+  wrong_code: 'Wrong or expired code. Use the code from the latest email from Mozilla.',
+  wrong_totp: 'Wrong code. Use the current code from your authenticator app.',
+  timed_out: 'The sign-in took too long. Try again.',
+  network: 'Bridge could not reach Mozilla. Check your connection and try again.',
+  blocked: 'Mozilla’s bot check refused the sign-in from this network. Try again later or from another network.'
+}
+/** How many times an expired CAPTCHA starts the sign-in again by itself. */
+const CAPTCHA_RETRIES = 3
+
 /** Signs a Mozilla account in through the core, one step at a time: email codes, 2FA, a CAPTCHA, or a link to open. */
 function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; onDone: () => void }) {
   const [email, setEmail] = useState('')
@@ -1320,11 +1368,15 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
   const [flow, setFlow] = useState<FirefoxSignIn>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  const [notice, setNotice] = useState<string>()
+  const [retries, setRetries] = useState(0)
   const reset = () => {
     setFlow(undefined)
     setPassword('')
     setAnswer('')
     setError(undefined)
+    setNotice(undefined)
+    setRetries(0)
     setBusy(false)
   }
   const close = () => {
@@ -1332,6 +1384,7 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
     reset()
     onOpenChange(false)
   }
+  const problem = (f: FirefoxSignIn) => (f.errorCode && SIGN_IN_PROBLEMS[f.errorCode] ? t(SIGN_IN_PROBLEMS[f.errorCode]) : f.error)
   const advance = (f: FirefoxSignIn) => {
     if (f.step === 'done') {
       toast.success(t('Signed in to Firefox VPN'))
@@ -1342,25 +1395,59 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
     }
     if (f.step === 'failed' || f.step === 'cancelled') {
       setFlow(undefined)
-      setError(f.error || f.message || t('Sign-in failed'))
+      setNotice(undefined)
+      setError(problem(f) || f.message || t('Sign-in failed'))
       return
     }
-    setError(f.error)
-    setFlow(f)
+    setFlow((old) => {
+      // A new question, or a new picture: what was typed belongs to the old one.
+      if (old?.step !== f.step || old?.captcha !== f.captcha) setAnswer('')
+      return f
+    })
+    setError(problem(f))
   }
-  // While the core works (or waits for a link to be opened), ask it again every second and a half.
+  const failed = (e: unknown) => setError(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e))
+  // Ask the core every 0.7 s, also while a question shows: a CAPTCHA has to be answered within
+  // a minute of the sign-in reaching it, so it should show at once, and the step can move on.
   useEffect(() => {
-    if (!flow || (flow.step !== 'working' && flow.step !== 'need_email_link')) return
-    const timer = setTimeout(() => api.firefoxSignInStep(flow.id).then(advance, (e: unknown) => setError(e instanceof Error ? e.message : String(e))), 1500)
+    if (!flow || ['done', 'failed', 'cancelled'].includes(flow.step)) return
+    const timer = setTimeout(() => api.firefoxSignInStep(flow.id).then(advance, failed), 700)
     return () => clearTimeout(timer)
   }, [flow])
-  const step = async (work: () => Promise<FirefoxSignIn>) => {
+  const start = async () => {
     setBusy(true)
     setError(undefined)
     try {
-      advance(await work())
+      advance(await api.firefoxSignIn(email.trim(), password))
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      failed(e)
+    }
+    setBusy(false)
+  }
+  const reply = async () => {
+    if (!flow) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      advance(await api.firefoxSignInAnswer(flow.id, answer.trim()))
+    } catch (e) {
+      // The core stopped waiting: the CAPTCHA's minute ran out. Start again for a new picture.
+      if (/not waiting for input/i.test(String(e)) && flow.step === 'need_captcha' && retries < CAPTCHA_RETRIES) {
+        void api.firefoxSignInCancel(flow.id)
+        setRetries((n) => n + 1)
+        setNotice(t('That picture expired before Mozilla got the answer. Here is a new one: type it quickly.'))
+        setAnswer('')
+        try {
+          advance(await api.firefoxSignIn(email.trim(), password))
+        } catch (e2) {
+          failed(e2)
+        }
+      } else if (/not waiting for input/i.test(String(e))) {
+        void api.firefoxSignInCancel(flow.id)
+        setFlow(undefined)
+        setNotice(undefined)
+        setError(t('The sign-in stopped waiting for that answer. Press Sign in to start again.'))
+      } else failed(e)
     }
     setBusy(false)
   }
@@ -1368,9 +1455,10 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
     need_email_code: t('Mozilla emailed you a code. Type it here.'),
     need_unblock_code: t('Mozilla emailed you an unblock code. Type it here.'),
     need_totp: t('Type the code from your authenticator app.'),
-    need_captcha: t('Type the characters in the picture.')
+    need_captcha: t('Type the characters in the picture, capitals as shown. Be quick: Mozilla allows about a minute.')
   }
   const question = flow && ask[flow.step]
+  const noAccount = !flow && error === t(SIGN_IN_PROBLEMS.no_account)
 
   return (
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
@@ -1386,8 +1474,9 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
           className="flex flex-col gap-3"
           onSubmit={(e) => {
             e.preventDefault()
-            if (!flow) void step(() => api.firefoxSignIn(email.trim(), password))
-            else if (question) void step(() => api.firefoxSignInAnswer(flow.id, answer.trim()))
+            if (busy) return
+            if (!flow) void start()
+            else if (question) void reply()
           }}
         >
           {!flow && (
@@ -1405,7 +1494,7 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
           {flow?.step === 'working' && (
             <div className="text-muted-foreground flex items-center gap-2 text-sm">
               <LoaderCircle className="size-4 animate-spin" />
-              {flow.message || t('Signing in…')}
+              {t('Signing in…')}
             </div>
           )}
           {flow?.step === 'need_email_link' && (
@@ -1414,12 +1503,12 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
               {t('Mozilla emailed you a link. Open it, then wait here.')}
             </div>
           )}
+          {notice && flow && <p className="text-warning text-xs">{notice}</p>}
           {question && (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="ff-answer">{question}</Label>
               {flow?.captcha && <img src={flow.captcha} alt="" className="bg-muted h-16 self-start rounded-md" />}
               <Input id="ff-answer" dir="ltr" autoFocus autoComplete="one-time-code" value={answer} onChange={(e) => setAnswer(e.target.value)} />
-              {flow?.message && <span className="text-muted-foreground text-xs">{flow.message}</span>}
             </div>
           )}
           {error && (
@@ -1427,6 +1516,16 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
               <TriangleAlert />
               <AlertDescription>{error}</AlertDescription>
             </Alert>
+          )}
+          {/* Signing up happens on Mozilla's site; then the account signs in here. */}
+          {(!flow || noAccount) && (
+            <p className={cn('text-xs', noAccount ? 'text-foreground' : 'text-muted-foreground')}>
+              {t('No Mozilla account?')}{' '}
+              <button type="button" className="text-brand font-medium hover:underline" onClick={() => window.open(MOZILLA_SIGNUP, '_blank')}>
+                {t('Make one free')}
+              </button>{' '}
+              {t('(if the page doesn’t open, connect with Free WARP first).')}
+            </p>
           )}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={close}>

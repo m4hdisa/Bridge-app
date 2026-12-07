@@ -35,6 +35,7 @@ const api: BridgeApi = {
   firefoxSignInAnswer: invoke('firefoxSignInAnswer'),
   firefoxSignInCancel: invoke('firefoxSignInCancel'),
   firefoxRemoveAccount: invoke('firefoxRemoveAccount'),
+  firefoxPingLocations: invoke('firefoxPingLocations'),
   addFirefoxServer: invoke('addFirefoxServer'),
   setFirefoxLocation: invoke('setFirefoxLocation'),
   onWarpDiagnosis: subscribe('warpDiagnosis'),

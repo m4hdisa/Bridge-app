@@ -29,7 +29,7 @@ const core = new Core({
   aether: join(resourcesDir, 'aether', 'aether.exe'),
   psiphon: join(resourcesDir, 'aether', 'pt', 'psiphon-tunnel-core.exe'),
   perApp: perAppHelper,
-  arman: join(resourcesDir, 'arman', 'arman-vpn-core.exe'),
+  fox: join(resourcesDir, 'fox', 'bridge-fox.exe'),
   rulesDir: join(resourcesDir, 'rules'),
   dataDir: join(dataDir, 'core')
 })
@@ -713,6 +713,7 @@ handle('firefoxSignInStep', (id: string) => core.firefox.signInStep(String(id)))
 handle('firefoxSignInAnswer', (id: string, value: string) => core.firefox.signInAnswer(String(id), String(value ?? '').trim()))
 handle('firefoxSignInCancel', (id: string) => core.firefox.signInCancel(String(id)))
 handle('firefoxRemoveAccount', (id: string) => core.firefox.removeAccount(String(id)))
+handle('firefoxPingLocations', () => core.firefox.pingLocations())
 handle('addFirefoxServer', async () => {
   let server = store.state.servers.find(isFirefox)
   store.update((s) => {

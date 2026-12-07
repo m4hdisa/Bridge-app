@@ -532,7 +532,11 @@ export const fa: Record<string, string> = {
   'Checks dozens of server names on your network and keeps the clean ones for Free WARP: a WARP tunnel that shows one of them gets through. Takes a few minutes.':
     'ده‌ها اسم سرور را روی شبکه‌ی شما بررسی می‌کند و اسم‌های تمیز را برای WARP رایگان نگه می‌دارد: تونل WARP با این اسم‌ها از فیلترینگ رد می‌شود. چند دقیقه طول می‌کشد.',
   'Find names': 'پیدا کردن اسم‌ها',
-  'Disconnect first: the finder tests WARP on your own network.': 'اول اتصال را قطع کنید: یابنده WARP را روی اینترنت خودتان تست می‌کند.',
+  'Bridge is connected. The finder disconnects first, because it tests WARP on your own network.':
+    'Bridge وصل است. یابنده اول اتصال را قطع می‌کند، چون WARP را روی اینترنت خودتان تست می‌کند.',
+  'Bridge is connected. A test disconnects first, because it runs on your own network.': 'Bridge وصل است. تست اول اتصال را قطع می‌کند، چون روی اینترنت خودتان انجام می‌شود.',
+  'Disconnect and test': 'قطع اتصال و تست',
+  'Free WARP already uses this name.': 'WARP رایگان همین الان از این اسم استفاده می‌کند.',
   'Your own names to include (optional)': 'اسم‌های خودتان که بررسی شوند (اختیاری)',
   '"{name}" is not a site name': '«{name}» اسم سایت نیست',
   'TLS check: {checked} of {total}, {passed} passed': 'بررسی TLS: {checked} از {total}، {passed} رد شد',
@@ -585,7 +589,27 @@ export const fa: Record<string, string> = {
   'Mozilla emailed you a code. Type it here.': 'موزیلا یک کد برایتان ایمیل کرد. اینجا واردش کنید.',
   'Mozilla emailed you an unblock code. Type it here.': 'موزیلا یک کد رفع مسدودی برایتان ایمیل کرد. اینجا واردش کنید.',
   'Type the code from your authenticator app.': 'کد برنامه‌ی احراز هویت (Authenticator) را وارد کنید.',
-  'Type the characters in the picture.': 'حروف داخل تصویر را وارد کنید.',
+  'Type the characters in the picture, capitals as shown. Be quick: Mozilla allows about a minute.':
+    'حروف داخل تصویر را دقیقاً همان‌طور (با حروف بزرگ) وارد کنید. سریع باشید: موزیلا حدود یک دقیقه وقت می‌دهد.',
+  'That picture expired before Mozilla got the answer. Here is a new one: type it quickly.': 'وقت آن تصویر قبل از رسیدن جواب تمام شد. این یکی تازه است: سریع واردش کنید.',
+  'The sign-in stopped waiting for that answer. Press Sign in to start again.': 'ورود دیگر منتظر این جواب نبود. برای شروع دوباره «ورود» را بزنید.',
+  'Test ping': 'تست پینگ',
+  'Measures each location through Firefox VPN. Takes up to two minutes.': 'تأخیر هر لوکیشن را از داخل Firefox VPN اندازه می‌گیرد. تا دو دقیقه طول می‌کشد.',
+  'Connect with Firefox VPN to measure each location.': 'برای اندازه‌گیری پینگ لوکیشن‌ها، با Firefox VPN وصل شوید.',
+  'No Mozilla account?': 'حساب موزیلا ندارید؟',
+  'Make one free': 'رایگان بسازید',
+  '(if the page doesn’t open, connect with Free WARP first).': '(اگر صفحه باز نشد، اول با WARP رایگان وصل شوید).',
+  'There is no Mozilla account with this email. Make one first, then sign in here.': 'حساب موزیلایی با این ایمیل وجود ندارد. اول یکی بسازید، بعد اینجا وارد شوید.',
+  'Wrong password.': 'رمز اشتباه است.',
+  'This account was made with Google or Apple and has no password. Set one at accounts.firefox.com, then sign in here.':
+    'این حساب با Google یا Apple ساخته شده و رمز ندارد. در accounts.firefox.com برایش رمز بگذارید، بعد اینجا وارد شوید.',
+  'Too many tries. Wait a while, then try again.': 'تلاش‌ها زیاد شد. کمی صبر کنید و دوباره امتحان کنید.',
+  'Wrong or expired code. Use the code from the latest email from Mozilla.': 'کد اشتباه یا منقضی است. کد آخرین ایمیل موزیلا را وارد کنید.',
+  'Wrong code. Use the current code from your authenticator app.': 'کد اشتباه است. کد فعلی برنامه‌ی احراز هویت را وارد کنید.',
+  'The sign-in took too long. Try again.': 'ورود بیش از حد طول کشید. دوباره امتحان کنید.',
+  'Bridge could not reach Mozilla. Check your connection and try again.': 'Bridge به موزیلا نرسید. اتصال را بررسی کنید و دوباره امتحان کنید.',
+  'Mozilla’s bot check refused the sign-in from this network. Try again later or from another network.':
+    'بررسی ضدربات موزیلا ورود از این شبکه را رد کرد. بعداً یا از شبکه‌ی دیگری امتحان کنید.',
   'Sign in to Firefox VPN': 'ورود به Firefox VPN',
   'With your Mozilla account. Your password goes only to Mozilla, from the Firefox VPN core on this computer.':
     'با حساب موزیلای خودتان. رمز فقط به موزیلا فرستاده می‌شود، از هسته‌ی Firefox VPN روی همین کامپیوتر.',

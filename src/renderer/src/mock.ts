@@ -261,6 +261,11 @@ export function createMockBridge(): BridgeApi {
     firefoxSignInCancel: async () => {
       firefoxPending = ''
     },
+    firefoxPingLocations: async () => {
+      await wait(2500)
+      firefox.locations.forEach((l) => (l.pingMs = Math.random() < 0.15 ? -1 : Math.round(80 + Math.random() * 300)))
+      return structuredClone(firefox)
+    },
     firefoxRemoveAccount: async (id) => {
       firefox.accounts = firefox.accounts.filter((a) => a.id !== id)
     },

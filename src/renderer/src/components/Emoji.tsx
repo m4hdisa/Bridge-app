@@ -10,10 +10,10 @@ import memo from '@/assets/emoji/memo.webp'
 import partyPopper from '@/assets/emoji/party-popper.webp'
 import rocket from '@/assets/emoji/rocket.webp'
 import sparkles from '@/assets/emoji/sparkles.webp'
-import stethoscope from '@/assets/emoji/stethoscope.webp'
+import testTube from '@/assets/emoji/test-tube.webp'
 import thinking from '@/assets/emoji/thinking.webp'
 
-const EMOJI = { compass, fox, inbox, magnifier, megaphone, memo, 'party-popper': partyPopper, rocket, sparkles, stethoscope, thinking }
+const EMOJI = { compass, fox, inbox, magnifier, megaphone, memo, 'party-popper': partyPopper, rocket, sparkles, 'test-tube': testTube, thinking }
 export type EmojiName = keyof typeof EMOJI
 
 export function Emoji({ name, className }: { name: EmojiName; className?: string }) {

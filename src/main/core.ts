@@ -38,8 +38,8 @@ export interface CorePaths {
   aether?: string
   /** bridge-perapp.exe, which hands the chosen apps to Bridge in Per-App mode (see perapp.ts). */
   perApp?: string
-  /** arman-vpn-core.exe, for Firefox VPN (see firefox.ts). */
-  arman?: string
+  /** bridge-fox.exe (Arman VPN's core, renamed), for Firefox VPN (see firefox.ts). */
+  fox?: string
 }
 
 function socksOutbound(port: number): ServerProfile['outbound'] {
@@ -323,7 +323,7 @@ export class Core extends EventEmitter {
   constructor(private paths: CorePaths) {
     super()
     mkdirSync(paths.dataDir, { recursive: true })
-    this.firefox = new FirefoxVpn(paths.arman, join(paths.dataDir, 'firefox-vpn'), (text, level) => this.log(text, level))
+    this.firefox = new FirefoxVpn(paths.fox, join(paths.dataDir, 'firefox-vpn'), (text, level) => this.log(text, level))
     this.resolver = new ServerResolver(join(paths.dataDir, 'server-addresses.json'), (text, level) => this.log(text, level))
   }
 
