@@ -807,7 +807,8 @@ function WarpCard({
           {groups.map((group, g) => (
             <div key={g} className={cn('grid gap-1', g === 0 ? 'mb-3 grid-cols-2 border-b pb-3' : 'grid-cols-[repeat(auto-fill,minmax(11rem,1fr))]')}>
               {group.map((l) => {
-                const on = psiphon === l.value
+                // Only the server in use shows its location as picked, so Free WARP and Firefox VPN never look picked together.
+                const on = inUse && psiphon === l.value
                 return (
                   <button
                     key={l.value}
@@ -1258,7 +1259,7 @@ function FirefoxCard({ server: s, selectedId, connected, run }: { server: Server
               </div>
               <div role="radiogroup" aria-label={t('Location')} className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-1">
                 {places.map((l) => {
-                  const on = location === l.code
+                  const on = selected && location === l.code
                   return (
                     <button
                       key={l.code || 'auto'}
@@ -1275,7 +1276,8 @@ function FirefoxCard({ server: s, selectedId, connected, run }: { server: Server
                         <span className="truncate text-sm font-medium">{l.code ? countryName(l.code) : l.name}</span>
                         {cityOf(l) && <span className="text-muted-foreground truncate text-xs">{cityOf(l)}</span>}
                       </span>
-                      {on ? <Check className="text-brand size-4 shrink-0" /> : l.pingMs !== undefined && <LatencyPill ms={l.pingMs} className="shrink-0" />}
+                      {l.pingMs !== undefined && <LatencyPill ms={l.pingMs} className="shrink-0" />}
+                      {on && <Check className="text-brand size-4 shrink-0" />}
                     </button>
                   )
                 })}

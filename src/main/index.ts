@@ -84,6 +84,8 @@ const DISCORD_ICON = 'https://raw.githubusercontent.com/m4hdisa/Bridge-app/main/
 const CLOUDFLARE_ICON = 'https://www.cloudflare.com/img/favicon/apple-touch-icon.png'
 /** Iran's flag as plain stripes, as the app shows it (resources/flag-ir.png); other countries come from flagcdn. */
 const IRAN_FLAG = 'https://raw.githubusercontent.com/m4hdisa/Bridge-app/main/resources/flag-ir.png'
+/** The fox the app shows for Firefox VPN (not Mozilla's logo), for when its exit isn't known yet. */
+const FOX_ICON = 'https://raw.githubusercontent.com/m4hdisa/Bridge-app/main/src/renderer/src/assets/emoji/fox.webp'
 const flagImage = (code: string) => (code.toUpperCase() === 'IR' ? IRAN_FLAG : `https://flagcdn.com/w80/${code.toLowerCase()}.png`)
 
 /**
@@ -95,14 +97,22 @@ function discordActivity(): DiscordActivity | null {
   const s = core.status
   if (s.state !== 'running' && s.state !== 'starting') return null
   const server = store.state.servers.find((x) => x.id === s.serverId)
-  const name = server ? (isWarp(server) ? 'Free WARP (Cloudflare)' : server.name) : 'a VPN server'
-  const mode = { 'per-app': 'Per-App', tun: 'Full VPN', 'system-proxy': 'System Proxy', 'proxy-only': 'Proxy only' }[s.mode ?? 'per-app'] ?? 'VPN'
-  const exit = s.exit
   const warp = !!server && isWarp(server)
+  const firefox = !!server && isFirefox(server)
+  const name = server ? (warp ? 'Free WARP (Cloudflare)' : firefox ? 'Firefox VPN (free)' : server.name) : 'a VPN server'
+  const mode = { 'per-app': 'Per-App', tun: 'Full VPN', 'system-proxy': 'System Proxy', 'proxy-only': 'Proxy only' }[s.mode ?? 'per-app'] ?? 'VPN'
+  // Firefox VPN: until the exit is looked up (or if the lookup fails), the location picked in the app.
+  const picked = firefox ? server?.firefox?.location : undefined
+  const exit = s.exit ?? (picked ? { ip: '', countryCode: picked, country: new Intl.DisplayNames(['en'], { type: 'region' }).of(picked.toUpperCase()) || picked } : undefined)
   // On WARP the exit is Cloudflare's network, so its logo stands in for the country flag (as in the app).
   const badge = warp
     ? { small_image: CLOUDFLARE_ICON, small_text: exit ? `Cloudflare WARP · Exit in ${exit.country}` : 'Cloudflare WARP' }
-    : exit
+    : firefox
+      ? {
+          small_image: exit ? flagImage(exit.countryCode) : FOX_ICON,
+          small_text: exit ? `Firefox VPN · Exit in ${exit.city ? `${exit.city}, ` : ''}${exit.country}` : 'Firefox VPN · Location picked by Mozilla'
+        }
+      : exit
       ? { small_image: flagImage(exit.countryCode), small_text: exit.city ? `${exit.city}, ${exit.country}` : exit.country }
       : {}
   return {
