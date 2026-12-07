@@ -1,5 +1,5 @@
-// Downloads the sing-box core, the Xray core, the Aether core (free WARP server) and the Iran
-// routing rule-sets into resources/.
+// Downloads the sing-box core, the Xray core, the Aether core (free WARP server), Arman VPN's core
+// (Firefox VPN) and the Iran routing rule-sets into resources/.
 // Usage: node scripts/fetch-core.mjs [sing-box version] [xray version] [aether version]
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -13,10 +13,16 @@ const SING_BOX_VERSION = process.argv[2] || '1.14.4'
 const XRAY_VERSION = process.argv[3] || '26.10.21'
 // Aether runs the built-in free WARP server (Cloudflare WARP over MASQUE / WireGuard).
 const AETHER_VERSION = process.argv[4] || '2.4.0'
+// Arman VPN's core runs the Firefox VPN way in (github.com/armanlife/arman-vpn-client, GPL-3.0).
+// Its Windows release has no core-only download, so the core is taken from the app's zip, pinned
+// to this hash (from the release's SHA256SUMS.txt).
+const ARMAN_VERSION = '1.0.22'
+const ARMAN_SHA256 = '68ee3c2d7783f2af675c54da715a75e356c255436042b4223c2610a919fc32bb'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const coreDir = join(root, 'resources', 'core')
 const xrayDir = join(root, 'resources', 'xray')
 const aetherDir = join(root, 'resources', 'aether')
+const armanDir = join(root, 'resources', 'arman')
 const rulesDir = join(root, 'resources', 'rules')
 
 // Windows' own bsdtar reads .zip; a GNU tar earlier in PATH (Git Bash) does not.
@@ -183,6 +189,36 @@ async function fetchPerApp() {
   console.log(`Per-App files -> ${perAppDir}`)
 }
 
+async function fetchArman() {
+  const base = `https://github.com/armanlife/arman-vpn-client/releases/download/v${ARMAN_VERSION}`
+  const url = `${base}/Arman-VPN-${ARMAN_VERSION}-Windows-x64.zip`
+  console.log(`Downloading ${url}`)
+  const zip = await download(url)
+  const actual = createHash('sha256').update(zip).digest('hex')
+  if (actual !== ARMAN_SHA256) throw new Error(`Arman VPN zip: checksum mismatch, got ${actual}, expected ${ARMAN_SHA256}`)
+  const work = join(tmpdir(), `bridge-arman-${Date.now()}`)
+  mkdirSync(work, { recursive: true })
+  const zipPath = join(work, 'arman.zip')
+  writeFileSync(zipPath, zip)
+  execFileSync(TAR, ['-xf', zipPath, '-C', work])
+  rmSync(armanDir, { recursive: true, force: true })
+  mkdirSync(armanDir, { recursive: true })
+  cpSync(join(work, 'Arman VPN', 'core', 'arman-vpn-core.exe'), join(armanDir, 'arman-vpn-core.exe'))
+  writeFileSync(join(armanDir, 'LICENSE'), await download(`https://raw.githubusercontent.com/armanlife/arman-vpn-client/v${ARMAN_VERSION}/LICENSE`))
+  writeFileSync(
+    join(armanDir, 'SOURCE.txt'),
+    [
+      `arman-vpn-core.exe from Arman VPN ${ARMAN_VERSION}, licensed under GPL-3.0 (see LICENSE).`,
+      `Source code: https://github.com/armanlife/arman-vpn-client/tree/v${ARMAN_VERSION}`,
+      '',
+      'Bridge runs this program unmodified, as a separate program, for its Firefox VPN way in.',
+      'It is not made, owned, sponsored or endorsed by Mozilla.'
+    ].join('\r\n')
+  )
+  rmSync(work, { recursive: true, force: true })
+  console.log(`Arman VPN core ${ARMAN_VERSION} -> ${armanDir}`)
+}
+
 async function fetchRules() {
   mkdirSync(rulesDir, { recursive: true })
   for (const [file, url] of Object.entries(RULE_SETS)) {
@@ -195,10 +231,12 @@ async function fetchRules() {
 await fetchCore()
 await fetchXray()
 await fetchAether()
+await fetchArman()
 await fetchPerApp()
 await fetchRules()
 if (!existsSync(join(coreDir, 'sing-box.exe'))) throw new Error('sing-box.exe missing after extraction')
 if (!existsSync(join(xrayDir, 'xray.exe'))) throw new Error('xray.exe missing after extraction')
 if (!existsSync(join(aetherDir, 'aether.exe'))) throw new Error('aether.exe missing after extraction')
 if (!existsSync(join(aetherDir, 'pt', 'psiphon-tunnel-core.exe'))) throw new Error('psiphon-tunnel-core.exe missing after extraction')
+if (!existsSync(join(armanDir, 'arman-vpn-core.exe'))) throw new Error('arman-vpn-core.exe missing after extraction')
 if (!existsSync(join(perAppDir, 'bridge-perapp.exe'))) throw new Error('bridge-perapp.exe missing after the build')

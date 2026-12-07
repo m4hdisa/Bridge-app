@@ -16,6 +16,7 @@ import { GOOL_RETRY_MS, isHostName, isWarp, masqueSni, SNI_FINDER_POOL, SNI_SCRE
 import { clearSystemProxy, flushDns, freePort, hasInternetIpv6, networkInfo, setHostRoutes, setSystemProxy } from './system'
 import { handoffCandidates } from './handoff'
 import { findPathMtu, MTU_TARGETS } from './mtu'
+import { FirefoxVpn, isFirefox } from './firefox'
 import { adapterDialer, directPing, quickDown, quickExit, quickPing, quickSpeed, runPath, socksDialer, tcpPing, tlsScreen } from './speedtest'
 import { isPrivateAddress, middleOf, PUBLIC_KEEP, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MAX, PUBLIC_MEASURE_MS, PUBLIC_SAMPLE_BYTES, PUBLIC_SAMPLE_MAX, PUBLIC_SAMPLE_MS, PUBLIC_SAMPLE_WORKERS, rankPublic, spreadOut } from './publicconfigs'
 import { getWarpAccount, isWarpKey, putWarpLicense, WarpApiError, warpCredentials, type WarpAccountInfo, type WarpCredentials } from './warpplus'
@@ -37,6 +38,8 @@ export interface CorePaths {
   aether?: string
   /** bridge-perapp.exe, which hands the chosen apps to Bridge in Per-App mode (see perapp.ts). */
   perApp?: string
+  /** arman-vpn-core.exe, for Firefox VPN (see firefox.ts). */
+  arman?: string
 }
 
 function socksOutbound(port: number): ServerProfile['outbound'] {
@@ -314,9 +317,13 @@ export class Core extends EventEmitter {
 
   private resolver: ServerResolver
 
+  /** Firefox VPN's core, started when the user signs in or connects to it. */
+  readonly firefox: FirefoxVpn
+
   constructor(private paths: CorePaths) {
     super()
     mkdirSync(paths.dataDir, { recursive: true })
+    this.firefox = new FirefoxVpn(paths.arman, join(paths.dataDir, 'firefox-vpn'), (text, level) => this.log(text, level))
     this.resolver = new ServerResolver(join(paths.dataDir, 'server-addresses.json'), (text, level) => this.log(text, level))
   }
 
@@ -689,6 +696,21 @@ export class Core extends EventEmitter {
    * it: a SOCKS hop into Aether. With method "auto", the MASQUE methods all run at once (each on
    * its own port) and the first one that carries real traffic wins; the others are stopped.
    */
+  /** Firefox VPN: turns on its core's proxy and connects sing-box to that local SOCKS port. */
+  private async viaFirefox(server: ServerProfile, gen: number): Promise<ServerProfile> {
+    const where = server.firefox?.location
+    this.log(`Firefox VPN: connecting${where ? ` in ${where}` : ' (recommended location)'}`)
+    this.progress('Connecting to Firefox VPN')
+    const port = await this.firefox.connect(
+      where,
+      async (p) => (await quickPing(p, 6000)) !== undefined,
+      () => this.status.state !== 'starting' || gen !== this.startGen
+    )
+    this.checkCancelled(gen)
+    this.log(`Firefox VPN connected (local SOCKS ${port})`)
+    return { ...server, outbound: socksOutbound(port) }
+  }
+
   private async viaWarp(server: ServerProfile, gen: number): Promise<ServerProfile> {
     // Free WARP itself has no method to choose any more, only a location: it races the fast ways.
     // A saved config keeps the method it was found with.
@@ -1464,8 +1486,9 @@ export class Core extends EventEmitter {
       // Direct traffic must resolve with the real network's DNS; read it before TUN takes over.
       const log = (text: string, level?: 'info' | 'warn') => this.log(text, level)
       const usesWarp = isWarp(server)
+      const usesFirefox = isFirefox(server)
       // Server names resolve while the network is read: neither waits for the other.
-      const pinning = Promise.all([usesWarp ? Promise.resolve(server) : this.pinServer(server), this.pinAlternates(alternates)])
+      const pinning = Promise.all([usesWarp || usesFirefox ? Promise.resolve(server) : this.pinServer(server), this.pinAlternates(alternates)])
       pinning.catch(() => undefined)
       // Per-App hands only the chosen apps to Bridge through its driver when that is installed,
       // and falls back to the VPN adapter (which every app's traffic passes) when it isn't.
@@ -1485,7 +1508,7 @@ export class Core extends EventEmitter {
       if (tun && net.defaultRoutes.length) this.log(`Default routes before connecting: ${net.defaultRoutes.join(', ')}`)
       const [localDns, main, alternatesPinned] = await Promise.all([
         ownDns ? timed('DNS check', pickDirectDns(net.dnsServers, log)) : Promise.resolve(undefined),
-        usesWarp ? timed('WARP', this.viaWarp(server, gen)) : pinning.then(([m]) => m),
+        usesWarp ? timed('WARP', this.viaWarp(server, gen)) : usesFirefox ? timed('Firefox VPN', this.viaFirefox(server, gen)) : pinning.then(([m]) => m),
         timed('server addresses', pinning.then(([, a]) => a))
       ])
       this.checkCancelled(gen)
@@ -1891,6 +1914,7 @@ export class Core extends EventEmitter {
   }
 
   private async cleanup(): Promise<void> {
+    void this.firefox.disconnect()
     this.dnsRelay?.stop()
     this.dnsRelay = undefined
     this.realAdapter = undefined

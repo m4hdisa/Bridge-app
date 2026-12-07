@@ -117,6 +117,18 @@ Bridge runs the official, unmodified `psiphon-tunnel-core.exe` from the Aether r
 
 ---
 
+## Firefox VPN: Mozilla's free proxies
+
+Another free way in, for when WARP doesn't get through. On the **Servers** page choose **Add servers → Firefox VPN**, then **Add account** and sign in with a **Mozilla account** (free at accounts.firefox.com). If Mozilla asks for a code from your email, a two-step code or a CAPTCHA, Bridge shows it.
+
+- **Data:** each account has its own **monthly allowance**; the card shows what's left and when it resets. Add more accounts and Bridge moves on to the next when one runs out.
+- **Location:** Recommended, or a country, with each one's ping.
+- **From Iran:** Mozilla refuses Iranian addresses, so the connection goes through a shared relay first.
+
+It runs through the core of [Arman VPN](https://github.com/armanlife/arman-vpn-client) (GPL-3.0), unmodified, as a separate program. Your password goes only to Mozilla. Bridge and Arman VPN are **not made, owned, sponsored or endorsed by Mozilla**, and Mozilla may stop this working at any time.
+
+---
+
 ## All features
 
 <details open>
@@ -176,7 +188,7 @@ Requires Node.js 22+ and Go 1.26+ on Windows (put `go` on PATH, or set `GO` to i
 
 ```bash
 npm install
-npm run fetch-core   # downloads sing-box, Xray, Aether, the Per-App driver and the Iran rule-sets into resources/, builds bridge-perapp.exe
+npm run fetch-core   # downloads sing-box, Xray, Aether, the Arman VPN core, the Per-App driver and the Iran rule-sets into resources/, builds bridge-perapp.exe
 npm run dev          # run the app
 npm run dist         # build the installers into dist/
 ```
@@ -199,7 +211,9 @@ The installer bundles these programs. They are downloaded at build time, checked
 - [sing-box](https://github.com/SagerNet/sing-box), GPL-3.0-or-later. Source: https://github.com/SagerNet/sing-box
 - [Xray-core](https://github.com/XTLS/Xray-core), MPL-2.0. Source: https://github.com/XTLS/Xray-core
 - [Aether](https://github.com/CluvexStudio/Aether) by CluvexStudio ([Telegram](https://t.me/CluvexStudio)), AGPL-3.0, for the free WARP server, with [Psiphon](https://github.com/Psiphon-Labs/psiphon-tunnel-core) (GPL-3.0) from the same Aether release for WARP + Psiphon. Bridge runs the official `aether.exe` and `psiphon-tunnel-core.exe` unmodified, as a separate program. Source: https://github.com/CluvexStudio/Aether
+- [Arman VPN](https://github.com/armanlife/arman-vpn-client) by armanlife, GPL-3.0, for Firefox VPN. Bridge runs its `arman-vpn-core.exe` unmodified, as a separate program. Source: https://github.com/armanlife/arman-vpn-client
 - [Iran sing-box rule-sets](https://github.com/Chocolate4U/Iran-sing-box-rules) by Chocolate4U.
+- [Telegram Animated Emojis](https://github.com/Tarikul-Islam-Anik/Telegram-Animated-Emojis) by Tarikul Islam Anik, the animated emoji in the app (the emoji artwork is Telegram's).
 
 For Per-App without the VPN adapter, Bridge has its own `bridge-perapp.exe` (source in `native/perapp`, built with Go 1.26 or newer by `scripts/fetch-core.mjs`), which hands only the chosen apps' connections to Bridge. It is built on [ndisapi-go](https://github.com/wiresock/ndisapi-go) (MIT), the Go library of the [Windows Packet Filter](https://www.ntkernel.com/windows-packet-filter/) driver, and its ProxiFyre example. The installer includes that driver, 3.6.2.1 by NT KERNEL (freeware for non-commercial use; its EULA allows including it in free products and ships with it), unmodified and checked against a pinned SHA-256 hash, and offers to install it on its own page (the Apps page offers the same later), with no download. It stays out of Windows' list of installed apps and goes when Bridge is uninstalled; no other program or service is added. Licenses are in `resources/perapp`.
 

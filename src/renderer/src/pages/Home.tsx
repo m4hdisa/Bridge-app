@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
 import { ConnectButton } from '@/components/ConnectButton'
 import { AppsTable, busiestApps } from '@/components/AppsTable'
-import { AppIcon, Flag, LatencyPill, StatusDot, WarpMark, warpLocation } from '@/components/common'
+import { AppIcon, CloudflareMark, Flag, LatencyPill, StatusDot, WarpMark, warpLocation } from '@/components/common'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/misc'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -15,6 +15,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { Emoji } from '@/components/Emoji'
 
 const MODES: {
   id: ConnectionMode
@@ -168,7 +169,6 @@ export function Home({ state, status, stats, run, go }: PageProps) {
                   pinging={state.pinging}
                   subscriptions={state.subscriptions}
                   auto={state.settings.autoServer}
-                  warpCode={warpLocation(state.settings.warpPsiphon)}
                   selectedId={state.selectedServerId}
                   onChange={(id) => run(() => api.selectServer(id))}
                   onManage={() => go('servers')}
@@ -409,7 +409,6 @@ function ServerPicker({
   pinging,
   subscriptions,
   auto,
-  warpCode,
   selectedId,
   onChange,
   onManage
@@ -419,8 +418,6 @@ function ServerPicker({
   subscriptions: PageProps['state']['subscriptions']
   /** Auto (best ping) is on; selectedId is then the server it picked. */
   auto: boolean
-  /** The country Free WARP leaves from (see warpLocation). */
-  warpCode?: string
   selectedId?: string
   onChange: (id: string) => void
   onManage: () => void
@@ -433,15 +430,17 @@ function ServerPicker({
     )
   }
   const isWarp = (s: ServerProfile) => s.engine === 'aether'
+  // Free WARP and Firefox VPN: no ping to show, a Free badge instead.
+  const isFree = (s: ServerProfile) => isWarp(s) || !!s.firefox
   const groups = [
-    { label: t('Free'), items: servers.filter(isWarp) },
+    { label: t('Free'), items: servers.filter(isFree) },
     ...subscriptions.map((s) => ({
       label: s.public ? t('Public configs') : s.name || t('Subscription'),
       items: servers.filter((x) => x.subscriptionId === s.id)
     })),
     {
       label: t('Manual'),
-      items: servers.filter((x) => !x.subscriptionId && !isWarp(x))
+      items: servers.filter((x) => !x.subscriptionId && !isFree(x))
     }
   ].filter((g) => g.items.length)
   const picked = servers.find((s) => s.id === selectedId)
@@ -474,9 +473,10 @@ function ServerPicker({
             {g.items.map((s) => (
               <SelectItem key={s.id} value={s.id}>
                 <span className="flex min-w-0 items-center gap-2">
-                  {isWarp(s) && <WarpMark code={warpCode} />}
+                  {isWarp(s) && <CloudflareMark />}
+                  {s.firefox && <Emoji name="fox" className="size-4" />}
                   <span className="truncate">{s.name}</span>
-                  {isWarp(s) ? (
+                  {isFree(s) ? (
                     <Badge variant="success">{t('Free')}</Badge>
                   ) : (
                     <>

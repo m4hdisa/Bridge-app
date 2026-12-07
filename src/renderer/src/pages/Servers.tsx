@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from 'react'
-import { Check, ChevronDown, ChevronRight, ClipboardPaste, Cloud, Copy, Ellipsis, FileText, Gift, Globe, KeyRound, Link2, LoaderCircle, Plus, RefreshCw, Repeat, Server as ServerIcon, Share2, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
-import { PSIPHON_REGIONS, WARP_METHODS, type AppState, type ImportResult, type ServerProfile, type Subscription } from '../../../shared/types'
+import { useEffect, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
+import { Check, ChevronDown, ChevronRight, ClipboardPaste, Cloud, Copy, Ellipsis, FileText, Globe, KeyRound, Link2, LoaderCircle, Plus, RefreshCw, Repeat, Share2, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
+import { PSIPHON_REGIONS, WARP_METHODS, type AppState, type FirefoxAccount, type FirefoxInfo, type FirefoxSignIn, type ImportResult, type ServerProfile, type Subscription } from '../../../shared/types'
 import { api, type PageProps } from '../App'
 import { ago, bytes } from '../format'
 import { cn } from '@/lib/utils'
@@ -17,6 +18,7 @@ import { Alert, AlertDescription, Collapsible, CollapsibleContent, CollapsibleTr
 import { Progress } from '@/components/ui/progress'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { WarpTestButton } from '@/components/WarpTest'
+import { Emoji } from '@/components/Emoji'
 
 const DAY = 86400_000
 
@@ -62,16 +64,18 @@ function FreeOption({ icon, title, description, onAdd }: { icon: ReactNode; titl
     <button
       type="button"
       onClick={onAdd}
-      className="group hover:border-brand/40 hover:bg-primary/5 flex items-center gap-3 rounded-lg border border-dashed p-3 text-start transition-colors active:scale-[0.99]"
+      className="group hover:border-brand/40 hover:bg-primary/5 flex flex-col gap-2 rounded-lg border border-dashed p-3 text-start transition-colors active:scale-[0.99]"
     >
-      <span className="bg-muted grid size-10 shrink-0 place-items-center rounded-md">{icon}</span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <span className="flex items-center justify-between gap-2">
+        <span className="bg-muted grid size-10 shrink-0 place-items-center rounded-md">{icon}</span>
+        <span className="text-muted-foreground group-hover:text-foreground flex shrink-0 items-center gap-1 text-xs font-medium">
+          <Plus className="size-3.5" />
+          {t('Add')}
+        </span>
+      </span>
+      <span className="flex min-w-0 flex-col gap-0.5">
         <span className="text-sm font-medium">{title}</span>
         <span className="text-muted-foreground text-xs">{description}</span>
-      </span>
-      <span className="text-muted-foreground group-hover:text-foreground flex shrink-0 items-center gap-1 text-xs font-medium">
-        <Plus className="size-3.5" />
-        {t('Add')}
       </span>
     </button>
   )
@@ -92,10 +96,12 @@ export function Servers({ state, status, run }: PageProps) {
   }
   const warp = state.servers.find((s) => s.engine === 'aether' && !s.warp?.peer)
   const warpConfigs = state.servers.filter((s) => s.engine === 'aether' && !!s.warp?.peer)
-  const manual = state.servers.filter((s) => !s.subscriptionId && s.engine !== 'aether')
+  const firefox = state.servers.find((s) => s.firefox)
+  const manual = state.servers.filter((s) => !s.subscriptionId && s.engine !== 'aether' && !s.firefox)
   const empty = !state.servers.length && !state.subscriptions.length
   const addWarp = () => run(() => api.addWarpServer(), () => t('Free WARP server selected'))
   const hasPublic = state.subscriptions.some((s) => s.public)
+  const addFirefox = () => run(() => api.addFirefoxServer())
 
   return (
     <>
@@ -132,11 +138,17 @@ export function Servers({ state, status, run }: PageProps) {
                   <FileText />
                   {t('Paste links…')}
                 </DropdownMenuItem>
-                {(!warp || !hasPublic) && <DropdownMenuSeparator />}
+                {(!warp || !hasPublic || !firefox) && <DropdownMenuSeparator />}
                 {!warp && (
                   <DropdownMenuItem onClick={addWarp}>
                     <Cloud />
                     {t('Free WARP server')}
+                  </DropdownMenuItem>
+                )}
+                {!firefox && (
+                  <DropdownMenuItem onClick={addFirefox}>
+                    <Emoji name="fox" className="size-4" />
+                    {t('Firefox VPN')}
                   </DropdownMenuItem>
                 )}
                 {!hasPublic && (
@@ -155,7 +167,7 @@ export function Servers({ state, status, run }: PageProps) {
         {empty && (
           <Card>
             <EmptyState
-              icon={ServerIcon}
+              icon={() => <Emoji name="rocket" className="size-9" />}
               title={t('No servers yet')}
               description={t('Add your subscription link, or copy a vless:// / vmess:// / trojan:// / ss:// / hysteria2:// link and import it from the clipboard. No server yet? Use the free Cloudflare WARP server.')}
               action={
@@ -183,11 +195,11 @@ export function Servers({ state, status, run }: PageProps) {
         )}
 
         {/* While no free way is on the page, one card offers them; once one is chosen it becomes its own card and this goes. */}
-        {!warp && !hasPublic && !empty && (
+        {!warp && !hasPublic && !firefox && !empty && (
           <Card className={cn(freeFolded && foldedCard)}>
             <CardHeader className={cn(freeFolded && foldedHeader)}>
               <CardTitle className={foldTitle} onClick={foldFree}>
-                <Gift className="text-brand size-4" />
+                <Emoji name="sparkles" className="size-6" />
                 {t('Free ways to connect')}
               </CardTitle>
               {!freeFolded && <CardDescription>{t('No account or config of your own needed.')}</CardDescription>}
@@ -196,10 +208,11 @@ export function Servers({ state, status, run }: PageProps) {
               </CardAction>
             </CardHeader>
             {!freeFolded && (
-              <CardContent className="grid gap-2 sm:grid-cols-2">
+              <CardContent className="grid gap-2 sm:grid-cols-3">
                 <FreeOption icon={<CloudflareMark className="h-4 w-6" />} title={t('Free WARP')} description={t('Cloudflare’s network. Gets through on most connections.')} onAdd={addWarp} />
+                <FreeOption icon={<Emoji name="fox" className="size-7" />} title={t('Firefox VPN')} description={t('Mozilla’s free proxies. Needs a free Mozilla account.')} onAdd={addFirefox} />
                 <FreeOption
-                  icon={<Globe className="text-brand size-5" />}
+                  icon={<Emoji name="compass" className="size-7" />}
                   title={t('Public configs')}
                   description={t('Free servers shared online, tested on your network.')}
                   onAdd={() => setPublicOpen(true)}
@@ -220,6 +233,8 @@ export function Servers({ state, status, run }: PageProps) {
             run={run}
           />
         )}
+
+        {firefox && <FirefoxCard server={firefox} selectedId={state.settings.autoServer ? undefined : state.selectedServerId} connected={status.state !== 'stopped'} run={run} />}
 
         {state.subscriptions
           .filter((sub) => sub.public)
@@ -256,6 +271,7 @@ export function Servers({ state, status, run }: PageProps) {
           <Card className={cn(manualFolded && foldedCard)}>
             <CardHeader className={cn(manualFolded && foldedHeader)}>
               <CardTitle className={foldTitle} onClick={foldManual}>
+                <Emoji name="memo" className="size-6" />
                 {t('Manual configs')}
               </CardTitle>
               {!manualFolded && <CardDescription>{t('Imported from links.')}</CardDescription>}
@@ -310,7 +326,7 @@ function PublicCard(props: { sub: Subscription; servers: ServerProfile[]; select
     <Card className={cn(sub.lastError && !status && 'border-destructive/40', folded && foldedCard)}>
       <CardHeader className={cn(folded && foldedHeader)}>
         <CardTitle className={foldTitle} onClick={fold}>
-          <Globe className="text-brand size-4" />
+          <Emoji name="compass" className="size-6" />
           {t('Public configs')}
           <Badge variant="warning">{t('Unknown servers')}</Badge>
         </CardTitle>
@@ -433,7 +449,7 @@ function SubscriptionCard(props: {
     <Card className={cn((sub.lastError || expired) && 'border-destructive/40', folded && foldedCard)}>
       <CardHeader className={cn(folded && foldedHeader)}>
         <CardTitle className={foldTitle} onClick={fold}>
-          <Link2 className="text-brand size-4" />
+          <Emoji name="inbox" className="size-6" />
           {sub.name || t('Subscription')}
         </CardTitle>
         {!folded && <CardDescription className="truncate font-mono text-xs">{sub.url}</CardDescription>}
@@ -1102,6 +1118,328 @@ function SubscriptionDialog({ open, onOpenChange, run }: { open: boolean; onOpen
             {busy ? t('Adding…') : t('Add')}
           </Button>
         </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/**
+ * Firefox VPN: Mozilla's free proxies, through Arman VPN's core that ships with Bridge. Each Mozilla
+ * account the user signs in with has its own monthly data; the core moves on to the next when one runs out.
+ */
+function FirefoxCard({ server: s, selectedId, connected, run }: { server: ServerProfile; selectedId?: string; connected: boolean; run: PageProps['run'] }) {
+  const [info, setInfo] = useState<FirefoxInfo>()
+  const [error, setError] = useState<string>()
+  const [signingIn, setSigningIn] = useState(false)
+  const [folded, fold] = useFolded('firefox')
+  const selected = s.id === selectedId
+  const location = s.firefox?.location ?? ''
+  const load = () =>
+    api.firefoxInfo().then(
+      (i) => (setInfo(i), setError(undefined)),
+      (e: unknown) => setError(e instanceof Error ? e.message : String(e))
+    )
+  useEffect(() => {
+    void load()
+  }, [])
+  const accounts = info?.accounts ?? []
+  const ready = accounts.some((a) => a.status === 'ready' || a.active)
+  const locate = (code: string) =>
+    run(async () => {
+      await api.setFirefoxLocation(code)
+      if (!selected) await api.selectServer(s.id)
+    })
+  const places = [{ code: '', name: t('Recommended'), city: t('Picked by Mozilla'), pingMs: undefined as number | undefined }, ...(info?.locations ?? [])]
+
+  return (
+    <Card className={cn(selected && 'border-brand/50', folded && foldedCard)}>
+      <CardHeader className={cn(folded && foldedHeader)}>
+        <CardTitle className={foldTitle} onClick={fold}>
+          <Emoji name="fox" className="size-6" />
+          {t('Firefox VPN')}
+          <Badge variant="success">{t('Free')}</Badge>
+          {folded && location && <RoundFlag code={location} className="size-4" />}
+        </CardTitle>
+        {!folded && <CardDescription>{t('Mozilla’s free proxies, the VPN built into Firefox. Sign in with a Mozilla account; each account gets its own monthly data.')}</CardDescription>}
+        <CardAction className="flex items-center gap-1">
+          {selected ? (
+            <Badge variant="primary">
+              <Check />
+              {t('In use')}
+            </Badge>
+          ) : (
+            <Button size="sm" disabled={!ready} onClick={() => run(() => api.selectServer(s.id))}>
+              {t('Use')}
+            </Button>
+          )}
+          <FoldButton folded={folded} onToggle={fold} />
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label={t('Remove Firefox VPN')} onClick={() => run(() => api.removeServer(s.id), () => t('Firefox VPN removed'))}>
+                <X />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t('Remove Firefox VPN')}</TooltipContent>
+          </Tooltip>
+        </CardAction>
+      </CardHeader>
+      {!folded && (
+        <CardContent className="flex flex-col gap-4">
+          {error && (
+            <Alert variant="destructive">
+              <TriangleAlert />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+          {!info && !error && (
+            <div className="text-muted-foreground flex items-center gap-2 text-sm">
+              <LoaderCircle className="size-4 animate-spin" />
+              {t('Starting Firefox VPN…')}
+            </div>
+          )}
+
+          {info && (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-sm font-medium">{t('Mozilla accounts')}</div>
+                <Button variant="outline" size="sm" onClick={() => setSigningIn(true)}>
+                  <Plus />
+                  {t('Add account')}
+                </Button>
+              </div>
+              {accounts.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setSigningIn(true)}
+                  className="hover:border-brand/40 hover:bg-primary/5 text-muted-foreground flex items-center gap-3 rounded-lg border border-dashed p-3 text-start text-sm transition-colors"
+                >
+                  <KeyRound className="size-4 shrink-0" />
+                  {t('Sign in with a Mozilla account to connect. No account yet? Make one free at accounts.firefox.com.')}
+                </button>
+              ) : (
+                accounts.map((a) => <FirefoxAccountRow key={a.id} account={a} onRemove={() => run(async () => (await api.firefoxRemoveAccount(a.id), await load()))} />)
+              )}
+            </div>
+          )}
+
+          {info && (
+            <div className="flex flex-col gap-1.5">
+              <div className="text-sm font-medium">{t('Location')}</div>
+              <div role="radiogroup" aria-label={t('Location')} className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-1">
+                {places.map((l) => {
+                  const on = location === l.code
+                  return (
+                    <button
+                      key={l.code || 'auto'}
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => !on && locate(l.code)}
+                      className={cn(
+                        'flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                        on ? 'border-brand/50 bg-primary/8' : 'hover:bg-muted/40 border-transparent'
+                      )}
+                    >
+                      <RoundFlag code={l.code || FASTEST} className="size-5" />
+                      <span className="flex min-w-0 flex-1 flex-col leading-tight">
+                        <span className="truncate text-sm font-medium">{l.code ? countryName(l.code) : l.name}</span>
+                        {l.city && <span className="text-muted-foreground truncate text-xs">{l.city}</span>}
+                      </span>
+                      {on ? <Check className="text-brand size-4 shrink-0" /> : l.pingMs !== undefined && <LatencyPill ms={l.pingMs} className="shrink-0" />}
+                    </button>
+                  )
+                })}
+              </div>
+              <p className="text-muted-foreground text-xs">
+                {connected && selected ? t('Changing the location reconnects.') : ''}{' '}
+                {t('Mozilla refuses connections from Iran, so the core goes through a shared relay first. Not made or endorsed by Mozilla, and Mozilla may stop it working at any time.')}
+              </p>
+            </div>
+          )}
+        </CardContent>
+      )}
+      <FirefoxSignInDialog
+        open={signingIn}
+        onOpenChange={setSigningIn}
+        onDone={() => {
+          void load()
+          if (!selected) void run(() => api.selectServer(s.id))
+        }}
+      />
+    </Card>
+  )
+}
+
+/** Laid out like a server row: the account the core uses now is the highlighted one. */
+function FirefoxAccountRow({ account: a, onRemove }: { account: FirefoxAccount; onRemove: () => void }) {
+  const left = a.unlimited ? undefined : a.remainingBytes
+  const share = left !== undefined && a.limitBytes ? Math.max(0, Math.min(100, (left / a.limitBytes) * 100)) : undefined
+  const days = a.resetAt ? Math.max(0, Math.ceil((Date.parse(a.resetAt) - Date.now()) / DAY)) : undefined
+  const problem = a.status === 'reauth_required' ? t('Sign in again') : a.status === 'unavailable' ? t('Not available') : undefined
+  const usage = [a.unlimited ? t('Unlimited') : left !== undefined && (a.limitBytes ? `${bytes(left)} / ${bytes(a.limitBytes)}` : bytes(left)), days !== undefined && t('resets in {n} days', { n: days })]
+    .filter(Boolean)
+    .join(' · ')
+  return (
+    <div className={cn('flex items-center gap-3 rounded-lg border px-3 py-2 transition-colors', a.active ? 'border-brand/50 bg-primary/8' : 'border-transparent')}>
+      <span className={cn('flex size-5 shrink-0 items-center justify-center rounded-full border-2', a.active ? 'border-brand bg-primary text-primary-foreground' : 'border-muted-foreground/40')}>
+        {a.active && <Check className="size-3" strokeWidth={3.5} />}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div dir="ltr" className="truncate text-start text-sm font-medium">
+          {a.email || t('Mozilla account')}
+        </div>
+        {usage && <div className="text-muted-foreground truncate text-xs">{usage}</div>}
+      </div>
+      {problem && <Badge variant="warning">{problem}</Badge>}
+      {share !== undefined && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Badge variant={share < 15 ? 'destructive' : share < 50 ? 'warning' : 'success'} className="tabular-nums">
+              {Math.round(share)}%
+            </Badge>
+          </TooltipTrigger>
+          <TooltipContent>{t('{n}% left this month', { n: Math.round(share) })}</TooltipContent>
+        </Tooltip>
+      )}
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label={t('Sign out')} onClick={onRemove}>
+            <X />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{t('Sign out')}</TooltipContent>
+      </Tooltip>
+    </div>
+  )
+}
+
+/** Signs a Mozilla account in through the core, one step at a time: email codes, 2FA, a CAPTCHA, or a link to open. */
+function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; onDone: () => void }) {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [answer, setAnswer] = useState('')
+  const [flow, setFlow] = useState<FirefoxSignIn>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const reset = () => {
+    setFlow(undefined)
+    setPassword('')
+    setAnswer('')
+    setError(undefined)
+    setBusy(false)
+  }
+  const close = () => {
+    if (flow && !['done', 'failed', 'cancelled'].includes(flow.step)) void api.firefoxSignInCancel(flow.id)
+    reset()
+    onOpenChange(false)
+  }
+  const advance = (f: FirefoxSignIn) => {
+    if (f.step === 'done') {
+      toast.success(t('Signed in to Firefox VPN'))
+      reset()
+      onOpenChange(false)
+      onDone()
+      return
+    }
+    if (f.step === 'failed' || f.step === 'cancelled') {
+      setFlow(undefined)
+      setError(f.error || f.message || t('Sign-in failed'))
+      return
+    }
+    setError(f.error)
+    setFlow(f)
+  }
+  // While the core works (or waits for a link to be opened), ask it again every second and a half.
+  useEffect(() => {
+    if (!flow || (flow.step !== 'working' && flow.step !== 'need_email_link')) return
+    const timer = setTimeout(() => api.firefoxSignInStep(flow.id).then(advance, (e: unknown) => setError(e instanceof Error ? e.message : String(e))), 1500)
+    return () => clearTimeout(timer)
+  }, [flow])
+  const step = async (work: () => Promise<FirefoxSignIn>) => {
+    setBusy(true)
+    setError(undefined)
+    try {
+      advance(await work())
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+    setBusy(false)
+  }
+  const ask: Partial<Record<FirefoxSignIn['step'], string>> = {
+    need_email_code: t('Mozilla emailed you a code. Type it here.'),
+    need_unblock_code: t('Mozilla emailed you an unblock code. Type it here.'),
+    need_totp: t('Type the code from your authenticator app.'),
+    need_captcha: t('Type the characters in the picture.')
+  }
+  const question = flow && ask[flow.step]
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Emoji name="fox" className="size-7" />
+            {t('Sign in to Firefox VPN')}
+          </DialogTitle>
+          <DialogDescription>{t('With your Mozilla account. Your password goes only to Mozilla, from the Firefox VPN core on this computer.')}</DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!flow) void step(() => api.firefoxSignIn(email.trim(), password))
+            else if (question) void step(() => api.firefoxSignInAnswer(flow.id, answer.trim()))
+          }}
+        >
+          {!flow && (
+            <>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="ff-email">{t('Email')}</Label>
+                <Input id="ff-email" dir="ltr" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="ff-password">{t('Password')}</Label>
+                <Input id="ff-password" dir="ltr" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+              </div>
+            </>
+          )}
+          {flow?.step === 'working' && (
+            <div className="text-muted-foreground flex items-center gap-2 text-sm">
+              <LoaderCircle className="size-4 animate-spin" />
+              {flow.message || t('Signing in…')}
+            </div>
+          )}
+          {flow?.step === 'need_email_link' && (
+            <div className="text-muted-foreground flex items-center gap-2 text-sm">
+              <LoaderCircle className="size-4 shrink-0 animate-spin" />
+              {t('Mozilla emailed you a link. Open it, then wait here.')}
+            </div>
+          )}
+          {question && (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="ff-answer">{question}</Label>
+              {flow?.captcha && <img src={flow.captcha} alt="" className="bg-muted h-16 self-start rounded-md" />}
+              <Input id="ff-answer" dir="ltr" autoFocus autoComplete="one-time-code" value={answer} onChange={(e) => setAnswer(e.target.value)} />
+              {flow?.message && <span className="text-muted-foreground text-xs">{flow.message}</span>}
+            </div>
+          )}
+          {error && (
+            <Alert variant="destructive">
+              <TriangleAlert />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={close}>
+              {t('Cancel')}
+            </Button>
+            {(!flow || question) && (
+              <Button type="submit" disabled={busy || (!flow ? !email.includes('@') || !password : !answer.trim())}>
+                {busy && <LoaderCircle className="animate-spin" />}
+                {flow ? t('Continue') : t('Sign in')}
+              </Button>
+            )}
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   )

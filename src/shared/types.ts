@@ -1,6 +1,6 @@
 // Types shared by the main process (Node) and the renderer (UI).
 
-export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp'
+export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp' | 'firefox'
 
 /** A sing-box outbound object, without its `tag` (the tag is assigned when the config is built). */
 export type Outbound = Record<string, unknown> & { type: Protocol }
@@ -31,6 +31,47 @@ export interface ServerProfile {
   warp?: WarpOptions
   /** Set on configs from public lists, whose operators nobody knows: what was measured when found. Auto only uses them when there is nothing else. */
   publicConfig?: { downMbps?: number; exit?: string }
+  /** Set on the Firefox VPN server (Mozilla's free proxies through Arman VPN's core); `outbound` is only a placeholder. `location` is a country code, missing for the recommended one. */
+  firefox?: { location?: string }
+}
+
+/** A Mozilla account signed in to Firefox VPN, with what is left of its monthly data. */
+export interface FirefoxAccount {
+  id: string
+  email: string
+  /** ready, reserved, reauth_required or unavailable. */
+  status: string
+  active: boolean
+  unlimited: boolean
+  limitBytes?: number
+  remainingBytes?: number
+  resetAt?: string
+}
+
+export interface FirefoxLocation {
+  code: string
+  name: string
+  city?: string
+  pingMs?: number
+  recommended: boolean
+}
+
+export interface FirefoxInfo {
+  /** The core ships with Bridge; false only in a broken install. */
+  installed: boolean
+  accounts: FirefoxAccount[]
+  locations: FirefoxLocation[]
+}
+
+/** A sign-in in progress: `step` says what it needs from the user next. */
+export interface FirefoxSignIn {
+  id: string
+  step: 'working' | 'need_email_code' | 'need_totp' | 'need_unblock_code' | 'need_captcha' | 'need_email_link' | 'done' | 'failed' | 'cancelled'
+  message?: string
+  error?: string
+  errorCode?: string
+  /** A data: URL of the CAPTCHA image, for need_captcha. */
+  captcha?: string
 }
 
 /** "aether" runs the built-in free WARP server (Cloudflare WARP, through the Aether core). */
@@ -451,6 +492,17 @@ export interface BridgeApi {
   findWarpNames(extra?: string[]): Promise<WarpDiagnosis>
   /** Drops a name from the clean ones. */
   forgetWarpName(name: string): Promise<WarpNames>
+  /** Firefox VPN: accounts and locations (starts its core if needed). */
+  firefoxInfo(): Promise<FirefoxInfo>
+  firefoxSignIn(email: string, password: string): Promise<FirefoxSignIn>
+  firefoxSignInStep(id: string): Promise<FirefoxSignIn>
+  firefoxSignInAnswer(id: string, value: string): Promise<FirefoxSignIn>
+  firefoxSignInCancel(id: string): Promise<void>
+  firefoxRemoveAccount(id: string): Promise<void>
+  /** Adds the Firefox VPN server (once) and selects it. */
+  addFirefoxServer(): Promise<void>
+  /** A country code, or '' for the recommended one. Reconnects if Firefox VPN is in use. */
+  setFirefoxLocation(code: string): Promise<void>
   /** Makes a share link for a WARP server or config, with a new WARP account made just for it. */
   shareWarp(id: string): Promise<string>
   /** Puts the user's own WARP+ key on the Free WARP account. */

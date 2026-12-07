@@ -1,6 +1,6 @@
 // Fake backend so the UI can run in a normal browser (npm run dev:ui).
 // Nothing here touches the network or the system.
-import type { AppState, BridgeApi, CoreStatus, LogLine, SpeedTestStatus, TrafficStats, UpdateStatus, WarpDiagnosis, WarpNameResult } from '../../shared/types'
+import type { AppState, BridgeApi, FirefoxInfo, CoreStatus, LogLine, SpeedTestStatus, TrafficStats, UpdateStatus, WarpDiagnosis, WarpNameResult } from '../../shared/types'
 
 type Listener<T> = (v: T) => void
 
@@ -61,6 +61,18 @@ export function createMockBridge(): BridgeApi {
   let warpName = 'chatgpt.com'
   let warpChosen = false
   let warpWorking: string[] = ['chatgpt.com', 'openai.com']
+  const firefox: FirefoxInfo = {
+    installed: true,
+    accounts: [],
+    locations: [
+      { code: 'DE', name: 'Germany', city: 'Frankfurt', recommended: true },
+      { code: 'NL', name: 'Netherlands', city: 'Amsterdam', recommended: false },
+      { code: 'GB', name: 'United Kingdom', city: 'London', recommended: false },
+      { code: 'FR', name: 'France', city: 'Paris', recommended: false },
+      { code: 'US', name: 'United States', city: 'New York', recommended: false }
+    ]
+  }
+  let firefoxPending = ''
 
   const emitState = () => listeners.state.forEach((l) => l(structuredClone(state)))
   const setStatus = (s: CoreStatus) => {
@@ -230,6 +242,42 @@ export function createMockBridge(): BridgeApi {
       Object.assign(d, { current: warpName, running: false, finishedAt: Date.now(), error: diagStopped ? 'Stopped' : undefined })
       emit()
       return structuredClone(d)
+    },
+    // Firefox VPN: a pretend sign-in that asks for an emailed code, then one account with a monthly cap.
+    firefoxInfo: async () => structuredClone(firefox),
+    firefoxSignIn: async (email) => {
+      await wait(1200)
+      firefoxPending = email
+      return { id: 'f1', step: 'need_email_code', message: `Mozilla sent a code to ${email}` }
+    },
+    firefoxSignInStep: async (id) => ({ id, step: firefoxPending ? 'need_email_code' : 'done' }),
+    firefoxSignInAnswer: async (id, value) => {
+      await wait(1500)
+      if (!/^\d{6}$/.test(value.trim())) return { id, step: 'need_email_code', error: 'That code is not right' }
+      firefox.accounts.push({ id: `a${firefox.accounts.length + 1}`, email: firefoxPending, status: 'ready', active: !firefox.accounts.length, unlimited: false, limitBytes: 50 * 1024 ** 3, remainingBytes: (firefox.accounts.length ? 0.3 : 0.82) * 50 * 1024 ** 3, resetAt: new Date(Date.now() + 23 * 86400_000).toISOString() })
+      firefoxPending = ''
+      return { id, step: 'done' }
+    },
+    firefoxSignInCancel: async () => {
+      firefoxPending = ''
+    },
+    firefoxRemoveAccount: async (id) => {
+      firefox.accounts = firefox.accounts.filter((a) => a.id !== id)
+    },
+    addFirefoxServer: async () => {
+      let ff = state.servers.find((s) => s.firefox)
+      if (!ff) {
+        ff = { id: 'firefox', name: 'Firefox VPN', protocol: 'firefox', server: 'Firefox VPN', port: 0, link: 'firefox://vpn', outbound: { type: 'firefox' }, firefox: {} }
+        state.servers.unshift(ff)
+      }
+      state.selectedServerId = ff.id
+      state.settings.autoServer = false
+      emitState()
+    },
+    setFirefoxLocation: async (code) => {
+      const ff = state.servers.find((s) => s.firefox)
+      if (ff) ff.firefox = { location: code.toUpperCase() || undefined }
+      emitState()
     },
     forgetWarpName: async (name) => {
       warpWorking = warpWorking.filter((n) => n !== name)

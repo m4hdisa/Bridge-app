@@ -183,33 +183,6 @@
   animation: page-in 260ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* The Telegram invite: the paper plane drifts and tilts, and rings spread out from its badge. */
-@keyframes tg-fly {
-  0%,
-  100% {
-    transform: translate(0, 0) rotate(0deg);
-  }
-  50% {
-    transform: translate(3px, -4px) rotate(-8deg);
-  }
-}
-@utility animate-tg-fly {
-  animation: tg-fly 2.6s ease-in-out infinite;
-}
-@keyframes tg-ring {
-  from {
-    opacity: 0.55;
-    transform: scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: scale(1.9);
-  }
-}
-@utility animate-tg-ring {
-  animation: tg-ring 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-}
-
 /*
  * Windows' "Show animations" off (or any reduced-motion setting): the decorative loops stop and
  * state changes are instant.

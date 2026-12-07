@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Emoji } from '@/components/Emoji'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 /** Aether's own default: a name the test tries to show whether this network blocks it. */
@@ -147,7 +148,7 @@ export function WarpTestButton({ connected, run }: { connected: boolean; run: Pa
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Stethoscope className="size-4" />
+              <Emoji name="stethoscope" className="size-6" />
               {t('Network test')}
             </DialogTitle>
             <DialogDescription>
@@ -199,7 +200,12 @@ export function WarpTestButton({ connected, run }: { connected: boolean; run: Pa
               </div>
 
               {d.error && <p className="text-destructive text-sm">{d.error === 'Stopped' ? t('Stopped') : t(d.error)}</p>}
-              {text && <p className="text-sm">{text}</p>}
+              {text && (
+                <p className="flex items-start gap-2 text-sm">
+                  <Emoji name={d.names.some((n) => n.state === 'works') ? 'party-popper' : 'thinking'} className="size-6" />
+                  <span>{text}</span>
+                </p>
+              )}
             </div>
           )}
 
@@ -301,7 +307,10 @@ export function SniFinder({ connected, run }: { connected: boolean; run: PagePro
       <CardHeader>
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <CardTitle>{t('SNI finder')}</CardTitle>
+            <CardTitle className="flex items-center gap-2">
+              <Emoji name="magnifier" className="size-6" />
+              {t('SNI finder')}
+            </CardTitle>
             <CardDescription className="mt-1.5 max-w-lg">
               {t('Checks dozens of server names on your network and keeps the clean ones for Free WARP: a WARP tunnel that shows one of them gets through. Takes a few minutes.')}
             </CardDescription>
@@ -375,7 +384,10 @@ export function SniFinder({ connected, run }: { connected: boolean; run: PagePro
         )}
 
         <div className="flex flex-col gap-1">
-          <div className="text-sm font-medium">{t('Clean names')}</div>
+          <div className="flex items-center gap-1.5 text-sm font-medium">
+            {t('Clean names')}
+            {d?.finder && !running && d.names.some((n) => n.state === 'works') && <Emoji name="party-popper" className="size-5" />}
+          </div>
           {clean.length === 0 ? (
             <p className="text-muted-foreground text-xs">{t('None yet. Run the finder; Free WARP uses chatgpt.com until then.')}</p>
           ) : (

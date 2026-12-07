@@ -123,6 +123,18 @@ Bridge فایل رسمی و دست‌نخورده‌ی `psiphon-tunnel-core.exe`
 
 ---
 
+## Firefox VPN: پراکسی‌های رایگان موزیلا
+
+یک راه رایگان دیگر، برای وقتی که WARP رد نمی‌شود. در صفحه‌ی **Servers** گزینه‌ی **Add servers ← Firefox VPN** را بزنید، بعد **افزودن حساب** و با یک **حساب موزیلا** وارد شوید (رایگان در accounts.firefox.com). اگر موزیلا کد ایمیل، کد دومرحله‌ای یا کپچا بخواهد، Bridge نشانش می‌دهد.
+
+- **حجم:** هر حساب **حجم ماهانه‌ی خودش** را دارد؛ کارت نشان می‌دهد چقدر مانده و کی شارژ می‌شود. چند حساب اضافه کنید تا وقتی حجم یکی تمام شد، Bridge سراغ بعدی برود.
+- **لوکیشن:** پیشنهادی، یا یک کشور، با پینگ هر کدام.
+- **از ایران:** موزیلا آدرس‌های ایران را رد می‌کند، برای همین اتصال اول از یک رله‌ی مشترک رد می‌شود.
+
+از طریق هسته‌ی [Arman VPN](https://github.com/armanlife/arman-vpn-client) (مجوز GPL-3.0)، بدون تغییر و به‌عنوان برنامه‌ی جدا کار می‌کند. رمز شما فقط به موزیلا می‌رود. Bridge و Arman VPN **ساخته، متعلق یا تأییدشده‌ی موزیلا نیستند** و موزیلا هر وقت بخواهد ممکن است جلویش را بگیرد.
+
+---
+
 ## همه‌ی امکانات
 
 <details open>
@@ -209,7 +221,9 @@ npm run selftest
 - [sing-box](https://github.com/SagerNet/sing-box)، مجوز GPL-3.0-or-later. کد منبع: https://github.com/SagerNet/sing-box
 - [Xray-core](https://github.com/XTLS/Xray-core)، مجوز MPL-2.0. کد منبع: https://github.com/XTLS/Xray-core
 - [Aether](https://github.com/CluvexStudio/Aether) ساخته‌ی CluvexStudio ([تلگرام](https://t.me/CluvexStudio))، مجوز AGPL-3.0، برای سرور رایگان WARP، همراه با [Psiphon](https://github.com/Psiphon-Labs/psiphon-tunnel-core) (مجوز GPL-3.0) از همان Release خود Aether برای WARP + Psiphon. Bridge فایل‌های رسمی `aether.exe` و `psiphon-tunnel-core.exe` را بدون تغییر و به‌عنوان برنامه‌ی جدا اجرا می‌کند. کد منبع: https://github.com/CluvexStudio/Aether
+- [Arman VPN](https://github.com/armanlife/arman-vpn-client) ساخته‌ی armanlife، مجوز GPL-3.0، برای Firefox VPN. Bridge فایل `arman-vpn-core.exe` آن را بدون تغییر و به‌عنوان برنامه‌ی جدا اجرا می‌کند. کد منبع: https://github.com/armanlife/arman-vpn-client
 - [rule-setهای ایران برای sing-box](https://github.com/Chocolate4U/Iran-sing-box-rules) ساخته‌ی Chocolate4U.
+- [Telegram Animated Emojis](https://github.com/Tarikul-Islam-Anik/Telegram-Animated-Emojis) ساخته‌ی Tarikul Islam Anik، برای ایموجی‌های متحرک برنامه (طرح ایموجی‌ها مال تلگرام است).
 
 برای حالت برنامه‌محور بدون آداپتور VPN، Bridge برنامه‌ی خودش `bridge-perapp.exe` را دارد (کد منبع در `native/perapp`) که فقط اتصال‌های برنامه‌های انتخاب‌شده را به Bridge می‌سپارد. این برنامه روی [ndisapi-go](https://github.com/wiresock/ndisapi-go) (MIT)، کتابخانه‌ی Go درایور [Windows Packet Filter](https://www.ntkernel.com/windows-packet-filter/)، ساخته شده. فایل نصبی خود این درایور (نسخه‌ی 3.6.2.1 ساخته‌ی NT KERNEL، رایگان برای استفاده‌ی غیرتجاری) را بدون تغییر و چک‌شده با هش SHA-256 ثابت همراه دارد و نصبش را در صفحه‌ی خودش پیشنهاد می‌کند. در فهرست برنامه‌های نصب‌شده‌ی ویندوز نمی‌آید و با حذف Bridge حذف می‌شود. مجوزها در `resources/perapp` هستند.
 

@@ -556,6 +556,46 @@ export const fa: Record<string, string> = {
   'Disconnect first: the test runs on your own network, not through the VPN': 'اول اتصال را قطع کنید: تست روی اینترنت خودتان انجام می‌شود، نه از داخل VPN',
   'Already testing or finding WARP configs': 'تست یا پیدا کردن کانفیگ WARP از قبل در جریان است',
 
+  // Firefox VPN
+  'Firefox VPN': 'Firefox VPN',
+  'Mozilla’s free proxies. Needs a free Mozilla account.': 'پراکسی‌های رایگان موزیلا. یک حساب رایگان موزیلا لازم دارد.',
+  'Mozilla’s free proxies, the VPN built into Firefox. Sign in with a Mozilla account; each account gets its own monthly data.':
+    'پراکسی‌های رایگان موزیلا، همان VPN داخل فایرفاکس. با حساب موزیلا وارد شوید؛ هر حساب حجم ماهانه‌ی خودش را دارد.',
+  'Remove Firefox VPN': 'حذف Firefox VPN',
+  'Firefox VPN removed': 'Firefox VPN حذف شد',
+  'Starting Firefox VPN…': 'در حال راه‌اندازی Firefox VPN…',
+  'Mozilla accounts': 'حساب‌های موزیلا',
+  'Add account': 'افزودن حساب',
+  'Sign in with a Mozilla account to connect. No account yet? Make one free at accounts.firefox.com.':
+    'برای اتصال با یک حساب موزیلا وارد شوید. حساب ندارید؟ در accounts.firefox.com رایگان بسازید.',
+  Recommended: 'پیشنهادی',
+  'Picked by Mozilla': 'انتخاب موزیلا',
+  'Changing the location reconnects.': 'عوض کردن موقعیت، اتصال را از نو برقرار می‌کند.',
+  'Mozilla refuses connections from Iran, so the core goes through a shared relay first. Not made or endorsed by Mozilla, and Mozilla may stop it working at any time.':
+    'موزیلا اتصال از ایران را رد می‌کند، برای همین اول از یک رله‌ی مشترک رد می‌شود. ساخته یا تأییدشده‌ی موزیلا نیست و موزیلا هر وقت بخواهد ممکن است جلویش را بگیرد.',
+  'Mozilla account': 'حساب موزیلا',
+  'Sign in again': 'دوباره وارد شوید',
+  'Not available': 'در دسترس نیست',
+  Unlimited: 'نامحدود',
+  '{n}% left this month': '{n}٪ از حجم این ماه مانده',
+  'resets in {n} days': '{n} روز تا شارژ دوباره',
+  'Sign out': 'خروج از حساب',
+  'Signed in to Firefox VPN': 'وارد Firefox VPN شدید',
+  'Sign-in failed': 'ورود ناموفق بود',
+  'Mozilla emailed you a code. Type it here.': 'موزیلا یک کد برایتان ایمیل کرد. اینجا واردش کنید.',
+  'Mozilla emailed you an unblock code. Type it here.': 'موزیلا یک کد رفع مسدودی برایتان ایمیل کرد. اینجا واردش کنید.',
+  'Type the code from your authenticator app.': 'کد برنامه‌ی احراز هویت (Authenticator) را وارد کنید.',
+  'Type the characters in the picture.': 'حروف داخل تصویر را وارد کنید.',
+  'Sign in to Firefox VPN': 'ورود به Firefox VPN',
+  'With your Mozilla account. Your password goes only to Mozilla, from the Firefox VPN core on this computer.':
+    'با حساب موزیلای خودتان. رمز فقط به موزیلا فرستاده می‌شود، از هسته‌ی Firefox VPN روی همین کامپیوتر.',
+  Email: 'ایمیل',
+  Password: 'رمز عبور',
+  'Signing in…': 'در حال ورود…',
+  'Mozilla emailed you a link. Open it, then wait here.': 'موزیلا یک لینک برایتان ایمیل کرد. بازش کنید و اینجا منتظر بمانید.',
+  Continue: 'ادامه',
+  'Sign in': 'ورود',
+
   // Time
   '{time} ago': '{time} پیش'
 }

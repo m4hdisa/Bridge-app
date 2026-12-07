@@ -12,6 +12,7 @@ import { fetchSubscription, SubscriptionAnswer, type SubscriptionResult } from '
 import { clearSystemProxy, flushDns, isAdmin, listProcesses, relaunchAsAdmin, stopLeftoverEngines } from './system'
 import { checkForUpdate, downloadInstaller, runInstaller } from './updater'
 import { isWarp, isWarpConfig, newWarpConfig, newWarpServer } from './warp'
+import { isFirefox, newFirefoxServer } from './firefox'
 import { normalizeSite } from '../shared/sites'
 import { AUTO_SERVER, usesTun } from '../shared/types'
 import type { AppRule, AppState, CoreStatus, Engine, ImportResult, LogLine, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, Subscription, UpdateStatus, WarpOptions } from '../shared/types'
@@ -28,6 +29,7 @@ const core = new Core({
   aether: join(resourcesDir, 'aether', 'aether.exe'),
   psiphon: join(resourcesDir, 'aether', 'pt', 'psiphon-tunnel-core.exe'),
   perApp: perAppHelper,
+  arman: join(resourcesDir, 'arman', 'arman-vpn-core.exe'),
   rulesDir: join(resourcesDir, 'rules'),
   dataDir: join(dataDir, 'core')
 })
@@ -58,7 +60,7 @@ function pushState(): void {
 
 /** Tests these servers' latency, saves the results, and shows them as pinging meanwhile. */
 async function ping(targets: ServerProfile[]): Promise<void> {
-  const ids = targets.filter((s) => !isWarp(s)).map((s) => s.id)
+  const ids = targets.filter((s) => !isWarp(s) && !isFirefox(s)).map((s) => s.id)
   for (const id of ids) pinging.add(id)
   pushState()
   try {
@@ -422,7 +424,7 @@ const publicServers = () => store.state.servers.filter((s) => s.publicConfig)
  * own: traffic must never move from a server they chose to one nobody knows, without them asking.
  */
 function bestServer(exclude?: string): ServerProfile | undefined {
-  const own = ownServers().filter((s) => !isWarp(s))
+  const own = ownServers().filter((s) => !isWarp(s) && !isFirefox(s))
   return lowestLatency(own.length ? own : publicServers(), exclude)
 }
 
@@ -509,7 +511,7 @@ function watchHealth(s: CoreStatus): void {
 // When Cloudflare's WARP service is blocked, Free WARP creates its account through one of the
 // user's own servers: the one with the best ping, or else the first one.
 // A public config never gets to see the account being created.
-core.warpHelper = () => lowestLatency(ownServers()) ?? ownServers().find((s) => !isWarp(s))
+core.warpHelper = () => lowestLatency(ownServers()) ?? ownServers().find((s) => !isWarp(s) && !isFirefox(s))
 // A saved WARP config's gateway stopped answering and the scan found another: keep the new one.
 core.onWarpPeer = (id, peer, method) => {
   const server = store.state.servers.find((s) => s.id === id)
@@ -598,7 +600,7 @@ function switchableServers(currentId: string): ServerProfile[] {
   // The ones that answered their last test first (fastest first), then untested, then failed ones.
   const rank = (s: ServerProfile) => (s.latency === undefined ? 1e7 : s.latency < 0 ? 2e7 : s.latency)
   return store.state.servers
-    .filter((s) => s.id !== currentId && !isWarp(s) && (s.engine !== 'xray' || !!s.xray))
+    .filter((s) => s.id !== currentId && !isWarp(s) && !isFirefox(s) && (s.engine !== 'xray' || !!s.xray))
     .sort((a, b) => rank(a) - rank(b))
     .slice(0, MAX_ALTERNATES)
 }
@@ -704,6 +706,32 @@ handle('addWarpServer', async () => {
   })
   pushState()
   await reconnectIfRunning()
+})
+handle('firefoxInfo', () => core.firefox.info())
+handle('firefoxSignIn', (email: string, password: string) => core.firefox.signIn(String(email ?? '').trim(), String(password ?? '')))
+handle('firefoxSignInStep', (id: string) => core.firefox.signInStep(String(id)))
+handle('firefoxSignInAnswer', (id: string, value: string) => core.firefox.signInAnswer(String(id), String(value ?? '').trim()))
+handle('firefoxSignInCancel', (id: string) => core.firefox.signInCancel(String(id)))
+handle('firefoxRemoveAccount', (id: string) => core.firefox.removeAccount(String(id)))
+handle('addFirefoxServer', async () => {
+  let server = store.state.servers.find(isFirefox)
+  store.update((s) => {
+    if (!server) s.servers.unshift((server = newFirefoxServer(randomUUID())))
+    s.selectedServerId = server.id
+    s.settings.autoServer = false
+  })
+  pushState()
+  await reconnectIfRunning()
+})
+handle('setFirefoxLocation', async (code: string) => {
+  const location = String(code ?? '').toUpperCase() || undefined
+  store.update((s) => {
+    const server = s.servers.find(isFirefox)
+    if (server) server.firefox = { ...server.firefox, location }
+  })
+  pushState()
+  const server = store.state.servers.find((s) => s.id === store.state.selectedServerId)
+  if (server && isFirefox(server)) await reconnectIfRunning()
 })
 handle('findWarpConfigs', async () => {
   const found = await core.findWarpConfigs()
@@ -971,6 +999,7 @@ app.whenReady().then(async () => {
 app.on('before-quit', (e) => {
   quitting = true
   discord.dispose()
+  void core.firefox.quit()
   if (core.status.state !== 'stopped') {
     e.preventDefault()
     void core.stop().finally(() => app.quit())
