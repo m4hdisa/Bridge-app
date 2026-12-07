@@ -158,6 +158,33 @@ export function warpLabel(method: WarpMethod): string {
   return WARP_METHODS.find((m) => m.id === method)?.label ?? method
 }
 
+/**
+ * Server names MASQUE can put in its ClientHello, in the order Bridge tries them, in place of
+ * Aether's www.cloudflare.com. Since December 2026 Iran's firewall lets an HTTP/2 MASQUE tunnel
+ * that names www.cloudflare.com (or speed.cloudflare.com) connect over IPv4, then drops its traffic
+ * within seconds; names of sites it keeps open still get through (tested on TCI, 2026-12-07).
+ * When the firewall learns the one in use, Bridge moves on to the next (see nextMasqueSni).
+ */
+export const MASQUE_SNIS = ['chatgpt.com', 'openai.com']
+
+/** The name to use now: the one Bridge last moved to, or the first. */
+export function masqueSni(state: WarpState): string {
+  return state.sni && MASQUE_SNIS.includes(state.sni) ? state.sni : MASQUE_SNIS[0]
+}
+
+export function nextMasqueSni(current: string): string {
+  return MASQUE_SNIS[(MASQUE_SNIS.indexOf(current) + 1) % MASQUE_SNIS.length]
+}
+
+/**
+ * Aether's log when a MASQUE tunnel that was carrying traffic loses it: what the firewall does to a
+ * server name it has learned. Aether reconnects by itself, with the same name, so it never ends.
+ */
+export const WARP_STALLED = /edge accepts control but drops traffic|keepalive ping failed/
+/** This many stalls within WARP_STALL_WINDOW_MS make Bridge move to the next server name. */
+export const WARP_STALLS_TO_SWITCH = 2
+export const WARP_STALL_WINDOW_MS = 120_000
+
 const METHOD_ARGS: Record<WarpMethod, string[]> = {
   // WireGuard inside a MASQUE (HTTP/2) tunnel. Its WireGuard account is made from inside WARP,
   // so it needs no direct access to the WARP API, and Cloudflare gives it a foreign exit.
@@ -178,11 +205,13 @@ const METHOD_ARGS: Record<WarpMethod, string[]> = {
  * never waits for input. `configFile` is Aether's base identity path; its WARP account
  * files are kept beside it.
  */
-export function warpArgs(method: WarpMethod, port: number, configFile: string, peer?: string, fresh = false, verifyGateway = false, psiphon?: PsiphonChain): string[] {
+export function warpArgs(method: WarpMethod, port: number, configFile: string, peer?: string, fresh = false, verifyGateway = false, psiphon?: PsiphonChain, sni = MASQUE_SNIS[0]): string[] {
   return [
     ...METHOD_ARGS[method],
     // A saved gateway: no scan. For the two-hop methods it is the outer hop.
     ...(peer ? [method === 'mim' || method === 'mim-h2' ? '--mim-outer' : '--peer', peer] : []),
+    // The server name in MASQUE's ClientHello (see MASQUE_SNIS). WireGuard has none.
+    ...(method === 'wireguard' ? [] : ['--masque-sni', sni]),
     // A gateway from someone else's link has to prove it really is Cloudflare's.
     ...(verifyGateway ? ['--tls-verify'] : []),
     // Stop at the first gateway that passes real traffic: connecting fast matters more here. With
@@ -225,6 +254,8 @@ export interface WarpState {
   h3MissedAt?: number
   /** The WARP account's own free key, from before a WARP+ key replaced it. */
   plusOriginalLicense?: string
+  /** The server name MASQUE uses, once Bridge has moved past the first (see MASQUE_SNIS). */
+  sni?: string
 }
 
 export const WARP_STATE_FILE = 'bridge-warp-state.json'

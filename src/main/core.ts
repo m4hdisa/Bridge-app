@@ -12,7 +12,7 @@ import { networkInterfaces } from 'node:os'
 import { DnsRelay } from './dnsrelay'
 import { DOH_SERVERS, pickDirectDns, ServerResolver } from './resolve'
 import { buildXrayConfig, needsRelay, xrayServer, xrayWithServerIp, type XrayOutbound } from './xray'
-import { GOOL_RETRY_MS, isWarp, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, warpRegisterArgs, warpShareLink, type WarpState } from './warp'
+import { GOOL_RETRY_MS, isWarp, masqueSni, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, warpRegisterArgs, warpShareLink, type WarpState } from './warp'
 import { clearSystemProxy, flushDns, freePort, hasInternetIpv6, networkInfo, setHostRoutes, setSystemProxy } from './system'
 import { handoffCandidates } from './handoff'
 import { findPathMtu, MTU_TARGETS } from './mtu'
@@ -499,15 +499,28 @@ export class Core extends EventEmitter {
     const account = opts.account ?? this.ownWarpAccount
     // Finding configs measures WARP itself, so Psiphon only rides along when connecting.
     const psiphon = this.psiphonChain && !opts.fresh ? { ...this.psiphonChain, port: await freePort() } : undefined
+    const sni = masqueSni(this.readWarpState())
     return new Promise((resolve, reject) => {
       const t0 = Date.now()
       let won: WarpWinner | undefined
       let exit: string | undefined
       let gateway: string | undefined
       let refused = 0
-      const child = this.spawnAether(warpArgs(method, port, account.config, opts.peer, opts.fresh, account.verify, psiphon), `warp ${method}`, (text) => {
-        // Only Gool checks its exit before serving; the others print it just after.
-        if (won) return void (won.exit ??= warpExitCountry(text))
+      let stalls: number[] = []
+      const child = this.spawnAether(warpArgs(method, port, account.config, opts.peer, opts.fresh, account.verify, psiphon, sni), `warp ${method}`, (text) => {
+        if (won) {
+          // Only Gool checks its exit before serving; the others print it just after.
+          won.exit ??= warpExitCountry(text)
+          if (method !== 'wireguard' && WARP_STALLED.test(text)) {
+            const now = Date.now()
+            stalls = [...stalls.filter((t) => now - t < WARP_STALL_WINDOW_MS), now]
+            if (stalls.length >= WARP_STALLS_TO_SWITCH) {
+              stalls = []
+              this.switchMasqueSni(sni)
+            }
+          }
+          return
+        }
         exit = warpExitCountry(text) ?? exit
         // The first edge is Gool's outer hop, the one a saved config has to name.
         gateway ??= warpGateway(text)
@@ -765,7 +778,7 @@ export class Core extends EventEmitter {
       void this.stop().then(() => this.setStatus({ state: 'stopped', error: 'WARP core stopped unexpectedly, see Logs' }))
     })
     this.wonWarp = won
-    this.log(`Free WARP connected with ${warpLabel(won.method)}${won.exit ? `, exit ${won.exit}` : ''}${won.peer ? ` via ${won.peer}` : ''} (local SOCKS ${won.port})`)
+    this.log(`Free WARP connected with ${warpLabel(won.method)}${won.exit ? `, exit ${won.exit}` : ''}${won.peer ? ` via ${won.peer}` : ''}${won.method === 'wireguard' ? '' : `, server name ${masqueSni(this.readWarpState())}`} (local SOCKS ${won.port})`)
     if (won.exit === 'IR') {
       this.log(
         'Free WARP: Cloudflare registers this exit address in Iran. Filtering is still bypassed (the traffic leaves abroad), but sites that block Iranian users may refuse. If one does, choose another country under Location on the Free WARP card.',
@@ -1066,6 +1079,21 @@ export class Core extends EventEmitter {
     } catch {
       // Only a speed-up for the next connect; not worth failing over.
     }
+  }
+
+  /**
+   * The tunnel keeps losing its traffic right after connecting, which is how Iran's firewall
+   * treats a MASQUE server name it has learned: the next connect uses the next name. Bridge's
+   * health check connects again by itself (see recoverWarp in index.ts).
+   */
+  private switchMasqueSni(sni: string): void {
+    const state = this.readWarpState()
+    // Another tunnel already moved on.
+    if (masqueSni(state) !== sni) return
+    const next = nextMasqueSni(sni)
+    if (next === sni) return
+    this.writeWarpState({ ...state, sni: next })
+    this.log(`Free WARP: the network keeps dropping the tunnel's traffic, as Iran's firewall does with a server name it has learned; the next connect names ${next} instead of ${sni}`, 'warn')
   }
 
   /**
