@@ -285,7 +285,9 @@ const METHOD_ARGS: Record<WarpMethod, string[]> = {
  * never waits for input. `configFile` is Aether's base identity path; its WARP account
  * files are kept beside it.
  */
-export function warpArgs(method: WarpMethod, port: number, configFile: string, peer?: string, fresh = false, verifyGateway = false, psiphon?: PsiphonChain, sni = MASQUE_SNIS[0]): string[] {
+export function warpArgs(method: WarpMethod, port: number, configFile: string, peer?: string, fresh = false, verifyGateway = false, psiphon?: PsiphonChain, sni = MASQUE_SNIS[0], handoff?: WarpHandoff): string[] {
+  // The handshake moves to this line by QUIC connection migration, so only HTTP/3 over IPv4 can.
+  const via = handoff && method === 'h3' ? handoff : undefined
   return [
     ...METHOD_ARGS[method],
     // A saved gateway: no scan. For the two-hop methods it is the outer hop.
@@ -310,8 +312,17 @@ export function warpArgs(method: WarpMethod, port: number, configFile: string, p
     // registers in Iran (the traffic still leaves abroad, so filtering is bypassed).
     ...(prefersForeignExit(method) ? ['--exit-loc', '!IR'] : []),
     // Psiphon inside the tunnel, on a port of its own: aether -> WARP -> Psiphon -> the internet.
-    ...(psiphon ? ['--psiphon', '--psiphon-bin', psiphon.bin, '--psiphon-bind', `127.0.0.1:${psiphon.port}`, ...(psiphon.region ? ['--psiphon-region', psiphon.region] : [])] : [])
+    ...(psiphon ? ['--psiphon', '--psiphon-bin', psiphon.bin, '--psiphon-bind', `127.0.0.1:${psiphon.port}`, ...(psiphon.region ? ['--psiphon-region', psiphon.region] : [])] : []),
+    // Full speed abroad: only the handshake goes through Psiphon in `region`; Aether then refuses
+    // an exit anywhere else by itself (its --exit-loc follows the region).
+    ...(via && !psiphon ? ['--handshake-via', via.region, '--psiphon-bin', via.bin] : [])
   ]
+}
+
+/** An exit abroad at full speed (see WARP_FULL_SPEED in shared/types). */
+export interface WarpHandoff {
+  bin: string
+  region: string
 }
 
 export interface PsiphonChain {

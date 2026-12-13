@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
 import { ConnectButton } from '@/components/ConnectButton'
 import { AppsTable, busiestApps } from '@/components/AppsTable'
-import { AppIcon, CloudflareMark, Flag, LatencyPill, StatusDot, WarpMark, warpLocation } from '@/components/common'
+import { AppIcon, CloudflareMark, countryName, Flag, LatencyPill, StatusDot, WarpMark, warpLocation } from '@/components/common'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/misc'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -55,6 +55,8 @@ function progressText(text: string): string {
   if (trying) return t('Finding a way through your network (trying {n} at once)', { n: trying[1] })
   const method = text.match(/^Connecting with (.+)$/)
   if (method) return t('Connecting with {method}', { method: t(method[1]) })
+  const via = text.match(/^Starting Psiphon in ([A-Z]{2}) for the handshake \(up to three minutes\)$/)
+  if (via) return t('Starting Psiphon in {country} for the handshake (up to three minutes)', { country: countryName(via[1]) })
   return t(text)
 }
 

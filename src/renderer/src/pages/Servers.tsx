@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { Check, ChevronDown, ChevronRight, ClipboardPaste, Cloud, Copy, Ellipsis, FileText, Globe, KeyRound, Link2, LoaderCircle, Plus, RefreshCw, Repeat, Share2, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
-import { PSIPHON_REGIONS, WARP_METHODS, type AppState, type FirefoxAccount, type FirefoxInfo, type FirefoxSignIn, type ImportResult, type ServerProfile, type Subscription } from '../../../shared/types'
+import { PSIPHON_REGIONS, WARP_FULL_SPEED, WARP_FULL_SPEED_REGIONS, WARP_METHODS, warpFullSpeedRegion, type AppState, type FirefoxAccount, type FirefoxInfo, type FirefoxSignIn, type ImportResult, type ServerProfile, type Subscription } from '../../../shared/types'
 import { api, type PageProps } from '../App'
 import { ago, bytes } from '../format'
 import { cn } from '@/lib/utils'
@@ -724,10 +724,13 @@ function WarpCard({
     ],
     [
       { value: 'IR', code: 'IR', name: countryName('IR'), note: t('WARP only') },
+      ...WARP_FULL_SPEED_REGIONS.map((code) => ({ value: WARP_FULL_SPEED + code, code, name: countryName(code), note: t('full speed, HTTP/3') })),
       ...PSIPHON_REGIONS.map((code) => ({ value: code, code, name: countryName(code), note: t('through Psiphon') }))
     ]
   ]
-  const hint = warpUsesPsiphon(psiphon)
+  const hint = warpFullSpeedRegion(psiphon)
+    ? `${t('Only the start of the connection goes through Psiphon in this country; then the tunnel moves to your own internet, so it runs at full speed while the exit stays there. Needs UDP (HTTP/3), and connecting can take up to three minutes.')} ${t("If it doesn't get through on your network at the time, Bridge connects with Fastest instead.")}`
+    : warpUsesPsiphon(psiphon)
     ? `${t('WARP from Iran usually exits in Iran, even with two hops. Psiphon, carried inside WARP, leaves from another country, so sites that refuse Iranian users open. It is slower, connecting takes up to a minute and a half longer, and calls and games that use UDP may not work. The traffic passes through the Psiphon network.')} ${t("If Psiphon doesn't connect on your network at the time, Bridge connects with Fastest instead.")}`
     : t('Tries every fast way at once and keeps the fastest that works. The exit is usually registered in Iran: filtering is bypassed, but sites that block Iranian users may refuse.')
   return (

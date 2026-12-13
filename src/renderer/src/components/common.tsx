@@ -3,7 +3,7 @@ import * as React from 'react'
 import { AppWindow, Globe, Zap } from 'lucide-react'
 import * as Flags from 'country-flag-icons/react/3x2'
 import { BRIDGE_HOLE_R, BRIDGE_HOLES, BRIDGE_RECTS, LOGO_COLOR, LOGO_TILE } from '../../../shared/logo'
-import type { AppRoute } from '../../../shared/types'
+import { warpFullSpeedRegion, type AppRoute } from '../../../shared/types'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
@@ -119,15 +119,16 @@ export function RoundFlag({ code, className }: { code?: string; className?: stri
 
 /**
  * Free WARP's location for a Settings.warpPsiphon value, as RoundFlag shows it: '' is Fastest,
- * 'IR' Iran (both WARP alone), 'auto' any country (a globe), anything else a country through Psiphon.
+ * 'IR' Iran (both WARP alone), 'auto' any country (a globe), 'fast:DE' Germany at full speed (WARP
+ * alone too), anything else a country through Psiphon.
  */
 export function warpLocation(setting: string): string | undefined {
-  return !setting ? FASTEST : setting === 'auto' ? undefined : setting
+  return !setting ? FASTEST : setting === 'auto' ? undefined : (warpFullSpeedRegion(setting) ?? setting)
 }
 
 /** Whether this Settings.warpPsiphon value leaves through Psiphon. */
 export function warpUsesPsiphon(setting: string): boolean {
-  return !!setting && setting !== 'IR'
+  return !!setting && setting !== 'IR' && !warpFullSpeedRegion(setting)
 }
 
 /** A country's name in the app's language. */

@@ -216,6 +216,21 @@ export const WARP_METHODS: { id: WarpMethod; label: string; hint: string; auto: 
 /** The countries offered for Psiphon's exit through Free WARP. Psiphon decides which it really has at any time. */
 export const PSIPHON_REGIONS = ['DE', 'NL', 'GB', 'FR', 'SE', 'FI', 'CH', 'AT', 'CA', 'US', 'JP', 'SG']
 
+/**
+ * Settings.warpPsiphon values for an exit abroad at full speed (Aether's --handshake-via): only
+ * the HTTP/3 handshake goes through Psiphon in that country, then the same tunnel moves to the
+ * user's own line, and Cloudflare keeps the country it saw at the handshake. From Iran, which
+ * lands on Cloudflare's Frankfurt node, only Germany works. Needs UDP.
+ */
+export const WARP_FULL_SPEED = 'fast:'
+export const WARP_FULL_SPEED_REGIONS = ['DE']
+
+/** The country of a full-speed exit (see WARP_FULL_SPEED), or undefined for any other setting. */
+export function warpFullSpeedRegion(setting: string | undefined): string | undefined {
+  const region = setting?.startsWith(WARP_FULL_SPEED) ? setting.slice(WARP_FULL_SPEED.length) : undefined
+  return region && WARP_FULL_SPEED_REGIONS.includes(region) ? region : undefined
+}
+
 /** A config in a subscription that Bridge can't use, and why. */
 export interface SkippedConfig {
   name: string
@@ -325,6 +340,7 @@ export interface Settings {
   /**
    * Free WARP leaves through Psiphon, carried inside the WARP tunnel, for an exit outside Iran:
    * '' is off, 'auto' lets Psiphon pick the country, or a country code such as 'DE'.
+   * 'fast:DE' is Germany at full speed, WARP alone (see WARP_FULL_SPEED).
    */
   warpPsiphon: string
   /** Which defaults the saved settings have been moved to (see Store.load). */

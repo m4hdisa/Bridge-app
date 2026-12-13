@@ -12,7 +12,7 @@ import { networkInterfaces } from 'node:os'
 import { DnsRelay } from './dnsrelay'
 import { DOH_SERVERS, pickDirectDns, ServerResolver } from './resolve'
 import { buildXrayConfig, needsRelay, xrayServer, xrayWithServerIp, type XrayOutbound } from './xray'
-import { fastestTry, fastWay, GOOL_RETRY_MS, isHostName, isWarp, masqueSni, masqueSniOrder, SPEED_FIND_AGAIN, SPEED_FIND_HOLD_MS, SPEED_FIND_MEASURE, speedFindTries, SNI_FINDER_POOL, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, warpRegisterArgs, warpShareLink, type WarpState } from './warp'
+import { fastestTry, fastWay, GOOL_RETRY_MS, isHostName, isWarp, masqueSni, masqueSniOrder, SPEED_FIND_AGAIN, SPEED_FIND_HOLD_MS, SPEED_FIND_MEASURE, speedFindTries, SNI_FINDER_POOL, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, type WarpHandoff, warpRegisterArgs, warpShareLink, type WarpState } from './warp'
 import { clearSystemProxy, flushDns, freePort, hasInternetIpv6, networkInfo, setHostRoutes, setSystemProxy } from './system'
 import { handoffCandidates } from './handoff'
 import { findPathMtu, MTU_TARGETS } from './mtu'
@@ -20,7 +20,7 @@ import { FirefoxVpn, isFirefox } from './firefox'
 import { adapterDialer, directPing, measure, quickDown, quickExit, quickPing, quickSpeed, runPath, socksDialer, tcpPing, tlsScreen } from './speedtest'
 import { isPrivateAddress, middleOf, PUBLIC_KEEP, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MAX, PUBLIC_MEASURE_MS, PUBLIC_SAMPLE_BYTES, PUBLIC_SAMPLE_MAX, PUBLIC_SAMPLE_MS, PUBLIC_SAMPLE_WORKERS, rankPublic, spreadOut } from './publicconfigs'
 import { getWarpAccount, isWarpKey, putWarpLicense, WarpApiError, warpCredentials, type WarpAccountInfo, type WarpCredentials } from './warpplus'
-import { HEALTH_INTERVAL_MS, usesTun } from '../shared/types'
+import { HEALTH_INTERVAL_MS, usesTun, warpFullSpeedRegion } from '../shared/types'
 import type { AppRoute, AppRule, AppTraffic, CoreStatus, HealthCheck, LogLine, MtuResult, ServerProfile, Settings, SpeedPath, SpeedResult, SpeedTestResult, TrafficStats, WarpCheck, WarpDiagnosis, WarpSpeedFind, WarpSpeedTry, WarpFound, WarpMethod, WarpNameResult, WarpNames } from '../shared/types'
 
 export interface CorePaths {
@@ -145,6 +145,8 @@ const WARP_PEER_MS = 25_000
 const WARP_PREFER_WAIT_MS = 60_000
 /** How long Psiphon gets, once WARP is up, to carry a first HTTPS request. */
 const PSIPHON_READY_MS = 90_000
+/** With a full-speed exit abroad, Psiphon has to start in that country before the handshake. */
+const WARP_HANDOFF_MS = 180_000
 /** Once HTTP/2 works, how long Auto still waits for HTTP/3 (about twice as fast). */
 const WARP_PREFER_H3_MS = 8_000
 /** "Find configs" looks for further gateways on the methods that work, within these limits. */
@@ -502,7 +504,7 @@ export class Core extends EventEmitter {
    * saved gateway to use without scanning; `fresh` ignores the last working gateway.
    */
   private async launchWarp(method: WarpMethod, port: number, opts: { peer?: string; timeoutMs?: number; fresh?: boolean; account?: WarpAccount; sni?: string } = {}): Promise<WarpWinner> {
-    const timeoutMs = opts.timeoutMs ?? WARP_ATTEMPT_MS
+    const timeoutMs = opts.timeoutMs ?? (this.handoff ? WARP_HANDOFF_MS : WARP_ATTEMPT_MS)
     const account = opts.account ?? this.ownWarpAccount
     // Finding configs measures WARP itself, so Psiphon only rides along when connecting.
     const psiphon = this.psiphonChain && !opts.fresh ? { ...this.psiphonChain, port: await freePort() } : undefined
@@ -514,7 +516,7 @@ export class Core extends EventEmitter {
       let gateway: string | undefined
       let refused = 0
       let stalls: number[] = []
-      const child = this.spawnAether(warpArgs(method, port, account.config, opts.peer, opts.fresh, account.verify, psiphon, sni), `warp ${method}`, (text) => {
+      const child = this.spawnAether(warpArgs(method, port, account.config, opts.peer, opts.fresh, account.verify, psiphon, sni, opts.fresh ? undefined : this.handoff), `warp ${method}`, (text) => {
         if (won) {
           // Only Gool checks its exit before serving; the others print it just after.
           won.exit ??= warpExitCountry(text)
@@ -717,6 +719,8 @@ export class Core extends EventEmitter {
     if (!server.warp?.peer) server = { ...server, warp: { ...server.warp, method: 'auto' } }
     // '' is Fastest and 'IR' Iran: both WARP alone. Anything else is Psiphon inside WARP.
     const choice = this.settings?.warpPsiphon
+    const fullSpeed = warpFullSpeedRegion(choice)
+    if (fullSpeed) return this.viaWarpFullSpeed(server, gen, fullSpeed)
     if (!choice || choice === 'IR') return this.viaWarpAlone(server, gen)
     const bin = this.paths.psiphon
     if (!bin || !existsSync(bin)) throw new Error('Psiphon (psiphon-tunnel-core.exe) not found; reinstall Bridge')
@@ -762,6 +766,33 @@ export class Core extends EventEmitter {
   /** Set while connecting with Psiphon inside WARP: every WARP attempt then carries it. */
   private psiphonChain?: Omit<PsiphonChain, 'port'>
 
+  /**
+   * An exit in `region` at full speed: HTTP/3 alone, whose handshake Aether makes through Psiphon
+   * there before moving the tunnel to this line (see WARP_FULL_SPEED). Where UDP is blocked or
+   * Psiphon doesn't start, Bridge connects with Fastest instead, as with Psiphon inside WARP.
+   */
+  private async viaWarpFullSpeed(server: ServerProfile, gen: number, region: string): Promise<ServerProfile> {
+    const bin = this.paths.psiphon
+    if (!bin || !existsSync(bin)) throw new Error('Psiphon (psiphon-tunnel-core.exe) not found; reinstall Bridge')
+    this.log(`Free WARP: exit in ${region} at full speed. Only the HTTP/3 handshake goes through Psiphon in ${region}; then the tunnel moves to your own line`)
+    this.handoff = { bin, region }
+    try {
+      // A saved gateway may be one of another method's, so HTTP/3 scans for its own.
+      return await this.viaWarpAlone({ ...server, warp: { ...server.warp, method: 'h3', peer: undefined } }, gen)
+    } catch (e) {
+      if (e instanceof Cancelled) throw e
+      this.checkCancelled(gen)
+      this.log(`Free WARP: no exit in ${region} at full speed on this network now (${e instanceof Error ? e.message : e}), so Bridge connects with Fastest (WARP alone) instead`, 'warn')
+      this.progress('Connecting with Fastest instead')
+    } finally {
+      this.handoff = undefined
+    }
+    return this.viaWarpAlone(server, gen)
+  }
+
+  /** Set while connecting with a full-speed exit abroad: the HTTP/3 attempt then carries it. */
+  private handoff?: WarpHandoff
+
   private async viaWarpAlone(server: ServerProfile, gen: number): Promise<ServerProfile> {
     const exe = this.paths.aether
     if (!exe || !existsSync(exe)) throw new Error('WARP core (aether.exe) not found; reinstall Bridge')
@@ -787,7 +818,7 @@ export class Core extends EventEmitter {
     }
     // Fastest starts with the way the speed finder measured fastest, on its gateway, and races
     // every way only if that doesn't answer.
-    const fast = !shared && !peer ? fastWay(this.readWarpState()) : undefined
+    const fast = !shared && !peer && !this.handoff ? fastWay(this.readWarpState()) : undefined
     if (fast && !winner) {
       this.log(`Free WARP: connecting the fastest way the speed finder found, ${warpLabel(fast.method)} with ${fast.name} via ${fast.peer}`)
       this.progress('Connecting the fastest way the speed finder found')
@@ -804,7 +835,7 @@ export class Core extends EventEmitter {
     }
     // What worked on the sender's network may not work on this one, so a received config may
     // change its method too.
-    if (!winner) winner = await this.raceWarpMethods(shared ? warpMethods({ method: 'auto' }) : methods, gen, account)
+    if (!winner) winner = await this.raceWarpMethods(shared && !this.handoff ? warpMethods({ method: 'auto' }) : methods, gen, account)
     if (peer && winner.peer && winner.peer !== peer) this.onWarpPeer?.(server.id, winner.peer, winner.method)
     // Stop the attempts that lost the race.
     const won = winner
@@ -831,7 +862,7 @@ export class Core extends EventEmitter {
   /** Races `methods` (each on its own port) and returns the winner; see raceWarp. */
   private async raceWarpMethods(methods: WarpMethod[], gen: number, account = this.ownWarpAccount): Promise<WarpWinner> {
     this.log(`Free WARP: looking for a way through (${methods.map(warpLabel).join(', ')})`)
-    this.progress(methods.length > 1 ? `Finding a way through your network (trying ${methods.length} at once)` : `Connecting with ${warpLabel(methods[0])}`)
+    this.progress(this.handoff ? `Starting Psiphon in ${this.handoff.region} for the handshake (up to three minutes)` : methods.length > 1 ? `Finding a way through your network (trying ${methods.length} at once)` : `Connecting with ${warpLabel(methods[0])}`)
     const attempts = await Promise.all(methods.map(async (method) => ({ method, port: await freePort() })))
     const state = this.readWarpState()
     // Which method is worth a short wait: Gool in "exit outside Iran", otherwise HTTP/3, the fastest.

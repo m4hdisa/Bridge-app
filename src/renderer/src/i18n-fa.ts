@@ -251,6 +251,12 @@ export const fa: Record<string, string> = {
   'WARP from Iran usually exits in Iran, even with two hops. Psiphon, carried inside WARP, leaves from another country, so sites that refuse Iranian users open. It is slower, connecting takes up to a minute and a half longer, and calls and games that use UDP may not work. The traffic passes through the Psiphon network.':
     'WARP از ایران معمولاً خروجی ایران می‌گیرد، حتی با دو مرحله. Psiphon که داخل WARP اجرا می‌شود از کشور دیگری بیرون می‌رود، پس سایت‌هایی که کاربر ایرانی را قبول نمی‌کنند باز می‌شوند. کندتر است، اتصال تا یک دقیقه و نیم بیشتر طول می‌کشد و تماس‌ها و بازی‌هایی که از UDP استفاده می‌کنند ممکن است کار نکنند. ترافیک از شبکه‌ی Psiphon رد می‌شود.',
   'Connecting Psiphon through WARP for an exit outside Iran': 'در حال وصل کردن Psiphon از داخل WARP برای خروجی خارج از ایران',
+  'full speed, HTTP/3': 'سرعت کامل، HTTP/3',
+  'Only the start of the connection goes through Psiphon in this country; then the tunnel moves to your own internet, so it runs at full speed while the exit stays there. Needs UDP (HTTP/3), and connecting can take up to three minutes.':
+    'فقط شروع اتصال از راه Psiphon در این کشور انجام می‌شود؛ بعد تونل به اینترنت خودتان منتقل می‌شود، پس با سرعت کامل کار می‌کند و خروجی همان کشور می‌ماند. به UDP (HTTP/3) نیاز دارد و اتصال تا سه دقیقه طول می‌کشد.',
+  "If it doesn't get through on your network at the time, Bridge connects with Fastest instead.": 'اگر در آن لحظه روی شبکه‌ی شما رد نشود، Bridge به جایش با «سریع‌ترین» وصل می‌شود.',
+  'Starting Psiphon in {country} for the handshake (up to three minutes)': 'در حال روشن کردن Psiphon در {country} برای شروع اتصال (تا سه دقیقه)',
+  'Connecting with Fastest instead': 'به جایش با «سریع‌ترین» وصل می‌شویم',
   'WARP+ key': 'کلید WARP+',
   Active: 'فعال',
   Activate: 'فعال‌سازی',
