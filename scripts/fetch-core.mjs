@@ -1,6 +1,8 @@
 // Downloads the sing-box core, the Xray core, the Aether core (free WARP server), Arman VPN's core
 // (Firefox VPN) and the Iran routing rule-sets into resources/.
 // Usage: node scripts/fetch-core.mjs [sing-box version] [xray version] [aether version]
+// FETCH_ONLY=aether (or a comma list of core, xray, aether, arman, perapp, rules) fetches just those;
+// the per-app helper needs Go, so updating one core this way leaves bridge-perapp.exe alone.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -12,7 +14,7 @@ const SING_BOX_VERSION = process.argv[2] || '1.14.4'
 // Xray runs only the configs sing-box can't (xhttp, VLESS Encryption, ...).
 const XRAY_VERSION = process.argv[3] || '26.10.21'
 // Aether runs the built-in free WARP server (Cloudflare WARP over MASQUE / WireGuard).
-const AETHER_VERSION = process.argv[4] || '2.4.0'
+const AETHER_VERSION = process.argv[4] || '2.5.0'
 // Arman VPN's core runs the Firefox VPN way in (github.com/armanlife/arman-vpn-client, GPL-3.0).
 // Its Windows release has no core-only download, so the core is taken from the app's zip, pinned
 // to this hash (from the release's SHA256SUMS.txt).
@@ -232,12 +234,14 @@ async function fetchRules() {
   console.log(`rule-sets -> ${rulesDir}`)
 }
 
-await fetchCore()
-await fetchXray()
-await fetchAether()
-await fetchArman()
-await fetchPerApp()
-await fetchRules()
+const only = process.env.FETCH_ONLY ? new Set(process.env.FETCH_ONLY.split(',').map((x) => x.trim())) : undefined
+const wanted = (name) => !only || only.has(name)
+if (wanted('core')) await fetchCore()
+if (wanted('xray')) await fetchXray()
+if (wanted('aether')) await fetchAether()
+if (wanted('arman')) await fetchArman()
+if (wanted('perapp')) await fetchPerApp()
+if (wanted('rules')) await fetchRules()
 if (!existsSync(join(coreDir, 'sing-box.exe'))) throw new Error('sing-box.exe missing after extraction')
 if (!existsSync(join(xrayDir, 'xray.exe'))) throw new Error('xray.exe missing after extraction')
 if (!existsSync(join(aetherDir, 'aether.exe'))) throw new Error('aether.exe missing after extraction')
