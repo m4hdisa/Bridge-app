@@ -26,6 +26,9 @@ extraResources:
     to: perapp
   - from: resources/icon.png
     to: icon.png
+  # The copy of m4hdisa/Bridge-sni's list for the first run (see src/main/snilist.ts).
+  - from: resources/sni.txt
+    to: sni.txt
 win:
   target:
     - nsis

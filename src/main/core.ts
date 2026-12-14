@@ -12,7 +12,7 @@ import { networkInterfaces } from 'node:os'
 import { DnsRelay } from './dnsrelay'
 import { DOH_SERVERS, pickDirectDns, ServerResolver } from './resolve'
 import { buildXrayConfig, needsRelay, xrayServer, xrayWithServerIp, type XrayOutbound } from './xray'
-import { cleanMasqueSnis, fastestTry, fastWay, markSnis, sniRecentlyCut, SNI_RESERVE, SNI_SEARCH_EVERY_MS, GOOL_RETRY_MS, isHostName, isWarp, masqueSni, masqueSniOrder, SPEED_FIND_AGAIN, SPEED_FIND_HOLD_MS, SPEED_FIND_MEASURE, speedFindTries, SNI_FINDER_ENOUGH, SNI_FINDER_NAME_MS, SNI_FINDER_PARALLEL, SNI_FINDER_POOL, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, type WarpHandoff, warpRegisterArgs, warpShareLink, type WarpState } from './warp'
+import { cleanMasqueSnis, fastestTry, fastWay, markSnis, sniRecentlyCut, SNI_RESERVE, SNI_SEARCH_EVERY_MS, GOOL_RETRY_MS, isHostName, isWarp, masqueSni, masqueSniOrder, SPEED_FIND_AGAIN, SPEED_FIND_HOLD_MS, SPEED_FIND_MEASURE, speedFindTries, SNI_FINDER_ENOUGH, SNI_FINDER_NAME_MS, SNI_FINDER_PARALLEL, SNI_FINDER_MS, sniFinderNames, markFailedSnis, nameCutTunnel, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, type WarpHandoff, warpRegisterArgs, warpShareLink, type WarpState } from './warp'
 import { clearSystemProxy, flushDns, freePort, hasInternetIpv6, networkInfo, setHostRoutes, setSystemProxy } from './system'
 import { handoffCandidates } from './handoff'
 import { findPathMtu, MTU_TARGETS } from './mtu'
@@ -151,6 +151,8 @@ const WARP_SPARE = '-spare'
 const DIRECT_CHECK_EVERY_MS = 5_000
 /** After a failed connect, the SNI finder doesn't run again sooner than this. */
 const SNI_AFTER_FAILURE_MS = 5 * 60 * 1000
+/** The longest the SNI finder waits for the online list: both its addresses, and a little. */
+const SNI_LIST_WAIT_MS = 17_000
 /** How Free WARP's error starts when no way got through; the window and index.ts look for it. */
 export const WARP_NO_WAY = 'Free WARP could not connect on this network.'
 /** How long after connecting through Firefox VPN Bridge measures its locations, so connecting gets the line first. */
@@ -187,6 +189,12 @@ interface WarpWinner {
   sni?: string
   /** Its local SOCKS port is what sing-box uses, so another tunnel can take over (see swapWarpName). */
   swappable?: boolean
+  /** When it began to carry traffic. */
+  wonAt: number
+  /** Psiphon rides inside it, or made its handshake: a failure may not be about the server name. */
+  indirect?: boolean
+  /** Aether logged that its traffic was dropped (see WARP_STALLED). */
+  stalled?: boolean
 }
 /**
  * Iranian sites for the Direct internet check (see probeDirect). The ping is how long opening
@@ -290,6 +298,8 @@ export class Core extends EventEmitter {
    * WARP service is blocked directly. Set by the app shell.
    */
   warpHelper?: () => ServerProfile | undefined
+  /** The online list of server names for the SNI finder (see snilist.ts). Set by the app shell. */
+  sniList?: { names: () => string[]; refresh: () => Promise<boolean> }
   /** Called when a saved WARP config's gateway stopped answering and the scan found another. */
   onWarpPeer?: (serverId: string, peer: string, method: WarpMethod) => void
   /** True while "Find configs" runs; connecting waits for it. */
@@ -539,6 +549,7 @@ export class Core extends EventEmitter {
           won.exit ??= warpExitCountry(text)
           // Only a real connection moves to another name; tests measure the one they were given.
           if (!opts.fresh && method !== 'wireguard' && WARP_STALLED.test(text)) {
+            won.stalled = true
             const now = Date.now()
             stalls = [...stalls.filter((t) => now - t < WARP_STALL_WINDOW_MS), now]
             if (stalls.length >= WARP_STALLS_TO_SWITCH) {
@@ -576,7 +587,9 @@ export class Core extends EventEmitter {
             psiphonPort: psiphon?.port,
             sni: method === 'wireguard' ? undefined : sni,
             // With Psiphon inside, or a handshake made abroad, the tunnel can't simply be restarted.
-            swappable: !opts.fresh && !psiphon && !handoff
+            swappable: !opts.fresh && !psiphon && !handoff,
+            wonAt: Date.now(),
+            indirect: !!psiphon || !!handoff
           })
         )
       })
@@ -1325,6 +1338,16 @@ export class Core extends EventEmitter {
   }
 
   /**
+   * The tunnel in use stopped carrying traffic, and Bridge is about to connect again. When it died
+   * soon after connecting, its server name is to blame, so the new connection uses the next one
+   * (if Bridge has already moved on, that one stays).
+   */
+  markDeadWarpName(): void {
+    const won = this.wonWarp
+    if (won?.sni && nameCutTunnel(won)) this.switchMasqueSni(won.sni)
+  }
+
+  /**
    * The tunnel keeps losing its traffic right after connecting, which is how Iran's firewall
    * treats a MASQUE server name it has learned: the next connect uses the next name. Bridge's
    * health check connects again by itself (see recoverWarp in index.ts).
@@ -1538,9 +1561,9 @@ export class Core extends EventEmitter {
    * cuts it seconds later. The best name that works becomes the one Free WARP uses, unless the user
    * picked one that still works. With `only`, tests just those names.
    *
-   * With `find` it is the SNI finder: a quick TLS check of SNI_FINDER_POOL plus `only` (the
-   * user's own names), and a real tunnel for each name that passes, as soon as it passes. The
-   * clean names are kept even when the user stops it halfway.
+   * With `find` it is the SNI finder: a quick TLS check of the online list plus `only` (the
+   * user's own names), and a real tunnel for each name that passes, as soon as it passes (see
+   * sniFinderNames). The clean names are kept even when the user stops it halfway.
    */
   async diagnoseWarp(only: string[] | undefined, onUpdate: (d: WarpDiagnosis) => void, find = false, background = false): Promise<WarpDiagnosis> {
     // While connected it still tests your own network: aether.exe is kept out of the VPN, and
@@ -1550,9 +1573,10 @@ export class Core extends EventEmitter {
     if (this.scanningWarp) throw new Error('Already testing or finding WARP configs')
     const exe = this.paths.aether
     if (!exe || !existsSync(exe)) throw new Error('WARP core (aether.exe) not found; reinstall Bridge')
-    const list = find ? [...(only ?? []), ...SNI_FINDER_POOL] : only?.length ? only : WARP_SNI_CANDIDATES
-    const names = [...new Set(list.map((n) => n.trim().toLowerCase()).filter(Boolean))]
-    const bad = names.find((n) => !isHostName(n))
+    const own = [...new Set((only ?? []).map((n) => n.trim().toLowerCase()).filter(Boolean))]
+    const bad = own.find((n) => !isHostName(n))
+    const finderNames = () => sniFinderNames(this.readWarpState(), this.sniList?.names() ?? [], own)
+    let names = find ? finderNames() : own.length ? own : WARP_SNI_CANDIDATES
     if (bad) throw new Error(`"${bad}" is not a server name. It looks like chatgpt.com`)
     // Only some names: what the last full test found stays, with these added.
     const partial = find || !!only?.length
@@ -1570,6 +1594,8 @@ export class Core extends EventEmitter {
       ...(background ? { background } : {})
     }
     let screening = find
+    /** The finder's names that didn't pass the TLS check. */
+    const unanswered: string[] = []
     const emit = () => {
       this.lastDiagnosis = structuredClone(d)
       onUpdate(this.lastDiagnosis)
@@ -1594,7 +1620,9 @@ export class Core extends EventEmitter {
       const cutNow = d.names.filter((n) => n.state === 'cut').map((n) => n.name)
       const read = this.readWarpState()
       // Names a tunnel just carried are clean again; the ones it saw cut are passed over for a while.
-      const state = { ...read, sniCut: markSnis(read, cutNow, working) }
+      // When nothing passed the TLS check, the network is to blame, not the names.
+      const failed = find && d.finder!.passed ? [...unanswered, ...d.names.filter((n) => n.state === 'no-tunnel').map((n) => n.name)] : []
+      const state = { ...read, sniCut: markSnis(read, cutNow, working), sniFailed: markFailedSnis(read, failed, working) }
       this.writeWarpState(state)
       if (working.length) {
         // A test of some names only adds to what earlier tests found; names it found cut are dropped.
@@ -1612,6 +1640,13 @@ export class Core extends EventEmitter {
     }
     try {
       emit()
+      // The list's newest version first, if the copy is a day old; Stop doesn't wait for it.
+      if (find && this.sniList) {
+        await Promise.race([this.sniList.refresh(), this.testPause(SNI_LIST_WAIT_MS)])
+        names = finderNames()
+        d.finder!.total = names.length
+        emit()
+      }
       this.log(
         (find
           ? `SNI finder${background ? ' (in the background)' : ''}: ${names.length} server names`
@@ -1641,14 +1676,15 @@ export class Core extends EventEmitter {
       const screen = async () => {
         let i = 0
         const one = async () => {
-          while (i < names.length && !this.diagnosisHalted && !enough()) {
+          while (i < names.length && !this.diagnosisHalted && !enough() && !timeUp()) {
             const name = names[i++]
             const ms = await tlsScreen(WARP_TEST_ADDRESS, 443, name, SNI_SCREEN_MS, local)
             d.finder!.checked++
             if (ms !== undefined) {
               d.finder!.passed++
               d.names.push({ name, state: 'waiting' })
-            }
+              // A check cut short by Stop has no verdict.
+            } else if (!this.diagnosisHalted) unanswered.push(name)
             emit()
           }
         }
@@ -1657,9 +1693,10 @@ export class Core extends EventEmitter {
       }
       // The finder stops once it has enough clean names; the network test goes through its whole list.
       const enough = () => find && d.names.filter((n) => n.state === 'works').length >= SNI_FINDER_ENOUGH
+      const timeUp = () => find && Date.now() - d.startedAt > SNI_FINDER_MS
       let next = 0
       const worker = async () => {
-        while (!this.diagnosisHalted && !enough()) {
+        while (!this.diagnosisHalted && !enough() && !timeUp()) {
           if (next >= d.names.length) {
             if (!screening) return
             await new Promise((r) => setTimeout(r, 300))
@@ -1673,8 +1710,9 @@ export class Core extends EventEmitter {
         }
       }
       await Promise.all([udp, ...(find ? [screen()] : []), ...Array.from({ length: find ? SNI_FINDER_PARALLEL : WARP_TEST_PARALLEL }, worker)])
-      // Names left when the finder had enough clean ones were simply not needed.
-      if (enough()) d.names = d.names.filter((n) => n.state !== 'waiting')
+      // Names left when the finder had enough clean ones were simply not needed; the ones left
+      // when its time was up get their turn in the next run.
+      if (enough() || timeUp()) d.names = d.names.filter((n) => n.state !== 'waiting')
       if (this.diagnosisHalted) throw new Cancelled()
       save()
       const show = (n: WarpNameResult) => `${n.name} ${n.state}${n.state === 'cut' && n.cutAfterS !== undefined ? ` after ${n.cutAfterS} s` : ''}`

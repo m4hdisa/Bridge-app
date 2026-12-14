@@ -6,7 +6,7 @@
 // Usage: tsx scripts/warptest.ts [--offline]
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { createSocket } from 'node:dgram'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,7 +14,8 @@ import { deflateRawSync } from 'node:zlib'
 import { Core } from '../src/main/core'
 import { parseLink } from '../src/main/parser'
 import { DEFAULT_SETTINGS } from '../src/main/store'
-import { cleanMasqueSnis, GOOL_RETRY_MS, markSnis, SNI_CUT_FORGET_MS, isHostName, isWarpConfig, MASQUE_SNIS, WARP_SNI_CANDIDATES, masqueSni, nextMasqueSni, WARP_STALLED, newWarpConfig, newWarpServer, parseWarpLine, parseWarpShareLink, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpMethods, warpReady, warpServerFromLink, warpShareLink } from '../src/main/warp'
+import { parseSniList, SNI_LIST_EVERY_MS, SNI_LIST_MAX, SNI_LIST_URLS, SniList } from '../src/main/snilist'
+import { markFailedSnis, nameCutTunnel, sniFinderNames, SNI_FINDER_POOL, WARP_EARLY_DEATH_MS, cleanMasqueSnis, GOOL_RETRY_MS, markSnis, SNI_CUT_FORGET_MS, isHostName, isWarpConfig, MASQUE_SNIS, WARP_SNI_CANDIDATES, masqueSni, nextMasqueSni, WARP_STALLED, newWarpConfig, newWarpServer, parseWarpLine, parseWarpShareLink, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpMethods, warpReady, warpServerFromLink, warpShareLink } from '../src/main/warp'
 import { warpFullSpeedRegion } from '../src/shared/types'
 
 const root = join(__dirname, '..')
@@ -22,6 +23,75 @@ let failed = 0
 const check = (cond: boolean, msg: string) => {
   console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${msg}`)
   if (!cond) failed++
+}
+
+/** The online list of server names: reading it, keeping the last good copy, and what a finder run goes through. */
+async function sniListChecks() {
+  console.log('The online SNI list')
+  const twelve = Array.from({ length: 12 }, (_, i) => `site${i}.example.com`)
+  check(parseSniList(`  Site0.Example.com \r\n# note\r\n\r\n${twelve.join('\r\n')}`).join() === twelve.join(), 'names are trimmed, lowercased and kept once, in order; other lines are dropped')
+  check(parseSniList('<html><body>\nexample.com\nThis site is blocked\n</body></html>').length === 0, "a filter's page isn't the list")
+  check(parseSniList(Array.from({ length: 900 }, (_, i) => `s${i}.example.com`).join('\n')).length === SNI_LIST_MAX, `at most ${SNI_LIST_MAX} names`)
+  const bundled = join(root, 'resources', 'sni.txt')
+  const shipped = parseSniList(readFileSync(bundled, 'utf8'))
+  check(shipped.length >= 100 && shipped.length === readFileSync(bundled, 'utf8').split(/\r?\n/).filter((l) => l.trim()).length, `the copy that ships with the app has ${shipped.length} names, all of them valid`)
+  const dir = mkdtempSync(join(tmpdir(), 'bridge-sni-'))
+  try {
+    const file = join(dir, 'core', 'sni-list.json')
+    const list = new SniList(file, bundled)
+    check(list.old() && list.names().join() === shipped.join(), 'the first run uses the copy that ships with the app')
+    check(!(await list.refresh(async () => '<html>blocked</html>')) && list.old() && list.names().join() === shipped.join(), 'when neither address has the list, the copy stays')
+    const asked: string[] = []
+    const got = await list.refresh(async (url) => {
+      asked.push(url)
+      if (asked.length === 1) return new Promise<string>(() => undefined)
+      return twelve.join('\n')
+    }, 50)
+    check(got && asked.join() === SNI_LIST_URLS.join() && list.names().join() === twelve.join(), 'an address that never answers gives way to the next')
+    check(!list.old() && list.old(Date.now() + SNI_LIST_EVERY_MS + 1) && list.old(Date.now() - 60_000), 'a new copy is good for a day; one from the future is not')
+    let again = 0
+    await list.refresh(async () => (again++, ''))
+    check(again === 0, 'and is not downloaded again meanwhile')
+    writeFileSync(file, '{broken')
+    check(list.names().join() === shipped.join(), 'a broken copy falls back to the one that ships with the app')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  const hourAgo = Date.now() - 3_600_000
+  const run = (state: object, own: string[] = []) => sniFinderNames(state, twelve, own).join()
+  check(run({ sniWorking: ['worked.example.com'] }, ['mine.example.com']) === ['mine.example.com', 'worked.example.com', ...MASQUE_SNIS, ...twelve].join(), "the finder takes the user's names, the ones that worked, Bridge's own, then the list")
+  const marks = { sniCut: { 'chatgpt.com': hourAgo }, sniFailed: { 'site0.example.com': hourAgo, 'site1.example.com': Date.now() - SNI_CUT_FORGET_MS - 1 } }
+  check(run(marks) === ['openai.com', 'stackoverflow.com', ...twelve.slice(1)].join(), 'names cut or failed lately are passed over, so the next run gets further')
+  check(run(marks, ['chatgpt.com']).startsWith('chatgpt.com,openai.com'), "the user's own names are tried even so")
+  check(run({ sniFailed: Object.fromEntries(twelve.map((n) => [n, hourAgo])) }) === [...MASQUE_SNIS, ...twelve].join(), 'with hardly any left, the run goes through all of them')
+  check(sniFinderNames({}, []).length === new Set([...MASQUE_SNIS, ...SNI_FINDER_POOL]).size, "without any list, Bridge's own pool is used")
+  const failed = markFailedSnis({ sniFailed: { 'a.example.com': hourAgo, 'b.example.com': hourAgo } }, ['c.example.com'], ['b.example.com'])
+  check(Object.keys(failed ?? {}).join() === 'a.example.com,c.example.com', 'a name that works is no longer marked as failed')
+  const now = Date.now()
+  check(nameCutTunnel({ sni: 'a.com', wonAt: now - 20_000 }, now) && !nameCutTunnel({ sni: 'a.com', wonAt: now - WARP_EARLY_DEATH_MS }, now) && !nameCutTunnel({ wonAt: now }, now), 'a tunnel that dies soon after connecting was cut for its name; WireGuard has none')
+  check(!nameCutTunnel({ sni: 'a.com', wonAt: now, indirect: true }, now) && nameCutTunnel({ sni: 'a.com', wonAt: now, indirect: true, stalled: true }, now), 'with Psiphon involved, only when Aether saw the traffic dropped')
+}
+
+/** A dead tunnel moves Free WARP to the next name before Bridge connects again (see recoverWarp in index.ts). */
+function deadTunnelChecks() {
+  console.log('A tunnel that dies early')
+  const dataDir = mkdtempSync(join(tmpdir(), 'bridge-dead-'))
+  try {
+    const core = new Core({ singBox: '', rulesDir: '', dataDir })
+    const inside = core as unknown as { wonWarp?: object; warpDir: string; writeWarpState(s: object): void; readWarpState(): { sni?: string; sniCut?: Record<string, number> } }
+    mkdirSync(inside.warpDir, { recursive: true })
+    const die = (sni: string, ago: number) => {
+      inside.wonWarp = { sni, wonAt: Date.now() - ago }
+      core.markDeadWarpName()
+      return masqueSni(inside.readWarpState())
+    }
+    check(die('chatgpt.com', 600_000) === 'chatgpt.com', 'one that lasted keeps its name')
+    check(die('chatgpt.com', 20_000) === 'openai.com' && !!inside.readWarpState().sniCut?.['chatgpt.com'], 'one that died within seconds is marked, and the next name is used')
+    check(die('chatgpt.com', 20_000) === 'openai.com', 'the name Bridge already moved to stays')
+    check(die('openai.com', 20_000) === 'stackoverflow.com' && die('stackoverflow.com', 20_000) === 'chatgpt.com' && die('chatgpt.com', 20_000) === 'openai.com', 'with every name cut, it still moves on instead of coming back to the same one')
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
 }
 
 function offline() {
@@ -386,6 +456,8 @@ async function viaOwnServer() {
 
 async function main() {
   offline()
+  await sniListChecks()
+  deadTunnelChecks()
   if (!process.argv.includes('--offline')) {
     await live()
     await viaOwnServer()

@@ -20,7 +20,8 @@ const needed = [
   'perapp/WindowsPacketFilter-EULA.rtf',
   'rules/geoip-ir.srs',
   'rules/geosite-ir.srs',
-  'icon.png'
+  'icon.png',
+  'sni.txt'
 ]
 const missing = needed.filter((f) => {
   const p = join(root, 'resources', f)

@@ -193,12 +193,6 @@ export const WARP_SNI_CANDIDATES = [
 ]
 
 /**
- * The SNI finder's long list: sites served by Cloudflare that Iran's firewall may keep open,
- * related ones to the names that work (OpenAI's and Stack Exchange's other hosts) among them.
- * A quick TLS check at a WARP address drops the ones Cloudflare doesn't serve or the firewall
- * resets; only the rest get a real tunnel. Names that were cut on TCI are left out.
- */
-/**
  * Iranian sites that Cloudflare serves at the WARP addresses (checked 2026-12-14: 16 of about 150
  * popular Iranian sites; the rest are on ArvanCloud or Iranian servers, so they can't carry a
  * tunnel). The firewall may let a home-grown name through where it cuts foreign ones.
@@ -222,6 +216,12 @@ export const IRANIAN_SNIS = [
   'exir.io'
 ]
 
+/**
+ * What the SNI finder goes through when there is no copy of the online list at all (see
+ * snilist.ts): sites served by Cloudflare that Iran's firewall may keep open, related ones to the
+ * names that work (OpenAI's and Stack Exchange's other hosts) among them. Names that were cut on
+ * TCI are left out.
+ */
 export const SNI_FINDER_POOL = dedupe([
   ...WARP_SNI_CANDIDATES.filter((n) => n !== 'www.cloudflare.com'),
   ...IRANIAN_SNIS,
@@ -264,6 +264,10 @@ export const SNI_SCREEN_PARALLEL = 16
 export const SNI_FINDER_PARALLEL = 6
 export const SNI_FINDER_NAME_MS = 30_000
 export const SNI_FINDER_ENOUGH = 4
+/** A run starts no new names after this long; the next one goes further down the list. */
+export const SNI_FINDER_MS = 8 * 60 * 1000
+/** Names cut or failed lately are left out of a run, unless fewer than this many would remain. */
+export const SNI_FINDER_MIN = 10
 
 /** The network test: a WARP address to reach, and how long each part may take. */
 export const WARP_TEST_ADDRESS = '162.159.198.1'
@@ -324,6 +328,44 @@ export function markSnis(state: WarpState, cut: string[], works: string[] = [], 
   const marks = Object.fromEntries(Object.entries(state.sniCut ?? {}).filter(([n, at]) => now - at < SNI_CUT_FORGET_MS && !works.includes(n)))
   for (const n of cut) marks[n] = now
   return Object.keys(marks).length ? marks : undefined
+}
+
+/** Whether `name` didn't get a tunnel at all in an SNI finder run lately. */
+function sniRecentlyFailed(state: WarpState, name: string, now: number): boolean {
+  const at = state.sniFailed?.[name]
+  return !!at && now - at < SNI_CUT_FORGET_MS
+}
+
+/** Like markSnis, for the names that didn't pass the TLS check or got no tunnel. */
+export function markFailedSnis(state: WarpState, failed: string[], works: string[] = [], now = Date.now()): Record<string, number> | undefined {
+  const marks = Object.fromEntries(Object.entries(state.sniFailed ?? {}).filter(([n, at]) => now - at < SNI_CUT_FORGET_MS && !works.includes(n)))
+  for (const n of failed) marks[n] = now
+  return Object.keys(marks).length ? marks : undefined
+}
+
+/**
+ * What an SNI finder run goes through, in order: the user's own names (always), the names that
+ * worked before and Bridge's own, then `list`. The ones cut or failed lately are passed over, so
+ * each run gets further down the list, unless hardly any would be left.
+ */
+export function sniFinderNames(state: WarpState, list: string[], own: string[] = [], now = Date.now()): string[] {
+  const all = dedupe([...masqueSniOrder(state), ...(list.length ? list : SNI_FINDER_POOL)])
+  const fresh = all.filter((n) => !sniRecentlyCut(state, n, now) && !sniRecentlyFailed(state, n, now))
+  return dedupe([...own, ...(fresh.length < SNI_FINDER_MIN ? all : fresh)])
+}
+
+/**
+ * A tunnel that stops carrying traffic this soon after connecting was cut for its server name, even
+ * when Bridge connects again before Aether has logged enough stalls to say so.
+ */
+export const WARP_EARLY_DEATH_MS = 3 * 60 * 1000
+
+/**
+ * Whether a tunnel that died puts the blame on its server name. With Psiphon inside, or a handshake
+ * made abroad, something else may have failed, so only a stall Aether logged counts.
+ */
+export function nameCutTunnel(t: { sni?: string; wonAt: number; indirect?: boolean; stalled?: boolean }, now = Date.now()): boolean {
+  return !!t.sni && now - t.wonAt < WARP_EARLY_DEATH_MS && (!t.indirect || !!t.stalled)
 }
 
 /**
@@ -423,6 +465,8 @@ export interface WarpState {
   sniWorking?: string[]
   /** When the firewall last cut a tunnel with each name (see SNI_CUT_FORGET_MS). */
   sniCut?: Record<string, number>
+  /** When the SNI finder last saw each name fail: no TLS answer, or no tunnel. */
+  sniFailed?: Record<string, number>
   /** The fastest way the speed finder found; used while its name is still the one in use (see fastWay). */
   fast?: WarpFastWay
 }

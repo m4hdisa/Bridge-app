@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { Core } from './core'
 import { DiscordPresence, type DiscordActivity } from './discord'
 import { fetcherVia, fetchTextVia, lookupExit } from './geo'
+import { SNI_LIST_FETCH_MS, SniList } from './snilist'
 import { describeLink, extractLinks, parseLink } from './parser'
 import { choosePublicCandidates, fetchPublicLinks, PUBLIC_KEEP, publicKey } from './publicconfigs'
 import { installPerAppDriver, perAppDriverReady, removeOldProxiFyre, restoreDns } from './perapp'
@@ -161,6 +162,28 @@ async function findExit(port: number, startedAt: number): Promise<void> {
   } else core.log('Could not look up the VPN exit location', 'warn')
 }
 
+// The server names the SNI finder goes through, from the list shared with Bridge for Android:
+// through the VPN while connected (it may be blocked otherwise), else on the user's own network.
+const sniList = new SniList(join(dataDir, 'core', 'sni-list.json'), join(resourcesDir, 'sni.txt'))
+async function refreshSniList(port = core.probePort): Promise<boolean> {
+  const fresh = await sniList.refresh(async (url) => {
+    if (port) return fetchTextVia(port, url)
+    const res = await fetch(url, { signal: AbortSignal.timeout(SNI_LIST_FETCH_MS) })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return res.text()
+  })
+  if (fresh) core.log(`SNI finder: the online list has ${sniList.names().length} server names now`)
+  return fresh
+}
+core.sniList = { names: () => sniList.names(), refresh: () => refreshSniList() }
+/** A few seconds after connecting, once the tunnel has settled. */
+function refreshSniListSoon(port: number): void {
+  if (!sniList.old()) return
+  setTimeout(() => {
+    if (core.status.state === 'running' && core.probePort === port) void refreshSniList(port)
+  }, 5000)
+}
+
 core.on('status', (s) => {
   send('status', s)
   updateTray()
@@ -171,6 +194,7 @@ core.on('status', (s) => {
   if (s.state === 'running' && s.startedAt && exitKey !== exitLookedUpFor && core.probePort) {
     exitLookedUpFor = exitKey
     void findExit(core.probePort, s.startedAt)
+    refreshSniListSoon(core.probePort)
   }
 })
 core.on('stats', (s) => send('stats', s))
@@ -486,6 +510,7 @@ function recoverWarp(): void {
   warpRecoveries++
   warpRecoveredAt = Date.now()
   core.log(`Free WARP stopped carrying traffic, so Bridge connects it again${warpRecoveries > 1 ? ` (try ${warpRecoveries})` : ''}`, 'warn')
+  core.markDeadWarpName()
   void connect()
     .catch((e) => core.log(`Free WARP: connecting again failed: ${e instanceof Error ? e.message : e}`, 'error'))
     .finally(() => {
