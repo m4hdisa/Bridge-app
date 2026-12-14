@@ -186,7 +186,10 @@ export const WARP_SNI_CANDIDATES = [
   'hcaptcha.com',
   'www.zendesk.com',
   'www.fiverr.com',
-  'unpkg.com'
+  'unpkg.com',
+  // Two Iranian sites on Cloudflare (see IRANIAN_SNIS), so the test shows whether home-grown names fare better.
+  'torob.com',
+  'alibaba.ir'
 ]
 
 /**
@@ -195,8 +198,33 @@ export const WARP_SNI_CANDIDATES = [
  * A quick TLS check at a WARP address drops the ones Cloudflare doesn't serve or the firewall
  * resets; only the rest get a real tunnel. Names that were cut on TCI are left out.
  */
-export const SNI_FINDER_POOL = [
+/**
+ * Iranian sites that Cloudflare serves at the WARP addresses (checked 2026-12-14: 16 of about 150
+ * popular Iranian sites; the rest are on ArvanCloud or Iranian servers, so they can't carry a
+ * tunnel). The firewall may let a home-grown name through where it cuts foreign ones.
+ */
+export const IRANIAN_SNIS = [
+  'torob.com',
+  'alibaba.ir',
+  'sheypoor.com',
+  'myket.ir',
+  'technolife.ir',
+  'jabama.com',
+  'ninisite.com',
+  'tgju.org',
+  'footballi.net',
+  'blogfa.com',
+  'p30download.ir',
+  'beytoote.com',
+  'parspack.com',
+  'hamyarwp.com',
+  'dgkala.com',
+  'exir.io'
+]
+
+export const SNI_FINDER_POOL = dedupe([
   ...WARP_SNI_CANDIDATES.filter((n) => n !== 'www.cloudflare.com'),
+  ...IRANIAN_SNIS,
   'auth.openai.com',
   'cdn.openai.com',
   'platform.openai.com',
@@ -221,7 +249,11 @@ export const SNI_FINDER_POOL = [
   'www.khanacademy.org',
   'www.duolingo.com',
   'www.deepl.com'
-]
+])
+
+function dedupe(names: string[]): string[] {
+  return [...new Set(names)]
+}
 /** The quick TLS check: how long a name gets, and how many at once (a handshake that works takes well under a second). */
 export const SNI_SCREEN_MS = 4_000
 export const SNI_SCREEN_PARALLEL = 16
