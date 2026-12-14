@@ -14,7 +14,7 @@ import { deflateRawSync } from 'node:zlib'
 import { Core } from '../src/main/core'
 import { parseLink } from '../src/main/parser'
 import { DEFAULT_SETTINGS } from '../src/main/store'
-import { GOOL_RETRY_MS, isHostName, isWarpConfig, MASQUE_SNIS, WARP_SNI_CANDIDATES, masqueSni, nextMasqueSni, WARP_STALLED, newWarpConfig, newWarpServer, parseWarpLine, parseWarpShareLink, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpMethods, warpReady, warpServerFromLink, warpShareLink } from '../src/main/warp'
+import { cleanMasqueSnis, GOOL_RETRY_MS, markSnis, SNI_CUT_FORGET_MS, isHostName, isWarpConfig, MASQUE_SNIS, WARP_SNI_CANDIDATES, masqueSni, nextMasqueSni, WARP_STALLED, newWarpConfig, newWarpServer, parseWarpLine, parseWarpShareLink, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpMethods, warpReady, warpServerFromLink, warpShareLink } from '../src/main/warp'
 import { warpFullSpeedRegion } from '../src/shared/types'
 
 const root = join(__dirname, '..')
@@ -53,6 +53,13 @@ function offline() {
   check(masqueSni({ sniWorking: ['gitlab.com'] }) === 'gitlab.com' && nextMasqueSni('gitlab.com', { sniWorking: ['gitlab.com', 'claude.ai'] }) === 'claude.ai' && nextMasqueSni('claude.ai', { sniWorking: ['gitlab.com', 'claude.ai'] }) === 'chatgpt.com', 'names the network test found working come first, then Bridge\'s own')
   check(isHostName('www.canva.com') && !isHostName('chatgpt') && !isHostName('http://chatgpt.com') && WARP_SNI_CANDIDATES[0] === 'www.cloudflare.com', 'host names are checked; the test starts with Aether\'s default to show whether it is blocked')
   check(nextMasqueSni('chatgpt.com') === 'openai.com' && nextMasqueSni(MASQUE_SNIS[MASQUE_SNIS.length - 1]) === MASQUE_SNIS[0], 'the names are tried in turn, then from the start')
+  const hourAgo = Date.now() - 3_600_000
+  check(nextMasqueSni('chatgpt.com', { sniCut: { 'openai.com': hourAgo } }) === 'stackoverflow.com', 'a name the firewall cut lately is passed over')
+  check(nextMasqueSni('chatgpt.com', { sniCut: { 'openai.com': Date.now() - SNI_CUT_FORGET_MS - 1000 } }) === 'openai.com', 'and gets its turn again after a while')
+  check(nextMasqueSni('chatgpt.com', { sniCut: { 'openai.com': hourAgo, 'stackoverflow.com': hourAgo } }) === 'openai.com', 'with every other name cut, the next one is still tried')
+  check(cleanMasqueSnis({ sniCut: { 'chatgpt.com': hourAgo } }).join() === 'openai.com,stackoverflow.com', 'the clean names leave out the cut ones')
+  const marks = markSnis({ sniCut: { 'openai.com': hourAgo, 'old.example': Date.now() - SNI_CUT_FORGET_MS - 1 } }, ['chatgpt.com'], ['openai.com'])
+  check(!!marks?.['chatgpt.com'] && !marks['openai.com'] && !marks['old.example'], 'a test marks the names it saw cut, clears the ones that carried traffic and forgets old marks')
   check(WARP_STALLED.test('[h2] keepalive ping failed: broken pipe') && WARP_STALLED.test('[h2] data-plane validation timed out; edge accepts control but drops traffic') && !WARP_STALLED.test('[+] socks5 server listening on 127.0.0.1:1234'), 'a tunnel losing its traffic is spotted in the log')
   shareLinks()
   const args = warpArgs('h2-ipv6', 1234, 'C:\\data\\aether.toml')

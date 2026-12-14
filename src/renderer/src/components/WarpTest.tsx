@@ -122,13 +122,10 @@ export function WarpTestButton({ connected, run }: { connected: boolean; run: Pa
   }, [])
 
   const running = !!d?.running
-  // The test runs on the user's own network, so a connection is ended first.
+  // The test runs on the user's own network, even while Bridge stays connected.
   const start = (only?: string[]) => {
     setOpen(true)
-    void run(async () => {
-      if (connected) await api.disconnect()
-      return api.diagnoseWarp(only)
-    }).then(() => api.getWarpNames().then(setNames))
+    void run(() => api.diagnoseWarp(only)).then(() => api.getWarpNames().then(setNames))
   }
   const choose = (name: string) =>
     run(
@@ -152,7 +149,7 @@ export function WarpTestButton({ connected, run }: { connected: boolean; run: Pa
         <TooltipTrigger asChild>
           {/* A span, so the tooltip still shows while the button is disabled. */}
           <span>
-            <Button variant="ghost" size="icon-sm" aria-label={t('Network test')} onClick={() => (d || connected ? setOpen(true) : start())}>
+            <Button variant="ghost" size="icon-sm" aria-label={t('Network test')} onClick={() => (d ? setOpen(true) : start())}>
               {running ? <LoaderCircle className="animate-spin" /> : <Stethoscope />}
             </Button>
           </span>
@@ -160,9 +157,7 @@ export function WarpTestButton({ connected, run }: { connected: boolean; run: Pa
         <TooltipContent className="max-w-72">
           <div className="font-medium">{running ? t('Testing…') : t('Network test')}</div>
           <div>
-            {connected && !d
-              ? t('Disconnect to run the network test: it tests WARP on your own network. You can still type a server name of your own.')
-              : t('Finds where WARP is blocked on your network and which server names get through, then uses the best one. Takes about three minutes.')}
+            {t('Finds where WARP is blocked on your network and which server names get through, then uses the best one. Takes about three minutes.')}
           </div>
           {current && (
             <div className="mt-1">
@@ -265,7 +260,7 @@ export function WarpTestButton({ connected, run }: { connected: boolean; run: Pa
             </div>
             {!!typed && !typedOk && <p className="text-destructive text-xs">{t('Type a site name, like example.com')}</p>}
             {typedOk && typed === current && <p className="text-muted-foreground text-xs">{t('Free WARP already uses this name.')}</p>}
-            {connected && !running && <p className="text-warning text-xs">{t('Bridge is connected. A test disconnects first, because it runs on your own network.')}</p>}
+            {connected && !running && <p className="text-muted-foreground text-xs">{t('Bridge stays connected: the test runs past the VPN, on your own network.')}</p>}
           </div>
 
           <DialogFooter className="flex-wrap gap-2">
@@ -286,7 +281,7 @@ export function WarpTestButton({ connected, run }: { connected: boolean; run: Pa
             ) : (
               <Button onClick={() => start()}>
                 <Play />
-                {connected ? t('Disconnect and test') : d ? t('Test again') : t('Start test')}
+                {d ? t('Test again') : t('Start test')}
               </Button>
             )}
           </DialogFooter>
@@ -323,11 +318,7 @@ export function SniFinder({ connected, run }: { connected: boolean; run: PagePro
     .map((n) => n.trim().toLowerCase())
     .filter(Boolean)
   const badOwn = own.find((n) => !HOST_NAME.test(n))
-  const start = () =>
-    void run(async () => {
-      if (connected) await api.disconnect()
-      return api.findWarpNames(own)
-    }).then(() => api.getWarpNames().then(setNames))
+  const start = () => void run(() => api.findWarpNames(own)).then(() => api.getWarpNames().then(setNames))
   const choose = (name: string) => run(async () => setNames(await api.setWarpName(name)), () => t('Free WARP now uses {name}', { name }))
   const forget = (name: string) => run(async () => setNames(await api.forgetWarpName(name)))
   const tested = d?.names.filter((n) => n.state !== 'waiting') ?? []
@@ -360,7 +351,8 @@ export function SniFinder({ connected, run }: { connected: boolean; run: PagePro
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {connected && !running && <p className="text-warning text-xs">{t('Bridge is connected. The finder disconnects first, because it tests WARP on your own network.')}</p>}
+        {connected && !running && <p className="text-muted-foreground text-xs">{t('Bridge stays connected: the finder runs past the VPN, on your own network.')}</p>}
+        {running && d?.background && <p className="text-muted-foreground text-xs">{t('Bridge started this by itself: few of its server names still get through, so it looks for new ones while you stay connected.')}</p>}
 
         <div className="flex flex-col gap-1.5">
           <label className="text-xs font-medium" htmlFor="sni-extra">

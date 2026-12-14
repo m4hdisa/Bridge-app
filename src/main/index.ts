@@ -174,6 +174,8 @@ core.on('status', (s) => {
   }
 })
 core.on('stats', (s) => send('stats', s))
+// The SNI finder Bridge runs by itself while connected (see Core.keepSniReserve).
+core.on('warpDiagnosis', (d) => send('warpDiagnosis', d))
 // Under load sing-box prints hundreds of lines a second; sending each one made the
 // whole UI re-render per line. Batch them instead.
 let logBatch: LogLine[] = []
@@ -491,7 +493,8 @@ function watchHealth(s: CoreStatus): void {
   if (failedChecks < 2 || failingOver) return
   if (!(store.state.settings.autoServer || onPublic)) {
     // Connecting again can't help when the computer's own internet is down too.
-    if (s.warp && s.health?.internet?.ok !== false) recoverWarp()
+    // Not while Free WARP moves to another server name in place: that is the fix already under way.
+    if (s.warp && s.health?.internet?.ok !== false && !core.warpSwapping) recoverWarp()
     return
   }
   failingOver = true

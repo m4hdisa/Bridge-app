@@ -150,6 +150,8 @@ export interface WarpDiagnosis {
   error?: string
   /** The SNI finder: a quick TLS check of a long list first, then a real tunnel for the names that pass. */
   finder?: { total: number; checked: number; passed: number }
+  /** Bridge started it by itself while connected, because few clean names were left. */
+  background?: boolean
 }
 
 export interface WarpNames {

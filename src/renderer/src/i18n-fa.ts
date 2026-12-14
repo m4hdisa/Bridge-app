@@ -501,8 +501,6 @@ export const fa: Record<string, string> = {
   'Network test': 'تست شبکه',
   'Test network': 'تست شبکه',
   'Results': 'نتیجه',
-  'Disconnect to run the network test: it tests WARP on your own network. You can still type a server name of your own.':
-    'برای تست شبکه اتصال را قطع کنید: WARP روی اینترنت خودتان تست می‌شود. وارد کردن اسم سرور دلخواه همین حالا هم ممکن است.',
   'Finds where WARP is blocked on your network and which server names get through, then uses the best one. Takes about three minutes.': 'پیدا می‌کند WARP کجای اینترنت شما بسته است و کدام اسم‌های سرور رد می‌شوند، بعد بهترینشان را به کار می‌گیرد. حدود سه دقیقه طول می‌کشد.',
   'Server name:': 'اسم سرور:',
   'chosen by you': 'انتخاب شما',
@@ -540,8 +538,10 @@ export const fa: Record<string, string> = {
   'Find names': 'پیدا کردن اسم‌ها',
   'Bridge is connected. The finder disconnects first, because it tests WARP on your own network.':
     'Bridge وصل است. یابنده اول اتصال را قطع می‌کند، چون WARP را روی اینترنت خودتان تست می‌کند.',
-  'Bridge is connected. A test disconnects first, because it runs on your own network.': 'Bridge وصل است. تست اول اتصال را قطع می‌کند، چون روی اینترنت خودتان انجام می‌شود.',
-  'Disconnect and test': 'قطع اتصال و تست',
+  'Bridge stays connected: the test runs past the VPN, on your own network.': 'Bridge وصل می‌ماند: تست از کنار VPN و روی اینترنت خودتان انجام می‌شود.',
+  'Bridge stays connected: the finder runs past the VPN, on your own network.': 'Bridge وصل می‌ماند: یابنده از کنار VPN و روی اینترنت خودتان کار می‌کند.',
+  'Bridge started this by itself: few of its server names still get through, so it looks for new ones while you stay connected.':
+    'Bridge خودش این را شروع کرد: از اسم‌هایش تعداد کمی هنوز رد می‌شوند، پس در حالی که وصل هستید اسم تازه پیدا می‌کند.',
   'Free WARP already uses this name.': 'WARP رایگان همین الان از این اسم استفاده می‌کند.',
   'Your own names to include (optional)': 'اسم‌های خودتان که بررسی شوند (اختیاری)',
   '"{name}" is not a site name': '«{name}» اسم سایت نیست',

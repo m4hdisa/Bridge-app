@@ -251,9 +251,40 @@ export function masqueSniOrder(state: WarpState): string[] {
   return [...new Set([...(state.sniWorking ?? []), ...MASQUE_SNIS])]
 }
 
-export function nextMasqueSni(current: string, state: WarpState = {}): string {
+/** A name the firewall cut is passed over for this long, while others are left. */
+export const SNI_CUT_FORGET_MS = 6 * 60 * 60 * 1000
+/** When this few clean names are left, Bridge looks for new ones in the background. */
+export const SNI_RESERVE = 1
+/** The background search runs at most this often. */
+export const SNI_SEARCH_EVERY_MS = 30 * 60 * 1000
+
+/** Whether the firewall cut a tunnel with `name` lately. */
+export function sniRecentlyCut(state: WarpState, name: string, now = Date.now()): boolean {
+  const at = state.sniCut?.[name]
+  return !!at && now - at < SNI_CUT_FORGET_MS
+}
+
+/** The names to move through that the firewall hasn't cut lately. */
+export function cleanMasqueSnis(state: WarpState, now = Date.now()): string[] {
+  return masqueSniOrder(state).filter((n) => !sniRecentlyCut(state, n, now))
+}
+
+/** The next name after `current` that wasn't cut lately; when every one was, simply the next. */
+export function nextMasqueSni(current: string, state: WarpState = {}, now = Date.now()): string {
   const order = masqueSniOrder(state)
-  return order[(order.indexOf(current) + 1) % order.length]
+  const from = order.indexOf(current)
+  for (let i = 1; i <= order.length; i++) {
+    const name = order[(from + i + order.length) % order.length]
+    if (name !== current && !sniRecentlyCut(state, name, now)) return name
+  }
+  return order[(from + 1) % order.length]
+}
+
+/** `cut` names marked as cut now, `works` names cleared, and marks older than SNI_CUT_FORGET_MS dropped. */
+export function markSnis(state: WarpState, cut: string[], works: string[] = [], now = Date.now()): Record<string, number> | undefined {
+  const marks = Object.fromEntries(Object.entries(state.sniCut ?? {}).filter(([n, at]) => now - at < SNI_CUT_FORGET_MS && !works.includes(n)))
+  for (const n of cut) marks[n] = now
+  return Object.keys(marks).length ? marks : undefined
 }
 
 /**
@@ -351,6 +382,8 @@ export interface WarpState {
   sniChosen?: boolean
   /** The names the last network test found working on this network, best first. */
   sniWorking?: string[]
+  /** When the firewall last cut a tunnel with each name (see SNI_CUT_FORGET_MS). */
+  sniCut?: Record<string, number>
   /** The fastest way the speed finder found; used while its name is still the one in use (see fastWay). */
   fast?: WarpFastWay
 }

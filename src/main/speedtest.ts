@@ -393,10 +393,11 @@ export function directPing(deadlineMs = 8000): Promise<number> {
 }
 
 /** A plain TCP connection: how long it took in ms. Rejects when it doesn't open. */
-export function tcpPing(host: string, port: number, deadlineMs = 5000): Promise<number> {
+/** `localAddress` sends it out of that adapter, past the VPN's own (see Core.directSource). */
+export function tcpPing(host: string, port: number, deadlineMs = 5000, localAddress?: string): Promise<number> {
   return new Promise((resolve, reject) => {
     const t0 = performance.now()
-    const s = tcpConnect({ host, port })
+    const s = tcpConnect({ host, port, localAddress })
     const timer = setTimeout(() => s.destroy(new Error('timeout')), deadlineMs)
     s.once('connect', () => {
       clearTimeout(timer)
@@ -415,10 +416,12 @@ export function tcpPing(host: string, port: number, deadlineMs = 5000): Promise<
  * is for that name (so the address serves the site, and the firewall let the name through), or
  * undefined when the handshake was reset, timed out, or got some other site's certificate.
  */
-export function tlsScreen(host: string, port: number, servername: string, deadlineMs = 5000): Promise<number | undefined> {
+export function tlsScreen(host: string, port: number, servername: string, deadlineMs = 5000, localAddress?: string): Promise<number | undefined> {
   return new Promise((resolve) => {
     const t0 = performance.now()
-    const s = tlsConnect({ host, port, servername, ALPNProtocols: ['h2', 'http/1.1'], rejectUnauthorized: false })
+    // From a given adapter, TLS runs over a connection opened there.
+    const via = localAddress ? { socket: tcpConnect({ host, port, localAddress }) } : { host, port }
+    const s = tlsConnect({ ...via, servername, ALPNProtocols: ['h2', 'http/1.1'], rejectUnauthorized: false })
     const done = (ms?: number) => {
       clearTimeout(timer)
       s.destroy()
