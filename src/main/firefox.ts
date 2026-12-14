@@ -117,7 +117,9 @@ export class FirefoxVpn {
   private async call<T = Json>(method: string, path: string, body?: unknown, timeoutMs = 15_000): Promise<T> {
     const res = await fetch(`http://127.0.0.1:${this.panelPort}${path}`, {
       method,
-      headers: { 'X-Local-Token': this.token, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      // The core refuses every request but GET that doesn't say JSON (415 "requests must be JSON"),
+      // even one without a body, such as removing an account.
+      headers: { 'X-Local-Token': this.token, ...(method === 'GET' ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs)
     })
