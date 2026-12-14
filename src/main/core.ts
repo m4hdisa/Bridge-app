@@ -21,7 +21,7 @@ import { adapterDialer, directPing, measure, quickDown, quickExit, quickPing, qu
 import { isPrivateAddress, middleOf, PUBLIC_KEEP, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MAX, PUBLIC_MEASURE_MS, PUBLIC_SAMPLE_BYTES, PUBLIC_SAMPLE_MAX, PUBLIC_SAMPLE_MS, PUBLIC_SAMPLE_WORKERS, rankPublic, spreadOut } from './publicconfigs'
 import { getWarpAccount, isWarpKey, putWarpLicense, WarpApiError, warpCredentials, type WarpAccountInfo, type WarpCredentials } from './warpplus'
 import { HEALTH_INTERVAL_MS, usesTun, warpFullSpeedRegion } from '../shared/types'
-import type { AppRoute, AppRule, AppTraffic, CoreStatus, HealthCheck, LogLine, MtuResult, ServerProfile, Settings, SpeedPath, SpeedResult, SpeedTestResult, TrafficStats, WarpCheck, WarpDiagnosis, WarpSpeedFind, WarpSpeedTry, WarpFound, WarpMethod, WarpNameResult, WarpNames } from '../shared/types'
+import type { AppRoute, AppRule, AppTraffic, CoreStatus, FirefoxInfo, HealthCheck, LogLine, MtuResult, ServerProfile, Settings, SpeedPath, SpeedResult, SpeedTestResult, TrafficStats, WarpCheck, WarpDiagnosis, WarpSpeedFind, WarpSpeedTry, WarpFound, WarpMethod, WarpNameResult, WarpNames } from '../shared/types'
 
 export interface CorePaths {
   singBox: string
@@ -900,16 +900,44 @@ export class Core extends EventEmitter {
   private pingFirefoxSoon(gen: number): void {
     setTimeout(() => {
       if (this.status.state !== 'running' || gen !== this.startGen) return
-      this.log('Firefox VPN: measuring the ping of every location')
-      void this.firefox.pingLocations().then(
+      void this.pingFirefox(false).catch(() => undefined)
+    }, FIREFOX_PING_AFTER_MS)
+  }
+
+  /**
+   * Measures every Firefox VPN location, connected or not (see FirefoxVpn.pingLocations), and
+   * sends the window that it started and the result.
+   */
+  pingFirefox(fresh: boolean): Promise<FirefoxInfo> {
+    const joining = this.firefox.pinging
+    const run = this.firefox.pingLocations(fresh)
+    if (!joining) {
+      this.log(`Firefox VPN: measuring the ping of every location${this.status.state === 'stopped' ? ' (without connecting)' : ''}`)
+      void this.firefox.info().then(
+        (info) => this.emit('firefoxInfo', info),
+        () => undefined
+      )
+      void run.then(
         (info) => {
           const measured = info.locations.filter((l) => l.pingMs !== undefined && l.pingMs >= 0).length
           this.log(`Firefox VPN: ${measured} of ${info.locations.length} locations answered`)
           this.emit('firefoxInfo', info)
         },
-        (e) => this.log(`Firefox VPN: could not measure the locations (${e instanceof Error ? e.message : e})`, 'warn')
+        (e) => {
+          this.log(`Firefox VPN: could not measure the locations (${e instanceof Error ? e.message : e})`, 'warn')
+          void this.firefox.info().then(
+            (info) => this.emit('firefoxInfo', info),
+            () => undefined
+          )
+        }
       )
-    }, FIREFOX_PING_AFTER_MS)
+    }
+    return run
+  }
+
+  /** Opening the Firefox VPN card measures the locations by itself, without connecting, when the last measurement is old. */
+  async pingFirefoxIfOld(): Promise<void> {
+    if (await this.firefox.wantsPing().catch(() => false)) void this.pingFirefox(false).catch(() => undefined)
   }
 
   /** Disconnects when the tunnel in use goes away by itself (not one that another took over from). */

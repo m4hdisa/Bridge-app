@@ -1172,13 +1172,15 @@ function FirefoxCard({ server: s, selectedId, connected, run }: { server: Server
     const names = [l.name, countryName(l.code)].map((n) => n.toLowerCase())
     return names.some((n) => n.includes(city.toLowerCase())) ? undefined : city
   }
-  // The core measures through the tunnel, so only while Bridge is connected through Firefox VPN.
-  const [pinging, setPinging] = useState(false)
-  const canPing = connected && selected
+  // Connected or not: without a connection the core measures with the signed-in account. Opening
+  // the card also measures by itself when the last measurement is old (info.pinging meanwhile).
+  const [pressed, setPressed] = useState(false)
+  const pinging = pressed || !!info?.pinging
+  const canPing = ready
   const ping = async () => {
-    setPinging(true)
+    setPressed(true)
     await run(async () => setInfo(await api.firefoxPingLocations()))
-    setPinging(false)
+    setPressed(false)
   }
 
   return (
@@ -1267,7 +1269,7 @@ function FirefoxCard({ server: s, selectedId, connected, run }: { server: Server
                     </span>
                   </TooltipTrigger>
                   <TooltipContent className="max-w-64">
-                    {canPing ? t('Measures each location through Firefox VPN. Takes up to two minutes.') : t('Connect with Firefox VPN to measure each location.')}
+                    {canPing ? t('Measures each location, also without connecting. Takes up to two minutes.') : t('Sign in with a Mozilla account to measure each location.')}
                   </TooltipContent>
                 </Tooltip>
               </div>
@@ -1487,7 +1489,7 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
           <DialogDescription>{t('With your Mozilla account. Your password goes only to Mozilla, from the Firefox VPN core on this computer.')}</DialogDescription>
         </DialogHeader>
         <form
-          className="flex flex-col gap-3"
+          className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault()
             if (busy) return
@@ -1521,10 +1523,21 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
           )}
           {notice && flow && <p className="text-warning text-xs">{notice}</p>}
           {question && (
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="ff-answer">{question}</Label>
-              {flow?.captcha && <img src={flow.captcha} alt="" className="bg-muted h-16 self-start rounded-md" />}
-              <Input id="ff-answer" dir="ltr" autoFocus autoComplete="one-time-code" value={answer} onChange={(e) => setAnswer(e.target.value)} />
+            <div className="flex flex-col gap-3">
+              <Label htmlFor="ff-answer" className="leading-relaxed font-normal">
+                {question}
+              </Label>
+              {/* Mozilla's picture is small: shown across the dialog, so the characters can be read. */}
+              {flow?.captcha && <img src={flow.captcha} alt="" className="bg-muted h-32 w-full rounded-lg object-contain" />}
+              <Input
+                id="ff-answer"
+                dir="ltr"
+                autoFocus
+                autoComplete="one-time-code"
+                value={answer}
+                onChange={(e) => setAnswer(e.target.value)}
+                className="h-11 text-center font-mono text-lg tracking-[0.25em]"
+              />
             </div>
           )}
           {error && (
@@ -1543,7 +1556,7 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
               {t('(if the page doesn’t open, connect with Free WARP first).')}
             </p>
           )}
-          <DialogFooter>
+          <DialogFooter className="pt-1">
             <Button type="button" variant="ghost" onClick={close}>
               {t('Cancel')}
             </Button>

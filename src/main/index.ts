@@ -741,13 +741,18 @@ handle('addWarpServer', async () => {
   pushState()
   await reconnectIfRunning()
 })
-handle('firefoxInfo', () => core.firefox.info())
+handle('firefoxInfo', async () => {
+  const info = await core.firefox.info()
+  // The card is open: measure the locations by itself, without connecting, when the last measurement is old.
+  void core.pingFirefoxIfOld()
+  return info
+})
 handle('firefoxSignIn', (email: string, password: string) => core.firefox.signIn(String(email ?? '').trim(), String(password ?? '')))
 handle('firefoxSignInStep', (id: string) => core.firefox.signInStep(String(id)))
 handle('firefoxSignInAnswer', (id: string, value: string) => core.firefox.signInAnswer(String(id), String(value ?? '').trim()))
 handle('firefoxSignInCancel', (id: string) => core.firefox.signInCancel(String(id)))
 handle('firefoxRemoveAccount', (id: string) => core.firefox.removeAccount(String(id)))
-handle('firefoxPingLocations', () => core.firefox.pingLocations())
+handle('firefoxPingLocations', () => core.pingFirefox(true))
 handle('addFirefoxServer', async () => {
   let server = store.state.servers.find(isFirefox)
   store.update((s) => {

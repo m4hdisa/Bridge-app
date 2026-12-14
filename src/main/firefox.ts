@@ -13,6 +13,8 @@ export const FIREFOX_LINK = 'firefox://vpn'
 const START_MS = 20_000
 /** How long a connect may take: the first one may sign in again and pick a server. */
 export const FIREFOX_CONNECT_MS = 60_000
+/** Opening the Firefox VPN card measures the locations by itself at most this often. */
+const PING_AGAIN_MS = 10 * 60 * 1000
 
 export function newFirefoxServer(id: string): ServerProfile {
   return {
@@ -156,7 +158,7 @@ export class FirefoxVpn {
       pingMs: typeof l.ping_ms === 'number' ? l.ping_ms : l.ping_error ? -1 : undefined,
       recommended: !!l.recommended
     }))
-    return { installed: true, accounts, locations: this.withSavedPings(locations) }
+    return { installed: true, accounts, locations: this.withSavedPings(locations), pinging: !!this.pingRun }
   }
 
   private signInOf(j: Json): FirefoxSignIn {
@@ -208,13 +210,36 @@ export class FirefoxVpn {
     return out
   }
 
+  private pingRun?: Promise<FirefoxInfo>
+  /** When Bridge last started measuring the locations (this run). */
+  private pingStartedAt = 0
+
+  get pinging(): boolean {
+    return !!this.pingRun
+  }
+
   /**
-   * Measures each location's real delay through the tunnel, so only while Firefox VPN is
-   * connected (the core answers 409 otherwise). Takes up to two minutes.
+   * Measures each location's real delay. Connected through Firefox VPN, the core measures through
+   * its tunnel; otherwise it gets a pass of its own with the signed-in account (Arman 1.0.22,
+   * Daemon.PingAll), so no connection is needed. Takes up to two minutes; a measurement already
+   * running is shared. `fresh` also measures locations that were slow lately (the button).
    */
-  async pingLocations(): Promise<FirefoxInfo> {
-    await this.api('POST', '/api/locations/ping', {}, 150_000)
-    return this.info()
+  pingLocations(fresh: boolean): Promise<FirefoxInfo> {
+    this.pingStartedAt = Date.now()
+    this.pingRun ??= this.api('POST', '/api/locations/ping', { fresh }, 150_000)
+      .then(async () => {
+        this.pingRun = undefined
+        return this.info()
+      })
+      .finally(() => (this.pingRun = undefined))
+    return this.pingRun
+  }
+
+  /** Worth measuring by itself: an account that can connect, and no measurement in the last PING_AGAIN_MS. */
+  async wantsPing(): Promise<boolean> {
+    if (!this.installed || this.pingRun || Date.now() - this.pingStartedAt < PING_AGAIN_MS) return false
+    const { accounts } = await this.info()
+    return accounts.some((a) => a.status === 'ready' || a.active)
   }
 
   async signIn(email: string, password: string): Promise<FirefoxSignIn> {

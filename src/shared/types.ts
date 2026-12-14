@@ -61,6 +61,8 @@ export interface FirefoxInfo {
   installed: boolean
   accounts: FirefoxAccount[]
   locations: FirefoxLocation[]
+  /** Bridge is measuring every location's ping right now (by itself or from the button). */
+  pinging?: boolean
 }
 
 /** A sign-in in progress: `step` says what it needs from the user next. */

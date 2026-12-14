@@ -105,6 +105,11 @@ export function createMockBridge(): BridgeApi {
     ]
   }
   let firefoxPending = ''
+  // An email starting with "robot" first gets Mozilla's "not a robot" picture, as small as Mozilla's.
+  let firefoxCaptcha = false
+  const MOCK_CAPTCHA =
+    'data:image/svg+xml,' +
+    encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="150" height="50"><rect width="150" height="50" fill="#e8e8e8"/><text x="18" y="34" font-family="monospace" font-size="26" fill="#333" transform="rotate(-4 75 25)">aX7kQ</text></svg>')
 
   const emitState = () => listeners.state.forEach((l) => l(structuredClone(state)))
   const setStatus = (s: CoreStatus) => {
@@ -280,11 +285,17 @@ export function createMockBridge(): BridgeApi {
     firefoxSignIn: async (email) => {
       await wait(1200)
       firefoxPending = email
+      firefoxCaptcha = /^robot/i.test(email)
+      if (firefoxCaptcha) return { id: 'f1', step: 'need_captcha', captcha: MOCK_CAPTCHA }
       return { id: 'f1', step: 'need_email_code', message: `Mozilla sent a code to ${email}` }
     },
-    firefoxSignInStep: async (id) => ({ id, step: firefoxPending ? 'need_email_code' : 'done' }),
+    firefoxSignInStep: async (id) => (firefoxCaptcha ? { id, step: 'need_captcha', captcha: MOCK_CAPTCHA } : { id, step: firefoxPending ? 'need_email_code' : 'done' }),
     firefoxSignInAnswer: async (id, value) => {
       await wait(1500)
+      if (firefoxCaptcha) {
+        firefoxCaptcha = false
+        return { id, step: 'need_email_code', message: `Mozilla sent a code to ${firefoxPending}` }
+      }
       if (!/^\d{6}$/.test(value.trim())) return { id, step: 'need_email_code', error: 'That code is not right' }
       firefox.accounts.push({ id: `a${firefox.accounts.length + 1}`, email: firefoxPending, status: 'ready', active: !firefox.accounts.length, unlimited: false, limitBytes: 50 * 1024 ** 3, remainingBytes: (firefox.accounts.length ? 0.3 : 0.82) * 50 * 1024 ** 3, resetAt: new Date(Date.now() + 23 * 86400_000).toISOString() })
       firefoxPending = ''
