@@ -210,7 +210,7 @@ export function Home({ state, status, stats, run, go }: PageProps) {
           </div>
         </section>
 
-        {status.state === 'stopped' && status.error && <ConnectError error={status.error} onRetry={() => run(() => api.connect())} onLogs={() => go('logs')} />}
+        {status.state === 'stopped' && status.error && <ConnectError error={status.error} onRetry={() => run(() => api.connect())} onLogs={() => go('logs')} onNames={() => go('tools')} />}
 
         {running && status.otherTunnels?.length ? (
           <OtherTunnelsAlert
@@ -290,17 +290,25 @@ function ConnectionPanel({ status, viaWarp, warpCode, down, up }: { status: Core
 }
 
 /** Why the last connect failed, until the next try. */
-function ConnectError({ error, onRetry, onLogs }: { error: string; onRetry: () => void; onLogs: () => void }) {
+function ConnectError({ error, onRetry, onLogs, onNames }: { error: string; onRetry: () => void; onLogs: () => void; onNames: () => void }) {
+  // No way through for Free WARP: Bridge runs the SNI finder by itself (see warpFailed in index.ts).
+  const noWay = error.startsWith('Free WARP could not connect on this network.')
   return (
     <Alert variant="destructive">
       <TriangleAlert />
       <AlertTitle>{t('Couldn\'t connect')}</AlertTitle>
       <AlertDescription>
         <p className="line-clamp-3">{t(error)}</p>
+        {noWay && <p className="mt-1">{t('Bridge is now looking for server names that get through on your network, and connects again when it finds one.')}</p>}
         <div className="mt-2 flex flex-wrap gap-2">
           <Button size="sm" onClick={onRetry}>
             {t('Try again')}
           </Button>
+          {noWay && (
+            <Button size="sm" variant="outline" onClick={onNames}>
+              {t('SNI finder')}
+            </Button>
+          )}
           <Button size="sm" variant="outline" onClick={onLogs}>
             {t('Open logs')}
           </Button>
@@ -500,7 +508,7 @@ function ServerPicker({
 }
 
 /** How many checks the charts show (30 at one every 20 s: the last 10 minutes). */
-const HISTORY = 30
+const HISTORY = 60
 
 /** Re-renders every `ms` while `on`, for clocks and "3 s ago" labels. */
 function useNow(on: boolean, ms = 1000): number {
@@ -568,10 +576,9 @@ function HealthCard({ status, run }: { status: CoreStatus; run: PageProps['run']
   const now = useNow(running)
   const server = useHistory('server', running ? h?.server : undefined, status.startedAt)
   const internet = useHistory('internet', running ? h?.internet : undefined, status.startedAt)
-  const last = Math.max(h?.server?.checkedAt ?? 0, h?.internet?.checkedAt ?? 0)
-  // Undefined while a check is due or running: the next result can arrive a moment after the timer.
-  const secs = last ? Math.ceil((last + HEALTH_INTERVAL_MS - now) / 1000) : 0
-  const left = secs > 0 ? secs : undefined
+  // Checked every second: live while answers keep coming (a server that doesn't answer takes a few seconds to say so).
+  const last = h?.server?.checkedAt ?? 0
+  const live = running && !checking && !!last && now - last < 10 * HEALTH_INTERVAL_MS
   const checkNow = async () => {
     setChecking(true)
     await run(() => api.checkHealth())
@@ -581,7 +588,7 @@ function HealthCard({ status, run }: { status: CoreStatus; run: PageProps['run']
     <Card>
       <CardHeader>
         <CardTitle>{t('Connection health')}</CardTitle>
-        <CardDescription>{t('A real request every {n} seconds, through the VPN and around it.', { n: HEALTH_INTERVAL_MS / 1000 })}</CardDescription>
+        <CardDescription>{t('A real request every second through the VPN, and every few seconds around it.')}</CardDescription>
         <CardAction>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -590,8 +597,11 @@ function HealthCard({ status, run }: { status: CoreStatus; run: PageProps['run']
                 onClick={checkNow}
                 className="text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-2 text-xs transition-colors disabled:cursor-default disabled:hover:text-muted-foreground"
               >
-                <CountdownRing fraction={running && left !== undefined && !checking ? left / (HEALTH_INTERVAL_MS / 1000) : running ? 1 : 0} spinning={running && (checking || left === undefined)} />
-                <span className="tabular">{!running ? t('Paused') : checking || left === undefined ? t('Checking…') : t('Next in {n} s', { n: left })}</span>
+                <span className="relative flex size-2" aria-hidden>
+                  {live && <span className="bg-success absolute inline-flex size-full animate-ping rounded-full opacity-60" />}
+                  <span className={cn('relative inline-flex size-2 rounded-full', live ? 'bg-success' : running ? 'bg-brand' : 'bg-border')} />
+                </span>
+                <span>{!running ? t('Paused') : live ? t('Live') : t('Checking…')}</span>
               </button>
             </TooltipTrigger>
             <TooltipContent>{running ? t('Check now') : t('Connect to check')}</TooltipContent>
@@ -607,26 +617,6 @@ function HealthCard({ status, run }: { status: CoreStatus; run: PageProps['run']
         {running && h?.internet?.ok === false && h?.server?.ok !== false && <p className="text-destructive text-xs">{t('Direct internet isn\'t answering. Apps set to Direct may be offline.')}</p>}
       </CardContent>
     </Card>
-  )
-}
-
-/** A small ring that empties as the next automatic check comes closer. */
-function CountdownRing({ fraction, spinning }: { fraction: number; spinning: boolean }) {
-  const c = 2 * Math.PI * 6
-  return (
-    <svg viewBox="0 0 16 16" className={cn('size-3.5 -rotate-90', spinning && 'animate-spin')} aria-hidden>
-      <circle cx="8" cy="8" r="6" className="stroke-border fill-none" strokeWidth="2.5" />
-      <circle
-        cx="8"
-        cy="8"
-        r="6"
-        className="stroke-brand fill-none transition-[stroke-dashoffset] duration-1000 ease-linear"
-        strokeWidth="2.5"
-        strokeLinecap="round"
-        strokeDasharray={c}
-        strokeDashoffset={spinning ? c * 0.7 : c * (1 - fraction)}
-      />
-    </svg>
   )
 }
 

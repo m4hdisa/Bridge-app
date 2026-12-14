@@ -176,6 +176,18 @@ core.on('status', (s) => {
 core.on('stats', (s) => send('stats', s))
 // The SNI finder Bridge runs by itself while connected (see Core.keepSniReserve).
 core.on('warpDiagnosis', (d) => send('warpDiagnosis', d))
+core.on('firefoxInfo', (i) => send('firefoxInfo', i))
+// Free WARP found no way through: Bridge looks for server names that get through, and once it has
+// one, connects again, unless the user has done something else meanwhile.
+core.on('warpFailed', () => {
+  const tried = store.state.selectedServerId
+  void core.findWarpNamesAfterFailure().then((found) => {
+    const still = store.state.servers.find((s) => s.id === store.state.selectedServerId)
+    if (!found || core.status.state !== 'stopped' || store.state.selectedServerId !== tried || !still || !isWarp(still)) return
+    core.log('Free WARP: the SNI finder found server names that get through, so Bridge connects again')
+    void connect().catch((e) => core.log(`Free WARP: connecting again failed: ${e instanceof Error ? e.message : e}`, 'error'))
+  })
+})
 // Under load sing-box prints hundreds of lines a second; sending each one made the
 // whole UI re-render per line. Batch them instead.
 let logBatch: LogLine[] = []
@@ -452,10 +464,13 @@ async function pickBestServer(): Promise<void> {
   core.log(`Auto: using ${best.name} (${best.latency} ms)`)
 }
 
-// Auto failover: after two failed health checks in a row (about 40 s), ping everything and
+// Auto failover: after the server failed its health checks for FAILOVER_AFTER_MS, ping everything and
 // move to the best other server. A slightly faster server alone is no reason to switch,
 // because switching drops open connections.
 let failedChecks = 0
+/** The health check runs every second, so a few lost answers are not yet a dead server. */
+const FAILOVER_AFTER_MS = 15_000
+let failingSince = 0
 let lastCheckAt = 0
 let failingOver = false
 // Free WARP without Auto: after the same two failed checks, Bridge connects it again (a new tunnel,
@@ -487,10 +502,11 @@ function watchHealth(s: CoreStatus): void {
   if (!h || h.checkedAt === lastCheckAt) return
   lastCheckAt = h.checkedAt
   failedChecks = h.ok ? 0 : failedChecks + 1
+  if (h.ok || failedChecks === 1) failingSince = h.checkedAt
   if (h.ok) warpRecoveries = 0
   // Public configs come and go, so someone on one moves to the next public one, even with Auto off.
   const onPublic = !!store.state.servers.find((x) => x.id === store.state.selectedServerId)?.publicConfig
-  if (failedChecks < 2 || failingOver) return
+  if (failedChecks < 2 || h.checkedAt - failingSince < FAILOVER_AFTER_MS || failingOver) return
   if (!(store.state.settings.autoServer || onPublic)) {
     // Connecting again can't help when the computer's own internet is down too.
     // Not while Free WARP moves to another server name in place: that is the fix already under way.
@@ -692,6 +708,11 @@ handle('selectServer', async (id: string) => {
     if (!auto) s.selectedServerId = id
   })
   pushState()
+  // Picked while still connecting: start again with the new one instead of finishing the old.
+  if (core.status.state === 'starting') {
+    if (store.state.selectedServerId !== before || auto) await connect()
+    return
+  }
   if (core.status.state !== 'running') return
   if (auto) await pickBestServer()
   // Move only if the server actually changed.

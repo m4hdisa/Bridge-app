@@ -4,7 +4,7 @@
 // control API (core/doc/DASHBOARD.md), and points sing-box at the SOCKS5 port it opens. The user signs in with their own Mozilla account; Arman keeps
 // the account in Bridge's own folder for it. Not made, owned, sponsored or endorsed by Mozilla.
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { FirefoxAccount, FirefoxInfo, FirefoxLocation, FirefoxSignIn, ServerProfile } from '../shared/types'
 
@@ -156,7 +156,7 @@ export class FirefoxVpn {
       pingMs: typeof l.ping_ms === 'number' ? l.ping_ms : l.ping_error ? -1 : undefined,
       recommended: !!l.recommended
     }))
-    return { installed: true, accounts, locations }
+    return { installed: true, accounts, locations: this.withSavedPings(locations) }
   }
 
   private signInOf(j: Json): FirefoxSignIn {
@@ -168,6 +168,44 @@ export class FirefoxVpn {
       errorCode: typeof j.error_code === 'string' ? j.error_code : undefined,
       captcha: typeof j.captcha === 'string' && j.captcha.startsWith('data:image/') ? j.captcha : undefined
     }
+  }
+
+  /** Each location's last measured ping, kept across restarts of the core and of Bridge (see withSavedPings). */
+  private savedPings?: Record<string, number>
+  private get pingsFile(): string {
+    return join(this.dataDir, 'bridge-pings.json')
+  }
+
+  /** The core forgets its pings when it restarts: a location it hasn't measured since shows the last one Bridge saw. */
+  private withSavedPings(locations: FirefoxLocation[]): FirefoxLocation[] {
+    if (!this.savedPings) {
+      try {
+        this.savedPings = JSON.parse(readFileSync(this.pingsFile, 'utf8')) as Record<string, number>
+      } catch {
+        this.savedPings = {}
+      }
+    }
+    const saved = this.savedPings
+    let changed = false
+    const out = locations.map((l) => {
+      if (l.pingMs !== undefined) {
+        if (saved[l.code] !== l.pingMs) {
+          saved[l.code] = l.pingMs
+          changed = true
+        }
+        return l
+      }
+      return saved[l.code] !== undefined ? { ...l, pingMs: saved[l.code] } : l
+    })
+    if (changed) {
+      try {
+        mkdirSync(this.dataDir, { recursive: true })
+        writeFileSync(this.pingsFile, JSON.stringify(saved))
+      } catch {
+        // Only for showing; the next measurement writes it again.
+      }
+    }
+    return out
   }
 
   /**

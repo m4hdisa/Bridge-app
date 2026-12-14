@@ -42,6 +42,7 @@ const api: BridgeApi = {
   addFirefoxServer: invoke('addFirefoxServer'),
   setFirefoxLocation: invoke('setFirefoxLocation'),
   onWarpDiagnosis: subscribe('warpDiagnosis'),
+  onFirefoxInfo: subscribe('firefoxInfo'),
   onWarpSpeed: subscribe('warpSpeed'),
   shareWarp: invoke('shareWarp'),
   setWarpKey: invoke('setWarpKey'),

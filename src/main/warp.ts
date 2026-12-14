@@ -222,9 +222,16 @@ export const SNI_FINDER_POOL = [
   'www.duolingo.com',
   'www.deepl.com'
 ]
-/** The quick TLS check: how long a name gets, and how many at once. */
-export const SNI_SCREEN_MS = 5_000
-export const SNI_SCREEN_PARALLEL = 8
+/** The quick TLS check: how long a name gets, and how many at once (a handshake that works takes well under a second). */
+export const SNI_SCREEN_MS = 4_000
+export const SNI_SCREEN_PARALLEL = 16
+/**
+ * The finder's tunnels: how many at once, how long one may take to connect (a name that works
+ * connects within seconds), and how many clean names are enough to stop looking.
+ */
+export const SNI_FINDER_PARALLEL = 6
+export const SNI_FINDER_NAME_MS = 30_000
+export const SNI_FINDER_ENOUGH = 4
 
 /** The network test: a WARP address to reach, and how long each part may take. */
 export const WARP_TEST_ADDRESS = '162.159.198.1'

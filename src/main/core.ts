@@ -12,7 +12,7 @@ import { networkInterfaces } from 'node:os'
 import { DnsRelay } from './dnsrelay'
 import { DOH_SERVERS, pickDirectDns, ServerResolver } from './resolve'
 import { buildXrayConfig, needsRelay, xrayServer, xrayWithServerIp, type XrayOutbound } from './xray'
-import { cleanMasqueSnis, fastestTry, fastWay, markSnis, sniRecentlyCut, SNI_RESERVE, SNI_SEARCH_EVERY_MS, GOOL_RETRY_MS, isHostName, isWarp, masqueSni, masqueSniOrder, SPEED_FIND_AGAIN, SPEED_FIND_HOLD_MS, SPEED_FIND_MEASURE, speedFindTries, SNI_FINDER_POOL, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, type WarpHandoff, warpRegisterArgs, warpShareLink, type WarpState } from './warp'
+import { cleanMasqueSnis, fastestTry, fastWay, markSnis, sniRecentlyCut, SNI_RESERVE, SNI_SEARCH_EVERY_MS, GOOL_RETRY_MS, isHostName, isWarp, masqueSni, masqueSniOrder, SPEED_FIND_AGAIN, SPEED_FIND_HOLD_MS, SPEED_FIND_MEASURE, speedFindTries, SNI_FINDER_ENOUGH, SNI_FINDER_NAME_MS, SNI_FINDER_PARALLEL, SNI_FINDER_POOL, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, type WarpHandoff, warpRegisterArgs, warpShareLink, type WarpState } from './warp'
 import { clearSystemProxy, flushDns, freePort, hasInternetIpv6, networkInfo, setHostRoutes, setSystemProxy } from './system'
 import { handoffCandidates } from './handoff'
 import { findPathMtu, MTU_TARGETS } from './mtu'
@@ -147,6 +147,14 @@ const WARP_PREFER_WAIT_MS = 60_000
 const PSIPHON_READY_MS = 90_000
 /** The id suffix of Free WARP's spare outbound (see swapWarpName). */
 const WARP_SPARE = '-spare'
+/** How often the health check also asks the direct line (the VPN server is asked every HEALTH_INTERVAL_MS). */
+const DIRECT_CHECK_EVERY_MS = 5_000
+/** After a failed connect, the SNI finder doesn't run again sooner than this. */
+const SNI_AFTER_FAILURE_MS = 5 * 60 * 1000
+/** How Free WARP's error starts when no way got through; the window and index.ts look for it. */
+export const WARP_NO_WAY = 'Free WARP could not connect on this network.'
+/** How long after connecting through Firefox VPN Bridge measures its locations, so connecting gets the line first. */
+const FIREFOX_PING_AFTER_MS = 5_000
 /** With a full-speed exit abroad, Psiphon has to start in that country before the handshake. */
 const WARP_HANDOFF_MS = 180_000
 /** Once HTTP/2 works, how long Auto still waits for HTTP/3 (about twice as fast). */
@@ -884,6 +892,26 @@ export class Core extends EventEmitter {
     return { ...server, outbound: socksOutbound(won.port) }
   }
 
+  /**
+   * A few seconds after connecting through Firefox VPN, measures every location again (the core can
+   * only do that through its tunnel) and sends the result to the window; the pings are kept for
+   * the next time (see FirefoxVpn.withSavedPings).
+   */
+  private pingFirefoxSoon(gen: number): void {
+    setTimeout(() => {
+      if (this.status.state !== 'running' || gen !== this.startGen) return
+      this.log('Firefox VPN: measuring the ping of every location')
+      void this.firefox.pingLocations().then(
+        (info) => {
+          const measured = info.locations.filter((l) => l.pingMs !== undefined && l.pingMs >= 0).length
+          this.log(`Firefox VPN: ${measured} of ${info.locations.length} locations answered`)
+          this.emit('firefoxInfo', info)
+        },
+        (e) => this.log(`Firefox VPN: could not measure the locations (${e instanceof Error ? e.message : e})`, 'warn')
+      )
+    }, FIREFOX_PING_AFTER_MS)
+  }
+
   /** Disconnects when the tunnel in use goes away by itself (not one that another took over from). */
   private watchWarp(won: WarpWinner): void {
     won.child.once('exit', (code) => {
@@ -962,6 +990,19 @@ export class Core extends EventEmitter {
     if (best !== won.sni && sniRecentlyCut(now, won.sni)) void this.swapWarpName(won, best)
   }
 
+  /**
+   * After Free WARP found no way through, the SNI finder runs by itself on the user's own network
+   * (not again within a few minutes). True when it found at least one name that carried a tunnel.
+   */
+  async findWarpNamesAfterFailure(): Promise<boolean> {
+    if (this.scanningWarp || this.status.state !== 'stopped') return false
+    if (Date.now() - this.sniSearchAt < SNI_AFTER_FAILURE_MS) return false
+    this.sniSearchAt = Date.now()
+    this.log('Free WARP could not connect, so Bridge looks for server names that get through on your network (Tools, SNI finder)')
+    const d = await this.diagnoseWarp(undefined, (x) => this.emit('warpDiagnosis', x), true, true).catch(() => undefined)
+    return !!d && !d.error && d.names.some((n) => n.state === 'works')
+  }
+
   /** Races `methods` (each on its own port) and returns the winner; see raceWarp. */
   private async raceWarpMethods(methods: WarpMethod[], gen: number, account = this.ownWarpAccount): Promise<WarpWinner> {
     this.log(`Free WARP: looking for a way through (${methods.map(warpLabel).join(', ')})`)
@@ -979,7 +1020,7 @@ export class Core extends EventEmitter {
     } catch (e) {
       this.checkCancelled(gen)
       const reasons = e instanceof AggregateError ? e.errors.map((x) => (x instanceof Error ? x.message : String(x))) : [String(e)]
-      throw new Error(`Free WARP could not connect on this network. ${reasons.join('; ')}`)
+      throw new Error(`${WARP_NO_WAY} ${reasons.join('; ')}`)
     }
     const missedKey = foreign ? 'goolMissedAt' : 'h3MissedAt'
     if (prefer && (winner.method === prefer || (foreign && prefersForeignExit(winner.method)))) this.writeWarpState({ ...state, [missedKey]: undefined })
@@ -1194,7 +1235,7 @@ export class Core extends EventEmitter {
   /** The daily list: every config that answers and carries real HTTPS, up to `max`, fastest first. */
   async checkPublicConfigs(candidates: ServerProfile[], testUrl: string, max: number): Promise<PublicSample[]> {
     const usable = await this.publicOutsideOwnNetwork(candidates)
-    const latency = await this.testLatency(usable, testUrl, { workers: 64, timeoutMs: 5000, name: 'public-test', quiet: true })
+    const latency = await this.testLatency(usable, testUrl, { workers: 64, timeoutMs: 5000, name: 'public-test', quiet: true, tries: 1 })
     const answering = usable.filter((s) => (latency.get(s.id) ?? -1) >= 0).sort((a, b) => latency.get(a.id)! - latency.get(b.id)!)
     this.log(`Public configs: ${answering.length} of ${usable.length} answer`)
     const sampled = await this.samplePublic(spreadOut(answering, max), 8)
@@ -1210,7 +1251,7 @@ export class Core extends EventEmitter {
   async findPublicConfigs(candidates: ServerProfile[], testUrl: string, progress: (step: 'test' | 'measure' | 'speed', n: number) => void): Promise<PublicFound[]> {
     const usable = await this.publicOutsideOwnNetwork(candidates)
     progress('test', usable.length)
-    const latency = await this.testLatency(usable, testUrl, { workers: 40, timeoutMs: 5000, name: 'public-test', quiet: true })
+    const latency = await this.testLatency(usable, testUrl, { workers: 40, timeoutMs: 5000, name: 'public-test', quiet: true, tries: 1 })
     const answering = usable.filter((s) => (latency.get(s.id) ?? -1) >= 0).sort((a, b) => latency.get(a.id)! - latency.get(b.id)!)
     this.log(`Public configs: ${answering.length} of ${usable.length} answer on this network`)
 
@@ -1225,7 +1266,7 @@ export class Core extends EventEmitter {
     progress('speed', finalists.length)
     const servers = finalists.map((f) => f.server)
     const rounds = [latency]
-    for (let round = 0; round < 2 && servers.length; round++) rounds.push(await this.testLatency(servers, testUrl, { workers: 12, timeoutMs: 5000, name: 'public-test', quiet: true }))
+    for (let round = 0; round < 2 && servers.length; round++) rounds.push(await this.testLatency(servers, testUrl, { workers: 12, timeoutMs: 5000, name: 'public-test', quiet: true, tries: 1 }))
     const found: PublicFound[] = []
     for (const { server, exit, rough } of finalists) {
       const pings = rounds.map((r) => r.get(server.id) ?? -1).filter((ms) => ms >= 0)
@@ -1572,7 +1613,7 @@ export class Core extends EventEmitter {
       const screen = async () => {
         let i = 0
         const one = async () => {
-          while (i < names.length && !this.diagnosisHalted) {
+          while (i < names.length && !this.diagnosisHalted && !enough()) {
             const name = names[i++]
             const ms = await tlsScreen(WARP_TEST_ADDRESS, 443, name, SNI_SCREEN_MS, local)
             d.finder!.checked++
@@ -1586,9 +1627,11 @@ export class Core extends EventEmitter {
         await Promise.all(Array.from({ length: SNI_SCREEN_PARALLEL }, one))
         screening = false
       }
+      // The finder stops once it has enough clean names; the network test goes through its whole list.
+      const enough = () => find && d.names.filter((n) => n.state === 'works').length >= SNI_FINDER_ENOUGH
       let next = 0
       const worker = async () => {
-        while (!this.diagnosisHalted) {
+        while (!this.diagnosisHalted && !enough()) {
           if (next >= d.names.length) {
             if (!screening) return
             await new Promise((r) => setTimeout(r, 300))
@@ -1597,11 +1640,13 @@ export class Core extends EventEmitter {
           const n = d.names[next++]
           n.state = 'running'
           emit()
-          await this.testWarpName(n, emit)
+          await this.testWarpName(n, emit, find ? SNI_FINDER_NAME_MS : WARP_TEST_NAME_MS)
           emit()
         }
       }
-      await Promise.all([udp, ...(find ? [screen()] : []), ...Array.from({ length: WARP_TEST_PARALLEL }, worker)])
+      await Promise.all([udp, ...(find ? [screen()] : []), ...Array.from({ length: find ? SNI_FINDER_PARALLEL : WARP_TEST_PARALLEL }, worker)])
+      // Names left when the finder had enough clean ones were simply not needed.
+      if (enough()) d.names = d.names.filter((n) => n.state !== 'waiting')
       if (this.diagnosisHalted) throw new Cancelled()
       save()
       const show = (n: WarpNameResult) => `${n.name} ${n.state}${n.state === 'cut' && n.cutAfterS !== undefined ? ` after ${n.cutAfterS} s` : ''}`
@@ -1625,10 +1670,10 @@ export class Core extends EventEmitter {
   }
 
   /** One name in a real tunnel: connects, then sends a small request every few seconds for half a minute. */
-  private async testWarpName(n: WarpNameResult, emit: () => void): Promise<void> {
+  private async testWarpName(n: WarpNameResult, emit: () => void, connectMs = WARP_TEST_NAME_MS): Promise<void> {
     let w: WarpWinner
     try {
-      w = await this.launchWarp('h2', await freePort(), { fresh: true, timeoutMs: WARP_TEST_NAME_MS, sni: n.name })
+      w = await this.launchWarp('h2', await freePort(), { fresh: true, timeoutMs: connectMs, sni: n.name })
     } catch {
       n.state = this.diagnosisHalted ? 'waiting' : 'no-tunnel'
       return
@@ -2002,6 +2047,7 @@ export class Core extends EventEmitter {
       this.healthTimer = setInterval(() => void this.checkHealth(), HEALTH_INTERVAL_MS)
       if (usesWarp && !server.warp?.shared) void this.replaceStarterAccount().catch((e) => this.log(`Free WARP: ${e instanceof Error ? e.message : e}`, 'warn'))
       if (usesWarp) void this.keepSniReserve()
+      if (usesFirefox) this.pingFirefoxSoon(gen)
     } catch (e) {
       // A step that failed after a cancel (stop() killed what it waited for) counts as cancelled,
       // so it neither shows an error nor cleans up what a newer connect has started meanwhile.
@@ -2018,6 +2064,8 @@ export class Core extends EventEmitter {
       const msg = e instanceof Error ? e.message : String(e)
       this.log(msg, 'error')
       this.setStatus({ state: 'stopped', error: msg })
+      // No way through at all: look for server names that get through (see findWarpNamesAfterFailure).
+      if (msg.startsWith(WARP_NO_WAY)) this.emit('warpFailed')
       throw e
     }
   }
@@ -2109,9 +2157,23 @@ export class Core extends EventEmitter {
   /** Checks the VPN server and the normal internet, and reports the result in status.health. */
   async checkHealth(): Promise<void> {
     const api = this.api
-    if (!api || this.status.state !== 'running') return
+    if (!api || this.status.state !== 'running' || this.checkingHealth) return
+    this.checkingHealth = true
+    try {
+      await this.checkHealthOnce(api)
+    } finally {
+      this.checkingHealth = false
+    }
+  }
+
+  private checkingHealth = false
+
+  private async checkHealthOnce(api: ClashApi): Promise<void> {
     const testUrl = this.settings?.testUrl || 'https://www.gstatic.com/generate_204'
-    const [server, internet] = await Promise.all([this.probe(api, 'proxy', testUrl), this.probeDirect(api)])
+    // The server every second; the direct line (several Iranian sites) every few seconds is plenty.
+    const last = this.status.health?.internet
+    const direct = !last || Date.now() - last.checkedAt >= DIRECT_CHECK_EVERY_MS || !last.ok
+    const [server, internet] = await Promise.all([this.probe(api, 'proxy', testUrl), direct ? this.probeDirect(api) : Promise.resolve(last)])
     if (this.api !== api || this.status.state !== 'running') return
     const prev = this.status.health?.server
     if (prev && prev.ok !== server.ok) {
@@ -2217,8 +2279,18 @@ export class Core extends EventEmitter {
     if (!api || !this.canSwitchTo(server.id)) return false
     if (this.status.serverId === server.id) return true
     await clashPut(api, '/proxies/proxy', { name: serverTag(server.id) })
+    // A server kept ready may not work right now (its address changed, or it went down): then
+    // connecting to it from scratch is the honest answer, instead of a VPN that silently carries nothing.
+    const testUrl = this.settings?.testUrl || 'https://www.gstatic.com/generate_204'
+    let check = await this.probe(api, serverTag(server.id), testUrl)
+    if (!check.ok) check = await this.probe(api, serverTag(server.id), testUrl)
+    if (this.api !== api || this.status.state !== 'running') return false
+    if (!check.ok) {
+      this.log(`${server.name} did not answer through the running connection (${check.error}), so Bridge connects to it again from the start`, 'warn')
+      return false
+    }
     this.wonWarp = undefined
-    this.log(`Switched to ${server.name} without reconnecting`)
+    this.log(`Switched to ${server.name} without reconnecting (${check.latency} ms)`)
     // The servers kept ready are never Free WARP.
     this.setStatus({ ...this.status, serverId: server.id, health: undefined, exit: undefined, switchedAt: Date.now(), warp: undefined })
     void this.checkHealth()
@@ -2385,8 +2457,8 @@ export class Core extends EventEmitter {
    * Real latency test: starts a separate sing-box with every server as an outbound
    * and asks each one to fetch the test URL. Returns ms per server id, -1 on failure.
    */
-  async testLatency(servers: ServerProfile[], testUrl: string, opts: { workers?: number; timeoutMs?: number; name?: string; quiet?: boolean } = {}): Promise<Map<string, number>> {
-    const { workers = 8, timeoutMs = 6000, name = 'latency-test', quiet = false } = opts
+  async testLatency(servers: ServerProfile[], testUrl: string, opts: { workers?: number; timeoutMs?: number; name?: string; quiet?: boolean; tries?: number } = {}): Promise<Map<string, number>> {
+    const { workers = 8, timeoutMs = 6000, name = 'latency-test', quiet = false, tries = 2 } = opts
     const results = new Map<string, number>()
     // The free WARP server has no fixed address to ping; finding one is part of connecting.
     servers = servers.filter((s) => !isWarp(s))
@@ -2458,16 +2530,19 @@ export class Core extends EventEmitter {
       const queue = [...testable]
       const worker = async () => {
         for (let s = queue.shift(); s; s = queue.shift()) {
-          try {
-            const r = await clashGet<{ delay: number }>(
-              api,
-              `/proxies/${encodeURIComponent(s.id)}/delay?timeout=${timeoutMs}&url=${encodeURIComponent(testUrl)}`,
-              timeoutMs + 2000
+          const id = s.id
+          const once = () =>
+            clashGet<{ delay: number }>(api, `/proxies/${encodeURIComponent(id)}/delay?timeout=${timeoutMs}&url=${encodeURIComponent(testUrl)}`, timeoutMs + 2000).then(
+              (r) => r.delay,
+              () => undefined
             )
-            results.set(s.id, r.delay)
-          } catch {
-            results.set(s.id, -1)
-          }
+          // The first request also pays for the handshake with the server (and often a slow first DNS
+          // answer), so it reads high, and one lost packet made a working server look dead. A second
+          // try counts too: the lower of the two is the server's delay, and only two misses fail it.
+          const first = await once()
+          const second = tries > 1 ? await once() : undefined
+          const ok = [first, second].filter((ms): ms is number => ms !== undefined)
+          results.set(id, ok.length ? Math.min(...ok) : -1)
         }
       }
       await Promise.all(Array.from({ length: Math.min(workers, testable.length) }, worker))

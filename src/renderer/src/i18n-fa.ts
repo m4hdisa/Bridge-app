@@ -109,10 +109,11 @@ export const fa: Record<string, string> = {
 
   // Connection health
   'Connection health': 'سلامت اتصال',
-  'A real request every {n} seconds, through the VPN and around it.': 'هر {n} ثانیه یک درخواست واقعی، هم از طریق VPN و هم بدون آن.',
+  'A real request every second through the VPN, and every few seconds around it.': 'هر ثانیه یک درخواست واقعی از طریق VPN، و هر چند ثانیه یکی بدون آن.',
+  'Live': 'زنده',
+  'Bridge is now looking for server names that get through on your network, and connects again when it finds one.': 'Bridge حالا دنبال نام‌هایی (SNI) می‌گردد که روی شبکه‌ی شما رد می‌شوند، و وقتی یکی پیدا کرد دوباره وصل می‌شود.',
   Paused: 'متوقف',
   'Checking…': 'در حال بررسی…',
-  'Next in {n} s': 'بعدی تا {n} ثانیه',
   'Check now': 'الان بررسی کن',
   'Connect to check': 'برای بررسی وصل شوید',
   'VPN server': 'سرور VPN',

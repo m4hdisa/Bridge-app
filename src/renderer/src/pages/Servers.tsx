@@ -81,6 +81,15 @@ function FreeOption({ icon, title, description, onAdd }: { icon: ReactNode; titl
   )
 }
 
+/** Lowest ping first, then the ones not tested yet, then the ones that didn't answer; otherwise as they came. */
+export function byPing<T extends { latency?: number; pingMs?: number }>(list: T[]): T[] {
+  const rank = (x: T) => {
+    const ms = x.latency ?? x.pingMs
+    return ms === undefined ? 1e7 : ms < 0 ? 2e7 : ms
+  }
+  return list.map((x, i) => ({ x, i })).sort((a, b) => rank(a.x) - rank(b.x) || a.i - b.i).map((e) => e.x)
+}
+
 export function Servers({ state, status, run }: PageProps) {
   const [testing, setTesting] = useState<string>()
   const [pasteOpen, setPasteOpen] = useState(false)
@@ -97,7 +106,7 @@ export function Servers({ state, status, run }: PageProps) {
   const warp = state.servers.find((s) => s.engine === 'aether' && !s.warp?.peer)
   const warpConfigs = state.servers.filter((s) => s.engine === 'aether' && !!s.warp?.peer)
   const firefox = state.servers.find((s) => s.firefox)
-  const manual = state.servers.filter((s) => !s.subscriptionId && s.engine !== 'aether' && !s.firefox)
+  const manual = byPing(state.servers.filter((s) => !s.subscriptionId && s.engine !== 'aether' && !s.firefox))
   const empty = !state.servers.length && !state.subscriptions.length
   const addWarp = () => run(() => api.addWarpServer(), () => t('Free WARP server selected'))
   const hasPublic = state.subscriptions.some((s) => s.public)
@@ -258,7 +267,7 @@ export function Servers({ state, status, run }: PageProps) {
             <SubscriptionCard
               key={sub.id}
               sub={sub}
-              servers={state.servers.filter((s) => s.subscriptionId === sub.id)}
+              servers={byPing(state.servers.filter((s) => s.subscriptionId === sub.id))}
               selectedId={state.selectedServerId}
               pinging={state.pinging}
               testing={testing === sub.id}
@@ -1145,6 +1154,8 @@ function FirefoxCard({ server: s, selectedId, connected, run }: { server: Server
     )
   useEffect(() => {
     void load()
+    // Bridge measures the locations by itself after connecting through Firefox VPN.
+    return api.onFirefoxInfo((i) => (setInfo(i), setError(undefined)))
   }, [])
   const accounts = info?.accounts ?? []
   const ready = accounts.some((a) => a.status === 'ready' || a.active)
@@ -1153,7 +1164,7 @@ function FirefoxCard({ server: s, selectedId, connected, run }: { server: Server
       await api.setFirefoxLocation(code)
       if (!selected) await api.selectServer(s.id)
     })
-  const places = [{ code: '', name: t('Recommended'), city: t('Picked by Mozilla'), pingMs: undefined as number | undefined }, ...(info?.locations ?? [])]
+  const places = [{ code: '', name: t('Recommended'), city: t('Picked by Mozilla'), pingMs: undefined as number | undefined }, ...byPing(info?.locations ?? [])]
   // Mozilla's list often gives the country again as the city ("Argentina, Argentina", "South Korea, Korea").
   const cityOf = (l: (typeof places)[number]) => {
     const city = l.city?.trim()

@@ -384,8 +384,11 @@ export interface HealthCheck {
   checkedAt: number
 }
 
-/** How often Bridge checks the connection's health while connected. */
-export const HEALTH_INTERVAL_MS = 20_000
+/**
+ * How often Bridge checks the VPN server while connected: every second, so the card shows the line
+ * as it is. A check still running is not started again; direct internet is checked less often (core.ts).
+ */
+export const HEALTH_INTERVAL_MS = 1_000
 
 export interface Health {
   /** A request through the VPN server. */
@@ -546,6 +549,8 @@ export interface BridgeApi {
   /** Makes Free WARP use this server name; empty goes back to choosing by itself. */
   setWarpName(name: string): Promise<WarpNames>
   onWarpDiagnosis(cb: (d: WarpDiagnosis) => void): () => void
+  /** Firefox VPN's locations, measured again by Bridge after connecting through it. */
+  onFirefoxInfo(cb: (info: FirefoxInfo) => void): () => void
   /** The SNI finder: checks a long list of names (and the user's own), keeps the clean ones for Free WARP. */
   findWarpNames(extra?: string[]): Promise<WarpDiagnosis>
   /** Drops a name from the clean ones. */

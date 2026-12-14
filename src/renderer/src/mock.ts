@@ -322,6 +322,7 @@ export function createMockBridge(): BridgeApi {
       return { current: warpName, chosen: warpChosen, last: lastDiag, working: warpWorking, fast: warpFast?.name === warpName ? warpFast : undefined }
     },
     onWarpDiagnosis: sub(diagListeners),
+    onFirefoxInfo: () => () => undefined,
     // The pretend network: UDP is blocked, the split ClientHello is a little faster, openai.com gets cut.
     findWarpSpeed: async () => {
       diagStopped = false
