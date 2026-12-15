@@ -1,8 +1,10 @@
 www.chess.com
-nodejs.org
-www.riotgames.com
-www.hubspot.com
+chatgpt.com
 stackoverflow.com
+www.riotgames.com
+nodejs.org
+www.hubspot.com
+openai.com
 www.leagueoflegends.com
 getbootstrap.com
 www.oxfordlearnersdictionaries.com
@@ -427,8 +429,6 @@ hcaptcha.com
 zoom.us
 epicgames.com
 www.sofascore.com
-chatgpt.com
-openai.com
 superuser.com
 serverfault.com
 platform.openai.com
