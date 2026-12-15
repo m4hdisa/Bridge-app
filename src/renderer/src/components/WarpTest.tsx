@@ -56,6 +56,7 @@ function checkText(c: WarpCheck): string {
   if (c.state === 'running') return t('Testing…')
   if (c.state === 'skipped') return t('Not tested')
   if (c.id === 'internet') return c.state === 'ok' ? t('Works ({ms} ms)', { ms: c.ms ?? 0 }) : t("Doesn't work")
+  if (c.id === 'address' && c.state === 'ok' && c.ipv6) return t('Reachable only over IPv6 ({ms} ms)', { ms: c.ms ?? 0 })
   if (c.id === 'address') return c.state === 'ok' ? t('Reachable ({ms} ms)', { ms: c.ms ?? 0 }) : t('Blocked')
   return c.state === 'ok' ? t('Gets through') : t('Blocked: Bridge uses HTTP/2, which is slower')
 }
@@ -72,10 +73,13 @@ function StateIcon({ state }: { state: WarpCheck['state'] | WarpNameResult['stat
 function nameText(n: WarpNameResult, finished: boolean): string {
   if (n.state === 'waiting') return finished ? t('Not tested') : t('Waiting')
   if (n.state === 'running') return n.probes ? t('Testing… {ok} of {n} answered', { ok: n.okProbes ?? 0, n: n.probes }) : t('Connecting…')
-  if (n.state === 'works') return t('Works, connects in {s} s', { s: ((n.readyMs ?? 0) / 1000).toFixed(1) })
+  if (n.state === 'works') return t(n.ipv6 ? 'Works over IPv6, connects in {s} s' : 'Works, connects in {s} s', { s: ((n.readyMs ?? 0) / 1000).toFixed(1) })
   if (n.state === 'cut') return n.cutAfterS ? t('Connects, then cut after {s} s', { s: n.cutAfterS }) : t('Connects, but no traffic gets through')
   return t("Doesn't connect")
 }
+
+/** Names matter over HTTP/2 only, so a network that lets HTTP/3 through can do without a clean one. */
+const H3_WORKS = 'No name got through over HTTP/2, but HTTP/3 works on this network, and Free WARP connects with it.'
 
 /** What the test found, in a sentence or two. */
 function verdict(d: WarpDiagnosis): string | undefined {
@@ -86,6 +90,7 @@ function verdict(d: WarpDiagnosis): string | undefined {
   const def = d.names.find((n) => n.name === AETHER_DEFAULT)
   if (def && (def.state === 'cut' || def.state === 'no-tunnel')) parts.push(t("This network blocks WARP's usual server name ({name}).", { name: AETHER_DEFAULT }))
   if (works.length) parts.push(t('{ok} of {n} names get through. Free WARP now uses {name}.', { ok: works.length, n: tested.length, name: d.current }))
+  else if (tested.length && d.checks.some((c) => c.id === 'udp' && c.state === 'ok')) parts.push(t(H3_WORKS))
   else if (tested.length) parts.push(t('No name got through here. The firewall may be blocking WARP itself now: try a location through Psiphon, or one of your own servers.'))
   return parts.join(' ')
 }
@@ -93,10 +98,10 @@ function verdict(d: WarpDiagnosis): string | undefined {
 /** Plain text of the result, to send to whoever helps with Bridge. */
 function report(d: WarpDiagnosis): string {
   const lines = [`Bridge WARP network test, ${new Date(d.startedAt).toISOString()}`]
-  for (const c of d.checks) lines.push(`${c.id}: ${c.state}${c.ms !== undefined ? ` ${c.ms} ms` : ''}`)
+  for (const c of d.checks) lines.push(`${c.id}: ${c.state}${c.ipv6 ? ' over IPv6 only' : ''}${c.ms !== undefined ? ` ${c.ms} ms` : ''}`)
   for (const n of d.names) {
     const extra = [n.readyMs !== undefined && `ready ${(n.readyMs / 1000).toFixed(1)} s`, n.probes !== undefined && `${n.okProbes}/${n.probes} answered`, n.cutAfterS !== undefined && `cut after ${n.cutAfterS} s`].filter(Boolean)
-    lines.push(`${n.name}: ${n.state}${extra.length ? ` (${extra.join(', ')})` : ''}`)
+    lines.push(`${n.name}: ${n.state}${n.ipv6 ? ' over IPv6' : ''}${extra.length ? ` (${extra.join(', ')})` : ''}`)
   }
   lines.push(`server name now: ${d.current}`)
   if (d.error) lines.push(`error: ${d.error}`)
@@ -403,6 +408,11 @@ export function SniFinder({ connected, run }: { connected: boolean; run: PagePro
               </div>
             )}
             {d.error && <p className="text-destructive text-xs">{d.error === 'Stopped' ? t('Stopped. The clean names found so far are kept.') : t(d.error)}</p>}
+            {!running && !d.error && tested.length > 0 && !tested.some((n) => n.state === 'works') && (
+              <p className="text-xs">
+                {t(d.checks.some((c) => c.id === 'udp' && c.state === 'ok') ? H3_WORKS : 'No name got through this time. Run it again: the next search goes further down the list.')}
+              </p>
+            )}
           </div>
         )}
 
@@ -412,7 +422,7 @@ export function SniFinder({ connected, run }: { connected: boolean; run: PagePro
             {d?.finder && !running && d.names.some((n) => n.state === 'works') && <Emoji name="party-popper" className="size-5" />}
           </div>
           {clean.length === 0 ? (
-            <p className="text-muted-foreground text-xs">{t('None yet. Run the finder; Free WARP uses chatgpt.com until then.')}</p>
+            <p className="text-muted-foreground text-xs">{t('None yet. Run the finder; Free WARP uses {name} until then.', { name: names?.current ?? 'www.chess.com' })}</p>
           ) : (
             clean.map((name) => {
               const inUse = name === names?.current

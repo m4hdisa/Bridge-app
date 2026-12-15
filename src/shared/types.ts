@@ -123,6 +123,8 @@ export interface WarpCheck {
   state: WarpCheckState
   /** How long it took, when it worked. */
   ms?: number
+  /** Only the IPv6 address answered. */
+  ipv6?: boolean
 }
 
 /**
@@ -139,6 +141,8 @@ export interface WarpNameResult {
   okProbes?: number
   /** Seconds after connecting that the traffic stopped, for `cut`. */
   cutAfterS?: number
+  /** Over IPv6; otherwise over IPv4. */
+  ipv6?: boolean
 }
 
 export interface WarpDiagnosis {

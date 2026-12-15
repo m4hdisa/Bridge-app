@@ -239,11 +239,11 @@ export function createMockBridge(): BridgeApi {
     },
     findWarpNames: async (extra) => {
       diagStopped = false
-      const pool = [...(extra ?? []), 'chatgpt.com', 'openai.com', 'stackoverflow.com', 'claude.ai', 'www.perplexity.ai', 'medium.com', 'superuser.com', 'serverfault.com', 'askubuntu.com', 'www.shopify.com', 'discord.com', 'www.quora.com', 'sora.com', 'poe.com']
+      const pool = [...(extra ?? []), 'www.chess.com', 'chatgpt.com', 'stackoverflow.com', 'www.riotgames.com', 'openai.com', 'claude.ai', 'www.perplexity.ai', 'medium.com', 'superuser.com', 'serverfault.com', 'askubuntu.com', 'www.shopify.com', 'discord.com', 'www.quora.com', 'sora.com', 'poe.com']
       // The pretend firewall: resets some names at the TLS check, cuts others in the tunnel.
       const reset = ['www.shopify.com', 'discord.com', 'www.quora.com']
       const cut = ['claude.ai', 'medium.com', 'poe.com']
-      const d: WarpDiagnosis = { running: true, startedAt: Date.now(), checks: [{ id: 'internet', state: 'ok', ms: 120 }], names: [], current: warpName, finder: { total: pool.length, checked: 0, passed: 0 } }
+      const d: WarpDiagnosis = { running: true, startedAt: Date.now(), checks: [{ id: 'internet', state: 'ok', ms: 120 }, { id: 'udp', state: 'fail' }], names: [], current: warpName, finder: { total: pool.length, checked: 0, passed: 0 } }
       const emit = () => {
         lastDiag = structuredClone(d)
         diagListeners.forEach((l) => l(structuredClone(d)))
@@ -263,7 +263,7 @@ export function createMockBridge(): BridgeApi {
         for (const n of batch) n.state = 'running'
         for (let p = 1; p <= 4 && !diagStopped; p++) {
           await wait(300)
-          for (const n of batch) Object.assign(n, { readyMs: 2000 + n.name.length * 100, probes: p, okProbes: cut.includes(n.name) ? Math.min(p, 1) : p })
+          for (const n of batch) Object.assign(n, { ipv6: n.name === 'www.chess.com' || undefined, readyMs: 2000 + n.name.length * 100, probes: p, okProbes: cut.includes(n.name) ? Math.min(p, 1) : p })
           emit()
         }
         for (const n of batch) {

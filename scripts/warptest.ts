@@ -15,7 +15,7 @@ import { Core } from '../src/main/core'
 import { parseLink } from '../src/main/parser'
 import { DEFAULT_SETTINGS } from '../src/main/store'
 import { parseSniList, SNI_LIST_EVERY_MS, SNI_LIST_MAX, SNI_LIST_URLS, SniList } from '../src/main/snilist'
-import { markFailedSnis, nameCutTunnel, sniFinderNames, SNI_FINDER_POOL, WARP_EARLY_DEATH_MS, cleanMasqueSnis, GOOL_RETRY_MS, markSnis, SNI_CUT_FORGET_MS, isHostName, isWarpConfig, MASQUE_SNIS, WARP_SNI_CANDIDATES, masqueSni, nextMasqueSni, WARP_STALLED, newWarpConfig, newWarpServer, parseWarpLine, parseWarpShareLink, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpMethods, warpReady, warpServerFromLink, warpShareLink } from '../src/main/warp'
+import { orderSniWays, sniVerdict, type SniWay, markFailedSnis, nameCutTunnel, sniFinderNames, SNI_FINDER_POOL, WARP_EARLY_DEATH_MS, cleanMasqueSnis, GOOL_RETRY_MS, markSnis, SNI_CUT_FORGET_MS, isHostName, isWarpConfig, MASQUE_SNIS, WARP_SNI_CANDIDATES, masqueSni, nextMasqueSni, WARP_STALLED, newWarpConfig, newWarpServer, parseWarpLine, parseWarpShareLink, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpMethods, warpReady, warpServerFromLink, warpShareLink } from '../src/main/warp'
 import { warpFullSpeedRegion } from '../src/shared/types'
 
 const root = join(__dirname, '..')
@@ -60,9 +60,16 @@ async function sniListChecks() {
   const hourAgo = Date.now() - 3_600_000
   const run = (state: object, own: string[] = []) => sniFinderNames(state, twelve, own).join()
   check(run({ sniWorking: ['worked.example.com'] }, ['mine.example.com']) === ['mine.example.com', 'worked.example.com', ...MASQUE_SNIS, ...twelve].join(), "the finder takes the user's names, the ones that worked, Bridge's own, then the list")
-  const marks = { sniCut: { 'chatgpt.com': hourAgo }, sniFailed: { 'site0.example.com': hourAgo, 'site1.example.com': Date.now() - SNI_CUT_FORGET_MS - 1 } }
-  check(run(marks) === ['openai.com', 'stackoverflow.com', ...twelve.slice(1)].join(), 'names cut or failed lately are passed over, so the next run gets further')
-  check(run(marks, ['chatgpt.com']).startsWith('chatgpt.com,openai.com'), "the user's own names are tried even so")
+  const marks = { sniCut: { 'chatgpt.com': hourAgo, 'www.chess.com': hourAgo }, sniFailed: { 'site0.example.com': hourAgo, 'site1.example.com': Date.now() - SNI_CUT_FORGET_MS - 1 } }
+  check(run(marks) === [...MASQUE_SNIS, ...twelve.slice(1)].join(), "names cut or failed lately are passed over, so the next run gets further, but Bridge's own are tried every time")
+  check(run({ sniFailed: { 'site5.example.com': hourAgo } }, ['site5.example.com']).startsWith('site5.example.com,www.chess.com'), "and so are the user's own")
+  const tally = (h2: [number, number], v6: [number, number]) => ({ h2: { ok: h2[0], bad: h2[1] }, 'h2-ipv6': { ok: v6[0], bad: v6[1] } })
+  const both = () => ['h2', 'h2-ipv6'] as SniWay[]
+  check(orderSniWays(both(), tally([0, 0], [0, 0])).join() === 'h2,h2-ipv6', 'a name is tried over IPv4 first')
+  check(orderSniWays(both(), tally([0, 1], [0, 0])).join() === 'h2-ipv6,h2', 'once IPv4 failed a name, the next one starts over IPv6')
+  check(orderSniWays(both(), tally([0, 2], [1, 3])).join() === 'h2-ipv6,h2' && orderSniWays(both(), tally([0, 6], [1, 3])).join() === 'h2-ipv6', 'where only IPv6 gets through (Hamrah-e Aval), IPv4 is soon left out')
+  check(orderSniWays(both(), tally([0, 9], [0, 9])).length === 2 && orderSniWays(['h2'], tally([0, 9], [4, 0])).join() === 'h2', 'while neither carries a name, both are still tried')
+  check(sniVerdict([true, true, false, true, true]) === 'works' && sniVerdict([true, true, true, true, false]) === 'cut' && sniVerdict([true, false, false, true]) === 'cut' && sniVerdict([]) === 'cut', 'one lost answer is not a cut; losing the last one, or two, is')
   check(run({ sniFailed: Object.fromEntries(twelve.map((n) => [n, hourAgo])) }) === [...MASQUE_SNIS, ...twelve].join(), 'with hardly any left, the run goes through all of them')
   check(sniFinderNames({}, []).length === new Set([...MASQUE_SNIS, ...SNI_FINDER_POOL]).size, "without any list, Bridge's own pool is used")
   const failed = markFailedSnis({ sniFailed: { 'a.example.com': hourAgo, 'b.example.com': hourAgo } }, ['c.example.com'], ['b.example.com'])
@@ -85,10 +92,12 @@ function deadTunnelChecks() {
       core.markDeadWarpName()
       return masqueSni(inside.readWarpState())
     }
-    check(die('chatgpt.com', 600_000) === 'chatgpt.com', 'one that lasted keeps its name')
-    check(die('chatgpt.com', 20_000) === 'openai.com' && !!inside.readWarpState().sniCut?.['chatgpt.com'], 'one that died within seconds is marked, and the next name is used')
-    check(die('chatgpt.com', 20_000) === 'openai.com', 'the name Bridge already moved to stays')
-    check(die('openai.com', 20_000) === 'stackoverflow.com' && die('stackoverflow.com', 20_000) === 'chatgpt.com' && die('chatgpt.com', 20_000) === 'openai.com', 'with every name cut, it still moves on instead of coming back to the same one')
+    const [first, second] = MASQUE_SNIS
+    check(die(first, 600_000) === first, 'one that lasted keeps its name')
+    check(die(first, 20_000) === second && !!inside.readWarpState().sniCut?.[first], 'one that died within seconds is marked, and the next name is used')
+    check(die(first, 20_000) === second, 'the name Bridge already moved to stays')
+    const moves = [...MASQUE_SNIS.slice(1), ...MASQUE_SNIS.slice(0, 2)]
+    check(moves.slice(1).every((next, i) => die(moves[i], 20_000) === next), 'with every name cut, it still moves on instead of coming back to the same one')
   } finally {
     rmSync(dataDir, { recursive: true, force: true })
   }
@@ -112,22 +121,23 @@ function offline() {
   check(goolH3.includes('--gool --h3') && goolH3.includes('--exit-loc !IR'), `Gool over HTTP/3: ${goolH3}`)
   check(warpArgs('h2', 1234, 'C:\\data\\aether.toml', undefined, false, true).includes('--tls-verify') && !warpArgs('h2', 1234, 'C:\\data\\aether.toml').includes('--tls-verify'), 'only a received config has to verify its gateway')
   check(waitForH3({}) && !waitForH3({ h3MissedAt: Date.now() - 60_000 }), "Auto doesn't wait for HTTP/3 right after a miss")
-  check(['h2', 'h3', 'gool', 'mim-h2', 'h2-ipv6'].every((m) => warpArgs(m as never, 1234, 'C:\\data\\aether.toml').join(' ').includes('--masque-sni chatgpt.com')) && !warpArgs('wireguard', 1234, 'C:\\data\\aether.toml').includes('--masque-sni'), 'MASQUE names chatgpt.com in its ClientHello; WireGuard has none')
+  check(['h2', 'h3', 'gool', 'mim-h2', 'h2-ipv6'].every((m) => warpArgs(m as never, 1234, 'C:\\data\\aether.toml').join(' ').includes(`--masque-sni ${MASQUE_SNIS[0]}`)) && !warpArgs('wireguard', 1234, 'C:\\data\\aether.toml').includes('--masque-sni'), "MASQUE names Bridge's first name in its ClientHello; WireGuard has none")
   check(warpArgs('h2', 1234, 'C:\\data\\aether.toml', undefined, false, false, undefined, 'openai.com').join(' ').includes('--masque-sni openai.com'), 'the server name Bridge moved to is used')
   const handoff = { bin: 'C:\\pt\\psiphon-tunnel-core.exe', region: 'DE' }
   const fullSpeed = warpArgs('h3', 1234, 'C:\\data\\aether.toml', undefined, false, false, undefined, 'chatgpt.com', handoff).join(' ')
   check(fullSpeed.includes('--h3') && fullSpeed.includes('--handshake-via DE --psiphon-bin C:\\pt\\psiphon-tunnel-core.exe') && !fullSpeed.includes('--exit-loc'), 'a full-speed exit makes the HTTP/3 handshake through Psiphon in its country, which Aether also keeps the exit to')
   check(!warpArgs('h2', 1234, 'C:\\data\\aether.toml', undefined, false, false, undefined, 'chatgpt.com', handoff).includes('--handshake-via'), 'only HTTP/3 can move its handshake')
   check(warpFullSpeedRegion('fast:DE') === 'DE' && warpFullSpeedRegion('DE') === undefined && warpFullSpeedRegion('fast:NL') === undefined && warpFullSpeedRegion('') === undefined, 'only Germany is a full-speed exit')
-  check(masqueSni({}) === 'chatgpt.com' && masqueSni({ sni: 'openai.com' }) === 'openai.com' && masqueSni({ sni: 'my-site.example.com' }) === 'my-site.example.com' && masqueSni({ sni: 'not a name' }) === 'chatgpt.com', 'the saved server name is used, a typed one too, when it is a real host name')
-  check(masqueSni({ sniWorking: ['gitlab.com'] }) === 'gitlab.com' && nextMasqueSni('gitlab.com', { sniWorking: ['gitlab.com', 'claude.ai'] }) === 'claude.ai' && nextMasqueSni('claude.ai', { sniWorking: ['gitlab.com', 'claude.ai'] }) === 'chatgpt.com', 'names the network test found working come first, then Bridge\'s own')
+  check(masqueSni({}) === MASQUE_SNIS[0] && masqueSni({ sni: 'openai.com' }) === 'openai.com' && masqueSni({ sni: 'my-site.example.com' }) === 'my-site.example.com' && masqueSni({ sni: 'not a name' }) === MASQUE_SNIS[0], 'the saved server name is used, a typed one too, when it is a real host name')
+  check(masqueSni({ sniWorking: ['gitlab.com'] }) === 'gitlab.com' && nextMasqueSni('gitlab.com', { sniWorking: ['gitlab.com', 'claude.ai'] }) === 'claude.ai' && nextMasqueSni('claude.ai', { sniWorking: ['gitlab.com', 'claude.ai'] }) === MASQUE_SNIS[0], 'names the network test found working come first, then Bridge\'s own')
   check(isHostName('www.canva.com') && !isHostName('chatgpt') && !isHostName('http://chatgpt.com') && WARP_SNI_CANDIDATES[0] === 'www.cloudflare.com', 'host names are checked; the test starts with Aether\'s default to show whether it is blocked')
-  check(nextMasqueSni('chatgpt.com') === 'openai.com' && nextMasqueSni(MASQUE_SNIS[MASQUE_SNIS.length - 1]) === MASQUE_SNIS[0], 'the names are tried in turn, then from the start')
+  const [one, two, three] = MASQUE_SNIS
+  check(nextMasqueSni(one) === two && nextMasqueSni(MASQUE_SNIS[MASQUE_SNIS.length - 1]) === MASQUE_SNIS[0], 'the names are tried in turn, then from the start')
   const hourAgo = Date.now() - 3_600_000
-  check(nextMasqueSni('chatgpt.com', { sniCut: { 'openai.com': hourAgo } }) === 'stackoverflow.com', 'a name the firewall cut lately is passed over')
-  check(nextMasqueSni('chatgpt.com', { sniCut: { 'openai.com': Date.now() - SNI_CUT_FORGET_MS - 1000 } }) === 'openai.com', 'and gets its turn again after a while')
-  check(nextMasqueSni('chatgpt.com', { sniCut: { 'openai.com': hourAgo, 'stackoverflow.com': hourAgo } }) === 'openai.com', 'with every other name cut, the next one is still tried')
-  check(cleanMasqueSnis({ sniCut: { 'chatgpt.com': hourAgo } }).join() === 'openai.com,stackoverflow.com', 'the clean names leave out the cut ones')
+  check(nextMasqueSni(one, { sniCut: { [two]: hourAgo } }) === three, 'a name the firewall cut lately is passed over')
+  check(nextMasqueSni(one, { sniCut: { [two]: Date.now() - SNI_CUT_FORGET_MS - 1000 } }) === two, 'and gets its turn again after a while')
+  check(nextMasqueSni(one, { sniCut: Object.fromEntries(MASQUE_SNIS.slice(1).map((n) => [n, hourAgo])) }) === two, 'with every other name cut, the next one is still tried')
+  check(cleanMasqueSnis({ sniCut: { [one]: hourAgo } }).join() === MASQUE_SNIS.slice(1).join(), 'the clean names leave out the cut ones')
   const marks = markSnis({ sniCut: { 'openai.com': hourAgo, 'old.example': Date.now() - SNI_CUT_FORGET_MS - 1 } }, ['chatgpt.com'], ['openai.com'])
   check(!!marks?.['chatgpt.com'] && !marks['openai.com'] && !marks['old.example'], 'a test marks the names it saw cut, clears the ones that carried traffic and forgets old marks')
   check(WARP_STALLED.test('[h2] keepalive ping failed: broken pipe') && WARP_STALLED.test('[h2] data-plane validation timed out; edge accepts control but drops traffic') && !WARP_STALLED.test('[+] socks5 server listening on 127.0.0.1:1234'), 'a tunnel losing its traffic is spotted in the log')

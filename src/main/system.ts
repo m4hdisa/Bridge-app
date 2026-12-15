@@ -110,11 +110,15 @@ if ($s.ProxyServer -eq '127.0.0.1:${port}') {
  * address on a network that has none.
  */
 export function hasInternetIpv6(realAdapter?: string, interfaces: ReturnType<typeof networkInterfaces> = networkInterfaces()): boolean {
-  return Object.entries(interfaces).some(
-    ([name, addresses]) =>
-      (realAdapter ? name === realAdapter : name !== 'Bridge') &&
-      (addresses || []).some((a) => a.family === 'IPv6' && !a.internal && /^[23]/.test(a.address) && !/^(2001:0:|2002:)/i.test(a.address))
-  )
+  return !!internetIpv6(realAdapter, interfaces)
+}
+
+/** That address itself (see hasInternetIpv6), if there is one. */
+export function internetIpv6(realAdapter?: string, interfaces: ReturnType<typeof networkInterfaces> = networkInterfaces()): string | undefined {
+  return Object.entries(interfaces)
+    .filter(([name]) => (realAdapter ? name === realAdapter : name !== 'Bridge'))
+    .flatMap(([, addresses]) => addresses ?? [])
+    .find((a) => a.family === 'IPv6' && !a.internal && /^[23]/.test(a.address) && !/^(2001:0:|2002:)/i.test(a.address))?.address
 }
 
 export interface NetworkInfo {

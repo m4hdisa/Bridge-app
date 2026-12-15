@@ -12,8 +12,8 @@ import { networkInterfaces } from 'node:os'
 import { DnsRelay } from './dnsrelay'
 import { DOH_SERVERS, pickDirectDns, ServerResolver } from './resolve'
 import { buildXrayConfig, needsRelay, xrayServer, xrayWithServerIp, type XrayOutbound } from './xray'
-import { cleanMasqueSnis, fastestTry, fastWay, markSnis, sniRecentlyCut, SNI_RESERVE, SNI_SEARCH_EVERY_MS, GOOL_RETRY_MS, isHostName, isWarp, masqueSni, masqueSniOrder, SPEED_FIND_AGAIN, SPEED_FIND_HOLD_MS, SPEED_FIND_MEASURE, speedFindTries, SNI_FINDER_ENOUGH, SNI_FINDER_NAME_MS, SNI_FINDER_PARALLEL, SNI_FINDER_MS, sniFinderNames, markFailedSnis, nameCutTunnel, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, type WarpHandoff, warpRegisterArgs, warpShareLink, type WarpState } from './warp'
-import { clearSystemProxy, flushDns, freePort, hasInternetIpv6, networkInfo, setHostRoutes, setSystemProxy } from './system'
+import { cleanMasqueSnis, fastestTry, fastWay, markSnis, sniRecentlyCut, SNI_RESERVE, SNI_SEARCH_EVERY_MS, GOOL_RETRY_MS, isHostName, isWarp, masqueSni, masqueSniOrder, SPEED_FIND_AGAIN, SPEED_FIND_HOLD_MS, SPEED_FIND_MEASURE, speedFindTries, SNI_FINDER_ENOUGH, SNI_FINDER_NAME_MS, SNI_FINDER_PARALLEL, SNI_FINDER_MS, sniFinderNames, markFailedSnis, nameCutTunnel, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_ADDRESS6, MASQUE_SNIS, orderSniWays, sniVerdict, type SniTally, type SniWay, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, type WarpHandoff, warpRegisterArgs, warpShareLink, type WarpState } from './warp'
+import { clearSystemProxy, flushDns, freePort, hasInternetIpv6, internetIpv6, networkInfo, setHostRoutes, setSystemProxy } from './system'
 import { handoffCandidates } from './handoff'
 import { findPathMtu, MTU_TARGETS } from './mtu'
 import { FirefoxVpn, isFirefox } from './firefox'
@@ -1556,14 +1556,17 @@ export class Core extends EventEmitter {
 
   /**
    * The network test, on the real network (Bridge must be disconnected): the internet itself, a
-   * WARP address, UDP (HTTP/3), then a real WARP tunnel over HTTP/2 with each server name, kept
+   * WARP address, UDP (HTTP/3), then a real WARP tunnel over HTTP/2 (over IPv4, and over IPv6 where
+   * the network has it, since the firewall treats them apart) with each server name, kept
    * busy for half a minute, since the firewall lets a tunnel with a name it has learned connect and
    * cuts it seconds later. The best name that works becomes the one Free WARP uses, unless the user
    * picked one that still works. With `only`, tests just those names.
    *
    * With `find` it is the SNI finder: a quick TLS check of the online list plus `only` (the
    * user's own names), and a real tunnel for each name that passes, as soon as it passes (see
-   * sniFinderNames). The clean names are kept even when the user stops it halfway.
+   * sniFinderNames). The user's names and Bridge's own get a tunnel whatever the TLS check says: it
+   * asks a single WARP address, and Aether knows many more. The clean names are kept even when the
+   * user stops it halfway.
    */
   async diagnoseWarp(only: string[] | undefined, onUpdate: (d: WarpDiagnosis) => void, find = false, background = false): Promise<WarpDiagnosis> {
     // While connected it still tests your own network: aether.exe is kept out of the VPN, and
@@ -1584,10 +1587,15 @@ export class Core extends EventEmitter {
     this.diagnosisStopped = false
     this.diagnosisState = this.status.state
     const local = connected ? this.directSource : undefined
+    const local6 = internetIpv6(connected ? this.realAdapter : undefined)
+    const ways: SniWay[] = local6 ? ['h2', 'h2-ipv6'] : ['h2']
+    const tally: SniTally = { h2: { ok: 0, bad: 0 }, 'h2-ipv6': { ok: 0, bad: 0 } }
+    /** The ways the TLS check left for a name, when it left only some. */
+    const passedWays = new Map<string, SniWay[]>()
     const d: WarpDiagnosis = {
       running: true,
       startedAt: Date.now(),
-      checks: find ? [{ id: 'internet', state: 'waiting' }] : only?.length ? [] : (['internet', 'address', 'udp'] as const).map((id) => ({ id, state: 'waiting' })),
+      checks: find ? (['internet', 'udp'] as const).map((id) => ({ id, state: 'waiting' })) : only?.length ? [] : (['internet', 'address', 'udp'] as const).map((id) => ({ id, state: 'waiting' })),
       names: find ? [] : names.map((name) => ({ name, state: 'waiting' })),
       current: masqueSni(this.readWarpState()),
       ...(find ? { finder: { total: names.length, checked: 0, passed: 0 } } : {}),
@@ -1651,6 +1659,7 @@ export class Core extends EventEmitter {
         (find
           ? `SNI finder${background ? ' (in the background)' : ''}: ${names.length} server names`
           : `Free WARP network test: ${only?.length ? names.join(', ') : `internet, WARP address, UDP and ${names.length} server names`}`) +
+          (local6 ? ', over IPv4 and IPv6' : ', over IPv4 (this network has no IPv6)') +
           (connected ? ' (while connected; the tests go past the VPN, on your own network)' : '')
       )
       mkdirSync(this.warpDir, { recursive: true })
@@ -1660,7 +1669,13 @@ export class Core extends EventEmitter {
       // While connected, the internet check is the one the connection itself makes, past the VPN.
       const api = this.api
       await check('internet', async () => (connected && api ? ((h) => (h.ok ? h.latency : undefined))(await this.probeDirect(api)) : directPing(8000)))
-      await check('address', () => tcpPing(WARP_TEST_ADDRESS, 443, 5000, local))
+      await check('address', async () => {
+        const v4 = await tcpPing(WARP_TEST_ADDRESS, 443, 5000, local).catch(() => undefined)
+        if (v4 !== undefined || !local6) return v4
+        const v6 = await tcpPing(WARP_TEST_ADDRESS6, 443, 5000, connected ? local6 : undefined)
+        d.checks.find((c) => c.id === 'address')!.ipv6 = true
+        return v6
+      })
       if (d.checks.find((c) => c.id === 'internet')?.state === 'fail') throw new Error("Your own internet doesn't work right now, so WARP can't be tested")
       // HTTP/3 alongside the names: it only needs UDP to get through.
       const udp = check('udp', async () => {
@@ -1678,13 +1693,22 @@ export class Core extends EventEmitter {
         const one = async () => {
           while (i < names.length && !this.diagnosisHalted && !enough() && !timeUp()) {
             const name = names[i++]
-            const ms = await tlsScreen(WARP_TEST_ADDRESS, 443, name, SNI_SCREEN_MS, local)
+            const always = own.includes(name) || MASQUE_SNIS.includes(name)
+            if (always) d.names.push({ name, state: 'waiting' })
+            // Over IPv6 any certificate will do: the list only has names Cloudflare serves.
+            const [v4, v6] = await Promise.all([
+              tlsScreen(WARP_TEST_ADDRESS, 443, name, SNI_SCREEN_MS, local),
+              local6 ? tlsScreen(WARP_TEST_ADDRESS6, 443, name, SNI_SCREEN_MS, connected ? local6 : undefined, true) : undefined
+            ])
             d.finder!.checked++
-            if (ms !== undefined) {
+            if (v4 !== undefined || v6 !== undefined) {
               d.finder!.passed++
-              d.names.push({ name, state: 'waiting' })
+              if (!always) {
+                passedWays.set(name, [...(v4 !== undefined ? (['h2'] as const) : []), ...(v6 !== undefined ? (['h2-ipv6'] as const) : [])])
+                d.names.push({ name, state: 'waiting' })
+              }
               // A check cut short by Stop has no verdict.
-            } else if (!this.diagnosisHalted) unanswered.push(name)
+            } else if (!this.diagnosisHalted && !always) unanswered.push(name)
             emit()
           }
         }
@@ -1705,7 +1729,7 @@ export class Core extends EventEmitter {
           const n = d.names[next++]
           n.state = 'running'
           emit()
-          await this.testWarpName(n, emit, find ? SNI_FINDER_NAME_MS : WARP_TEST_NAME_MS)
+          await this.testWarpName(n, emit, find ? SNI_FINDER_NAME_MS : WARP_TEST_NAME_MS, passedWays.get(n.name) ?? ways, tally)
           emit()
         }
       }
@@ -1715,9 +1739,9 @@ export class Core extends EventEmitter {
       if (enough() || timeUp()) d.names = d.names.filter((n) => n.state !== 'waiting')
       if (this.diagnosisHalted) throw new Cancelled()
       save()
-      const show = (n: WarpNameResult) => `${n.name} ${n.state}${n.state === 'cut' && n.cutAfterS !== undefined ? ` after ${n.cutAfterS} s` : ''}`
+      const show = (n: WarpNameResult) => `${n.name} ${n.state}${n.ipv6 ? ' over IPv6' : ''}${n.state === 'cut' && n.cutAfterS !== undefined ? ` after ${n.cutAfterS} s` : ''}`
       this.log(
-        `${find ? `SNI finder: ${d.finder!.passed} of ${names.length} passed the TLS check` : `Free WARP network test: ${d.checks.map((c) => `${c.id} ${c.state}`).join(', ')}`}${d.checks.length || find ? '; ' : ''}${d.names.map(show).join(', ')}. Server name now: ${d.current}`
+        `${find ? `SNI finder: ${d.finder!.passed} of ${names.length} passed the TLS check` : `Free WARP network test: ${d.checks.map((c) => `${c.id} ${c.state}`).join(', ')}`}${d.checks.length || find ? '; ' : ''}${d.names.map(show).join(', ')}${find ? `; HTTP/3 ${d.checks.find((c) => c.id === 'udp')?.state}` : ''}. Server name now: ${d.current}`
       )
     } catch (e) {
       d.error = e instanceof Cancelled ? 'Stopped' : e instanceof Error ? e.message : String(e)
@@ -1735,11 +1759,35 @@ export class Core extends EventEmitter {
     return this.lastDiagnosis!
   }
 
+  /** One name, each way in turn until one carries it; otherwise what the way that got furthest did. */
+  private async testWarpName(n: WarpNameResult, emit: () => void, connectMs: number, ways: SniWay[], tally: SniTally): Promise<void> {
+    const left = new Set(ways)
+    let best: WarpNameResult | undefined
+    while (left.size && !this.diagnosisHalted) {
+      // Asked again for each way: other names may have shown meanwhile which one gets through.
+      const way = orderSniWays([...left], tally)[0]
+      left.delete(way)
+      const r: WarpNameResult = { name: n.name, state: 'running', ipv6: way === 'h2-ipv6' || undefined }
+      const show = () => {
+        Object.assign(n, { readyMs: undefined, probes: undefined, okProbes: undefined, cutAfterS: undefined, ...r })
+        emit()
+      }
+      show()
+      await this.testWarpNameOver(way, r, show, connectMs)
+      if (this.diagnosisHalted) break
+      tally[way][r.state === 'works' ? 'ok' : 'bad']++
+      if (!best || r.state === 'works' || (r.state === 'cut' && best.state === 'no-tunnel')) best = r
+      if (r.state === 'works') break
+      for (const w of left) if (!orderSniWays(ways, tally).includes(w)) left.delete(w)
+    }
+    Object.assign(n, { readyMs: undefined, probes: undefined, okProbes: undefined, cutAfterS: undefined, ipv6: undefined }, this.diagnosisHalted && best?.state !== 'works' ? { state: 'waiting' } : best)
+  }
+
   /** One name in a real tunnel: connects, then sends a small request every few seconds for half a minute. */
-  private async testWarpName(n: WarpNameResult, emit: () => void, connectMs = WARP_TEST_NAME_MS): Promise<void> {
+  private async testWarpNameOver(way: SniWay, n: WarpNameResult, emit: () => void, connectMs: number): Promise<void> {
     let w: WarpWinner
     try {
-      w = await this.launchWarp('h2', await freePort(), { fresh: true, timeoutMs: connectMs, sni: n.name })
+      w = await this.launchWarp(way, await freePort(), { fresh: true, timeoutMs: connectMs, sni: n.name })
     } catch {
       n.state = this.diagnosisHalted ? 'waiting' : 'no-tunnel'
       return
@@ -1749,11 +1797,13 @@ export class Core extends EventEmitter {
       n.probes = 0
       n.okProbes = 0
       let lastOkAt: number | undefined
+      const answers: boolean[] = []
       const t0 = Date.now()
       while (Date.now() - t0 < WARP_TEST_PROBE_MS && !this.diagnosisHalted) {
         const at = Date.now()
         const ok = (await quickPing(w.port, 5000)) !== undefined
         n.probes++
+        answers.push(ok)
         if (ok) {
           n.okProbes++
           lastOkAt = Date.now() - t0
@@ -1763,7 +1813,7 @@ export class Core extends EventEmitter {
       }
       // Stopped halfway: no verdict on a name that hasn't had its half minute.
       if (this.diagnosisHalted) return void (n.state = 'waiting')
-      n.state =n.okProbes === n.probes && n.probes > 0 ? 'works' : 'cut'
+      n.state = sniVerdict(answers)
       if (n.state === 'cut') n.cutAfterS = Math.round((lastOkAt ?? 0) / 1000)
     } finally {
       this.warpChildren.delete(w.child)

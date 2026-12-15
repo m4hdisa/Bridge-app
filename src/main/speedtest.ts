@@ -414,9 +414,10 @@ export function tcpPing(host: string, port: number, deadlineMs = 5000, localAddr
 /**
  * A TLS handshake with `servername` at `host`: the ms it took when the certificate that came back
  * is for that name (so the address serves the site, and the firewall let the name through), or
- * undefined when the handshake was reset, timed out, or got some other site's certificate.
+ * undefined when the handshake was reset, timed out, or got some other site's certificate. With
+ * `anyCert` the certificate doesn't matter, only that the firewall let the handshake finish.
  */
-export function tlsScreen(host: string, port: number, servername: string, deadlineMs = 5000, localAddress?: string): Promise<number | undefined> {
+export function tlsScreen(host: string, port: number, servername: string, deadlineMs = 5000, localAddress?: string, anyCert = false): Promise<number | undefined> {
   return new Promise((resolve) => {
     const t0 = performance.now()
     // From a given adapter, TLS runs over a connection opened there.
@@ -430,7 +431,7 @@ export function tlsScreen(host: string, port: number, servername: string, deadli
     const timer = setTimeout(() => done(), deadlineMs)
     s.once('secureConnect', () => {
       const cert = s.getPeerCertificate()
-      done(cert && checkServerIdentity(servername, cert) === undefined ? Math.round(performance.now() - t0) : undefined)
+      done(anyCert || (cert && checkServerIdentity(servername, cert) === undefined) ? Math.round(performance.now() - t0) : undefined)
     })
     s.once('error', () => done())
   })

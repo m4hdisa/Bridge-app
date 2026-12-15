@@ -165,9 +165,11 @@ export function warpLabel(method: WarpMethod): string {
  * within seconds. It behaves like a short allow-list, not a block-list: on TCI (2026-12-07) only
  * chatgpt.com, openai.com and stackoverflow.com carried traffic; registry.npmjs.org, gitlab.com,
  * www.canva.com, www.notion.so, www.upwork.com and www.digitalocean.com were cut within 20 s, and
- * claude.ai mostly. When the firewall learns the one in use, Bridge moves on to the next (see nextMasqueSni).
+ * claude.ai mostly. A week later www.chess.com, nodejs.org, www.riotgames.com and www.hubspot.com
+ * did too, and www.chess.com over IPv6 on Hamrah-e Aval. When the firewall learns the one in use,
+ * Bridge moves on to the next (see nextMasqueSni). The same names are always first in Bridge-sni.
  */
-export const MASQUE_SNIS = ['chatgpt.com', 'openai.com', 'stackoverflow.com']
+export const MASQUE_SNIS = ['www.chess.com', 'chatgpt.com', 'stackoverflow.com', 'www.riotgames.com', 'nodejs.org', 'www.hubspot.com', 'openai.com']
 
 /**
  * What the network test tries: Aether's default first, to show whether this network blocks it,
@@ -180,12 +182,8 @@ export const WARP_SNI_CANDIDATES = [
   ...MASQUE_SNIS,
   'claude.ai',
   'www.perplexity.ai',
-  'medium.com',
   'www.coursera.org',
-  'www.indeed.com',
   'hcaptcha.com',
-  'www.zendesk.com',
-  'www.fiverr.com',
   'unpkg.com',
   // Two Iranian sites on Cloudflare (see IRANIAN_SNIS), so the test shows whether home-grown names fare better.
   'torob.com',
@@ -279,6 +277,32 @@ export const WARP_TEST_PROBE_EVERY_MS = 5_000
 /** Names tested at once: about three minutes for the whole list. */
 export const WARP_TEST_PARALLEL = 4
 
+/** WARP's own gateway over IPv6: Hamrah-e Aval blocks the IPv4 ones and lets this through (2026-12-15). */
+export const WARP_TEST_ADDRESS6 = '2606:4700:103::1'
+
+/** How a server name is tried: MASQUE over HTTP/2, over IPv4 or IPv6. The firewall treats them apart. */
+export type SniWay = 'h2' | 'h2-ipv6'
+/** How many names each way carried and failed so far in a test. */
+export type SniTally = Record<SniWay, { ok: number; bad: number }>
+/** A way that failed this many names, and carried none, is dropped once the other one carries some. */
+const SNI_WAY_GIVE_UP = 6
+
+/** The ways to try the next name, the one that does best on this network first. */
+export function orderSniWays(ways: SniWay[], tally: SniTally): SniWay[] {
+  const works = ways.some((w) => tally[w].ok > 0)
+  return ways
+    .filter((w) => !works || tally[w].ok > 0 || tally[w].bad < SNI_WAY_GIVE_UP)
+    .sort((a, b) => Number(tally[b].ok > 0) - Number(tally[a].ok > 0) || tally[a].bad - tally[b].bad)
+}
+
+/**
+ * What the requests through a name's tunnel say. The firewall's cut is for good, so the last one
+ * has to be answered; a single one lost on the way (common on mobile internet) doesn't count.
+ */
+export function sniVerdict(answers: boolean[]): 'works' | 'cut' {
+  return answers[answers.length - 1] && answers.filter((ok) => !ok).length <= 1 ? 'works' : 'cut'
+}
+
 /** A plain host name such as chatgpt.com: what the user may type as a server name. */
 export function isHostName(name: string): boolean {
   return /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(name)
@@ -344,14 +368,16 @@ export function markFailedSnis(state: WarpState, failed: string[], works: string
 }
 
 /**
- * What an SNI finder run goes through, in order: the user's own names (always), the names that
- * worked before and Bridge's own, then `list`. The ones cut or failed lately are passed over, so
- * each run gets further down the list, unless hardly any would be left.
+ * What an SNI finder run goes through, in order: the user's own names, the names that worked
+ * before and Bridge's own, then `list`. Of the rest, the ones cut or failed lately are passed
+ * over, so each run gets further down the list, unless hardly any would be left; the user's and
+ * Bridge's own are tried every time.
  */
 export function sniFinderNames(state: WarpState, list: string[], own: string[] = [], now = Date.now()): string[] {
   const all = dedupe([...masqueSniOrder(state), ...(list.length ? list : SNI_FINDER_POOL)])
-  const fresh = all.filter((n) => !sniRecentlyCut(state, n, now) && !sniRecentlyFailed(state, n, now))
-  return dedupe([...own, ...(fresh.length < SNI_FINDER_MIN ? all : fresh)])
+  const rest = all.filter((n) => !MASQUE_SNIS.includes(n))
+  const fresh = new Set(rest.filter((n) => !sniRecentlyCut(state, n, now) && !sniRecentlyFailed(state, n, now)))
+  return dedupe([...own, ...(fresh.size < SNI_FINDER_MIN ? all : all.filter((n) => fresh.has(n) || MASQUE_SNIS.includes(n)))])
 }
 
 /**
