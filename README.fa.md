@@ -58,6 +58,9 @@ Bridge یک **فیلترشکن و VPN رایگان و متن‌باز** است �
 | فقط وصل شوید، بدون هیچ تنظیمی | **WARP رایگان** (Cloudflare) | رایگان، بدون حساب |
 | از کشور دیگری خارج شوید تا سایت‌هایی که ایران را تحریم کرده‌اند باز شوند | **WARP رایگان + Psiphon**: ۱۲ کشور | رایگان، بدون حساب |
 | یک راه رایگان دیگر، وقتی WARP بسته است | **Firefox VPN**: پراکسی‌های موزیلا در ۳۳ کشور | حساب رایگان موزیلا |
+| راه‌های رایگان بیشتر، یا راهی که بستنش سخت‌تر است | **Opera**، **VeePN**، **Tor** | رایگان، بدون حساب |
+| یک تونل را داخل تونل دیگر پنهان کنید | **تونل ترکیبی**: مثلاً WARP داخل Opera، یا Tor داخل WARP | رایگان |
+| بفهمید روی اینترنت شما کدام راه بهتر است | **تست کامل**: همه‌ی راه‌ها را باز می‌کند و سایت‌های فیلترشده، سرعت، تماس و قطعی را می‌سنجد | رایگان |
 | از سرورهایی که دارید استفاده کنید | **کانفیگ‌های خودتان**: VLESS، VMess، Trojan، Shadowsocks، Hysteria2، TUIC | سرور خودتان |
 | فقط بعضی برنامه‌ها (مرورگر، تلگرام) از VPN رد شوند | حالت **برنامه‌محور** | رایگان |
 
@@ -260,6 +263,8 @@ npm run selftest
 - [sing-box](https://github.com/SagerNet/sing-box)، مجوز GPL-3.0-or-later. کد منبع: https://github.com/SagerNet/sing-box
 - [Xray-core](https://github.com/XTLS/Xray-core)، مجوز MPL-2.0. کد منبع: https://github.com/XTLS/Xray-core
 - [Aether](https://github.com/CluvexStudio/Aether) ساخته‌ی CluvexStudio ([تلگرام](https://t.me/CluvexStudio))، مجوز AGPL-3.0، برای سرور رایگان WARP، همراه با [Psiphon](https://github.com/Psiphon-Labs/psiphon-tunnel-core) (مجوز GPL-3.0) از همان Release خود Aether برای WARP + Psiphon. Bridge فایل‌های رسمی `aether.exe` و `psiphon-tunnel-core.exe` را بدون تغییر و به‌عنوان برنامه‌ی جدا اجرا می‌کند. کد منبع: https://github.com/CluvexStudio/Aether
+- [Tor](https://www.torproject.org/) و [lyrebird](https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird) ساخته‌ی پروژه‌ی Tor (مجوزهای BSD، در `resources/tor/licenses`): بسته‌ی رسمی Tor Expert Bundle، بدون تغییر و چک‌شده با هش SHA-256 ثابت، که به‌عنوان برنامه‌ی جدا اجرا می‌شود. Tor علامت تجاری The Tor Project است که در Bridge نقشی ندارد و آن را تأیید نکرده است.
+- [opera-proxy](https://github.com/Snawoot/opera-proxy) (MIT)، که `bridge-free.exe` خود Bridge (کد منبع در `native/free`) روش ورود Opera را از روی آن دنبال می‌کند، و [VPeeN](https://github.com/SirBNL/VPeeN) (MIT) به همین شکل برای VeePN. Bridge هیچ ارتباطی با Opera یا VeePN ندارد.
 - [Arman VPN](https://github.com/armanlife/arman-vpn-client) ساخته‌ی armanlife، مجوز GPL-3.0، برای Firefox VPN. Bridge فایل `arman-vpn-core.exe` آن را با نام `bridge-fox.exe` (فقط تغییر نام، بدون تغییر دیگر) همراه دارد و به‌عنوان برنامه‌ی جدا اجرا می‌کند. کد منبع: https://github.com/armanlife/arman-vpn-client
 - [rule-setهای ایران برای sing-box](https://github.com/Chocolate4U/Iran-sing-box-rules) ساخته‌ی Chocolate4U.
 - [Telegram Animated Emojis](https://github.com/Tarikul-Islam-Anik/Telegram-Animated-Emojis) ساخته‌ی Tarikul Islam Anik، برای ایموجی‌های متحرک برنامه (طرح ایموجی‌ها مال تلگرام است).

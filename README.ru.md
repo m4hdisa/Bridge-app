@@ -93,7 +93,7 @@ npm run dist
 
 Установщик содержит [sing-box](https://github.com/SagerNet/sing-box) (GPL-3.0), [Xray-core](https://github.com/XTLS/Xray-core) (MPL-2.0), [Aether](https://github.com/CluvexStudio/Aether) (AGPL-3.0) с [Psiphon](https://github.com/Psiphon-Labs/psiphon-tunnel-core) (GPL-3.0) и ядро [Arman VPN](https://github.com/armanlife/arman-vpn-client) (GPL-3.0) для Firefox VPN. Все они запускаются без изменений, отдельными программами. Полный список и лицензии — в [английской версии](README.md#third-party-software).
 
-Bridge не связан с Cloudflare, Psiphon Inc. или Mozilla. Firefox и логотип Firefox — товарные знаки Mozilla Foundation; Bridge не создан и не одобрен Mozilla.
+Для сети Tor установщик содержит официальный Tor Expert Bundle (лицензии BSD) проекта Tor, тоже без изменений. Bridge не связан с Cloudflare, Psiphon Inc., Mozilla, Opera, VeePN или The Tor Project. Firefox и логотип Firefox — товарные знаки Mozilla Foundation; Bridge не создан и не одобрен Mozilla.
 
 ## Лицензия
 

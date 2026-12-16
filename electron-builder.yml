@@ -26,6 +26,10 @@ extraResources:
     to: perapp
   - from: resources/hello
     to: hello
+  - from: resources/free
+    to: free
+  - from: resources/tor
+    to: tor
   - from: resources/icon.png
     to: icon.png
   # The copy of m4hdisa/Bridge-sni's list for the first run (see src/main/snilist.ts).

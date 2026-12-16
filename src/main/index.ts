@@ -14,6 +14,8 @@ import { clearSystemProxy, flushDns, isAdmin, listProcesses, relaunchAsAdmin, st
 import { checkForUpdate, downloadInstaller, runInstaller } from './updater'
 import { isWarp, isWarpConfig, newWarpConfig, newWarpServer } from './warp'
 import { isFirefox, newFirefoxServer } from './firefox'
+import { isWay, newWayServer } from './ways'
+import { canNest, FREE_KINDS, hopsKey, type FreeKind, type Hop } from '../shared/ways'
 import { normalizeSite } from '../shared/sites'
 import { AUTO_SERVER, PSIPHON_REGIONS, usesTun } from '../shared/types'
 import type { AppRule, AppState, CoreStatus, Engine, ImportResult, LogLine, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, Subscription, UpdateStatus, WarpOptions } from '../shared/types'
@@ -25,6 +27,8 @@ const dataDir = app.getPath('userData')
 const store = new Store(join(dataDir, 'state.json'))
 const perAppHelper = join(resourcesDir, 'perapp', 'bridge-perapp.exe')
 const helloHelper = join(resourcesDir, 'hello', 'bridge-hello.exe')
+const freeHelper = join(resourcesDir, 'free', 'bridge-free.exe')
+const torExe = join(resourcesDir, 'tor', 'tor.exe')
 const core = new Core({
   singBox: join(resourcesDir, 'core', 'sing-box.exe'),
   xray: join(resourcesDir, 'xray', 'xray.exe'),
@@ -33,6 +37,8 @@ const core = new Core({
   perApp: perAppHelper,
   fox: join(resourcesDir, 'fox', 'bridge-fox.exe'),
   hello: helloHelper,
+  free: freeHelper,
+  tor: torExe,
   rulesDir: join(resourcesDir, 'rules'),
   dataDir: join(dataDir, 'core')
 })
@@ -63,7 +69,8 @@ function pushState(): void {
 
 /** Tests these servers' latency, saves the results, and shows them as pinging meanwhile. */
 async function ping(targets: ServerProfile[]): Promise<void> {
-  const ids = targets.filter((s) => !isWarp(s) && !isFirefox(s)).map((s) => s.id)
+  targets = targets.filter((s) => !isWarp(s) && !isFirefox(s) && !isWay(s))
+  const ids = targets.map((s) => s.id)
   for (const id of ids) pinging.add(id)
   pushState()
   try {
@@ -76,6 +83,11 @@ async function ping(targets: ServerProfile[]): Promise<void> {
     pushState()
   }
 }
+
+// Connected through Tor: the Tor Project can be asked for fresh bridges now, also where it is blocked.
+core.on('status', (s: CoreStatus) => {
+  if (s.state === 'running' && s.proxyPort && s.hops?.some((h) => h.kind === 'tor')) void core.free.refreshBridges(fetcherVia(s.proxyPort))
+})
 
 // Look up the VPN's exit location once per connection (keyed by its start time).
 let exitLookedUpFor: number | undefined
@@ -466,6 +478,8 @@ function lowestLatency(servers: ServerProfile[], exclude?: string): ServerProfil
   return servers.filter((s) => s.id !== exclude && s.latency !== undefined && s.latency >= 0).sort((a, b) => a.latency! - b.latency!)[0]
 }
 
+/** The ways in that come with Bridge, which have no address to ping and are never Auto's choice. */
+const isBuiltIn = (s: ServerProfile) => isWarp(s) || isFirefox(s) || isWay(s)
 const ownServers = () => store.state.servers.filter((s) => !s.publicConfig)
 const publicServers = () => store.state.servers.filter((s) => s.publicConfig)
 
@@ -474,7 +488,7 @@ const publicServers = () => store.state.servers.filter((s) => s.publicConfig)
  * own: traffic must never move from a server they chose to one nobody knows, without them asking.
  */
 function bestServer(exclude?: string): ServerProfile | undefined {
-  const own = ownServers().filter((s) => !isWarp(s) && !isFirefox(s))
+  const own = ownServers().filter((s) => !isBuiltIn(s))
   return lowestLatency(own.length ? own : publicServers(), exclude)
 }
 
@@ -512,7 +526,7 @@ function recoverTunnel(name: string): void {
   warpRecoveries++
   warpRecoveredAt = Date.now()
   core.log(`${name} stopped carrying traffic, so Bridge connects it again${warpRecoveries > 1 ? ` (try ${warpRecoveries})` : ''}`, 'warn')
-  core.markDeadWarpName()
+  if (core.status.warp) core.markDeadWarpName()
   void connect()
     .catch((e) => core.log(`${name}: connecting again failed: ${e instanceof Error ? e.message : e}`, 'error'))
     .finally(() => {
@@ -537,7 +551,7 @@ function watchHealth(s: CoreStatus): void {
   if (!(store.state.settings.autoServer || onPublic)) {
     // Connecting again can't help when the computer's own internet is down too.
     // Not while Free WARP moves to another tunnel in place, or opens one: that is the fix already under way.
-    if ((s.warp || s.firefoxPsiphon) && s.health?.internet?.ok !== false && !core.warpSwapping && !core.warpRescuing) recoverTunnel(s.warp ? 'Free WARP' : 'Firefox VPN')
+    if ((s.warp || s.firefoxPsiphon || s.hops) && s.health?.internet?.ok !== false && !core.warpSwapping && !core.warpRescuing) recoverTunnel(s.warp ? 'Free WARP' : (s.hops && store.state.servers.find((x) => x.id === s.serverId)?.name) || 'Firefox VPN')
     return
   }
   failingOver = true
@@ -568,7 +582,8 @@ function watchHealth(s: CoreStatus): void {
 // user's own servers: the one with the best ping, or else the first one.
 // A public config never gets to see the account being created.
 core.hasFirefox = () => store.state.servers.some(isFirefox)
-core.warpHelper = () => lowestLatency(ownServers()) ?? ownServers().find((s) => !isWarp(s) && !isFirefox(s))
+core.warpHelper = () => lowestLatency(ownServers()) ?? ownServers().find((s) => !isBuiltIn(s))
+core.findServer = (id) => store.state.servers.find((s) => s.id === id)
 // A saved WARP config's gateway stopped answering and the scan found another: keep the new one.
 core.onWarpPeer = (id, peer, method) => {
   const server = store.state.servers.find((s) => s.id === id)
@@ -657,7 +672,7 @@ function switchableServers(currentId: string): ServerProfile[] {
   // The ones that answered their last test first (fastest first), then untested, then failed ones.
   const rank = (s: ServerProfile) => (s.latency === undefined ? 1e7 : s.latency < 0 ? 2e7 : s.latency)
   return store.state.servers
-    .filter((s) => s.id !== currentId && !isWarp(s) && !isFirefox(s) && (s.engine !== 'xray' || !!s.xray))
+    .filter((s) => s.id !== currentId && !isBuiltIn(s) && (s.engine !== 'xray' || !!s.xray))
     .sort((a, b) => rank(a) - rank(b))
     .slice(0, MAX_ALTERNATES)
 }
@@ -812,6 +827,100 @@ handle('setFirefoxPsiphon', async (choice: string) => {
   const server = store.state.servers.find((s) => s.id === store.state.selectedServerId)
   if (server && isFirefox(server)) await reconnectIfRunning()
 })
+
+// ---------- Opera, VeePN, Tor and the combined tunnel (see ways.ts) ----------
+
+/** Puts this way in use: its server entry is made the first time, and changed after that. */
+async function selectWay(hops: Hop[]): Promise<void> {
+  const same = (s: ServerProfile) => !!s.way && s.way.hops.length === hops.length && (hops.length > 1 || s.way.hops[0].kind === hops[0].kind)
+  const before = store.state.servers.find(same)
+  const unchanged = !!before && before.id === store.state.selectedServerId && !store.state.settings.autoServer && hopsKey(before.way!.hops) === hopsKey(hops)
+  store.update((s) => {
+    let server = s.servers.find(same)
+    if (server) server.way = { hops }
+    else s.servers.unshift((server = newWayServer(randomUUID(), hops)))
+    s.selectedServerId = server.id
+    s.settings.autoServer = false
+  })
+  pushState()
+  if (!unchanged) await reconnectIfRunning()
+}
+
+/** A hop from the window, with nothing in it that Bridge doesn't know. */
+function cleanHop(h: Hop): Hop {
+  const location = /^[A-Za-z0-9_-]{1,32}$/.test(String(h?.location ?? '')) ? String(h.location) : undefined
+  return { kind: h?.kind, location, serverId: h?.kind === 'server' ? String(h.serverId ?? '') : undefined }
+}
+
+handle('useFreeWay', (kind: FreeKind, location?: string) => {
+  if (!FREE_KINDS.includes(kind)) throw new Error('Unknown network')
+  return selectWay([cleanHop({ kind, location })])
+})
+handle('useCombined', (hops: Hop[]) => {
+  const clean = (Array.isArray(hops) ? hops : []).map(cleanHop)
+  if (clean.length !== 2 || !canNest(clean[0], clean[1])) throw new Error('These two can not run one inside the other')
+  return selectWay(clean)
+})
+handle('freePlaces', (kind: 'opera' | 'veepn') => (kind === 'opera' || kind === 'veepn' ? core.free.findPlaces(kind) : []))
+handle('getTorBridges', () => ({ own: core.free.ownBridges }))
+handle('setTorBridges', (text: string) => ({ own: core.free.setOwnBridges(String(text ?? '')) }))
+handle('testTorBridges', async () => {
+  const answered = await core.free.testBridges()
+  return { own: core.free.ownBridges, answered }
+})
+
+const MAX_TESTED_SERVERS = 60
+
+/** What the full test tries: every free way, the combined tunnels worth it, and the user's own servers. Never a public config. */
+async function waysToTest(): Promise<{ hops: Hop[]; name?: string }[]> {
+  const one = (kind: Hop['kind']): { hops: Hop[] } => ({ hops: [{ kind }] })
+  const two = (outer: Hop['kind'], inner: Hop['kind']): { hops: Hop[] } => ({ hops: [{ kind: outer }, { kind: inner }] })
+  const firefox = store.state.servers.some(isFirefox) && (await core.firefox.info().then((i) => i.accounts.some((a) => a.status === 'ready' || a.active), () => false))
+  const own = ownServers()
+    .filter((s) => !isBuiltIn(s))
+    .slice(0, MAX_TESTED_SERVERS)
+  return [
+    one('warp'),
+    two('warp', 'opera'),
+    two('warp', 'psiphon'),
+    one('opera'),
+    two('opera', 'warp'),
+    ...(firefox ? [one('firefox'), two('firefox', 'warp')] : []),
+    one('veepn'),
+    one('tor'),
+    two('tor', 'warp'),
+    ...own.map((s) => ({ hops: [{ kind: 'server' as const, serverId: s.id }], name: s.name }))
+  ]
+}
+
+handle('getWayTest', () => core.waysTested)
+handle('stopWayTest', () => core.stopWayTest())
+handle('testWays', async () => {
+  const test = await core.testWays(await waysToTest(), (t) => send('wayTest', t))
+  const best = test.best === undefined ? undefined : test.tries[test.best]
+  // Not when Bridge was told to connect meanwhile: that choice stays.
+  if (best && core.status.state === 'stopped') await useHops(best.hops)
+  return test
+})
+
+/** Selects a way the test found, whichever entry it belongs to. */
+async function useHops(hops: Hop[]): Promise<void> {
+  const [first] = hops
+  if (hops.length === 1 && (first.kind === 'warp' || first.kind === 'firefox' || first.kind === 'server')) {
+    store.update((s) => {
+      let server = s.servers.find((x) => (first.kind === 'server' ? x.id === first.serverId : first.kind === 'warp' ? isWarp(x) && !isWarpConfig(x) : isFirefox(x)))
+      if (!server && first.kind === 'warp') s.servers.unshift((server = newWarpServer()))
+      if (!server) return
+      // What was tested is WARP alone.
+      if (first.kind === 'warp') s.settings.warpPsiphon = ''
+      s.selectedServerId = server.id
+      s.settings.autoServer = false
+    })
+    return pushState()
+  }
+  await selectWay(hops)
+}
+
 handle('findWarpConfigs', async () => {
   const found = await core.findWarpConfigs()
   // Exits outside Iran first, since those open the sites that refuse Iranian users. Then the
@@ -1053,7 +1162,7 @@ app.whenReady().then(async () => {
   // If a previous run crashed while connected, undo what it left behind: its engines (a sing-box
   // left in a TUN mode would keep slowing every app), the system proxy setting, and fake IPs in
   // Windows' DNS cache.
-  const engines = [join(resourcesDir, 'core', 'sing-box.exe'), join(resourcesDir, 'xray', 'xray.exe'), join(resourcesDir, 'aether', 'aether.exe'), join(resourcesDir, 'aether', 'pt', 'psiphon-tunnel-core.exe'), perAppHelper, helloHelper]
+  const engines = [join(resourcesDir, 'core', 'sing-box.exe'), join(resourcesDir, 'xray', 'xray.exe'), join(resourcesDir, 'aether', 'aether.exe'), join(resourcesDir, 'aether', 'pt', 'psiphon-tunnel-core.exe'), perAppHelper, helloHelper, freeHelper, torExe, join(resourcesDir, 'tor', 'lyrebird.exe')]
   const leftover = await stopLeftoverEngines(engines).catch(() => 0)
   if (leftover) core.log(`Stopped ${leftover} engine program(s) a previous run of Bridge left running`, 'warn')
   await clearSystemProxy(store.state.settings.mixedPort).catch(() => undefined)
@@ -1085,6 +1194,9 @@ app.on('before-quit', (e) => {
   if (core.status.state !== 'stopped') {
     e.preventDefault()
     void core.stop().finally(() => app.quit())
+  } else if (core.testsWays) {
+    e.preventDefault()
+    void core.endWayTest().finally(() => app.quit())
   }
 })
 

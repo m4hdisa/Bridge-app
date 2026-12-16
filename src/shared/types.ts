@@ -1,6 +1,7 @@
 // Types shared by the main process (Node) and the renderer (UI).
+import type { FreeKind, Hop, WayTest } from './ways'
 
-export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp' | 'firefox'
+export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp' | 'firefox' | 'opera' | 'veepn' | 'tor' | 'chain'
 
 /** A sing-box outbound object, without its `tag` (the tag is assigned when the config is built). */
 export type Outbound = Record<string, unknown> & { type: Protocol }
@@ -33,6 +34,8 @@ export interface ServerProfile {
   publicConfig?: { downMbps?: number; exit?: string }
   /** Set on the Firefox VPN server (Mozilla's free proxies through Arman VPN's core); `outbound` is only a placeholder. `location` is a country code, missing for the recommended one. `psiphon`: Psiphon runs inside it, leaving from that country ('auto': any). */
   firefox?: { location?: string; psiphon?: string }
+  /** Set on Opera, VeePN and Tor (one hop) and on the combined tunnel (two: the outer one first); `outbound` is only a placeholder. */
+  way?: { hops: Hop[] }
 }
 
 /** A Mozilla account signed in to Firefox VPN, with what is left of its monthly data. */
@@ -447,6 +450,22 @@ export interface CoreStatus {
   warpFirefox?: WarpFirefox
   /** On Firefox VPN with Psiphon chosen inside it: whether it runs, or didn't connect and Firefox VPN is used alone. */
   firefoxPsiphon?: 'on' | 'failed'
+  /** On Opera, VeePN, Tor or the combined tunnel: the tunnels it goes through, the outer one first. */
+  hops?: Hop[]
+}
+
+/** Opera's or VeePN's locations, as the network named them last. */
+export interface WayPlace {
+  code: string
+  country?: string
+  name: string
+}
+
+export interface TorBridges {
+  /** The user's own, one line each. */
+  own: string[]
+  /** The ones that answered the last test. */
+  answered?: { line: string; ms: number }[]
 }
 
 export interface ExitLocation {
@@ -610,6 +629,21 @@ export interface BridgeApi {
   setFirefoxLocation(code: string): Promise<void>
   /** Psiphon inside Firefox VPN: '' is off, 'auto' any country, or a country code. Reconnects if it is in use. */
   setFirefoxPsiphon(choice: string): Promise<void>
+  /** Adds Opera, VeePN or Tor (once) and selects it. Location: '' lets the network pick. Reconnects if it is in use. */
+  useFreeWay(kind: FreeKind, location?: string): Promise<void>
+  /** Sets the combined tunnel (the outer hop first) and selects it. */
+  useCombined(hops: Hop[]): Promise<void>
+  /** Opera's and VeePN's locations. Asks the network when none are known yet. */
+  freePlaces(kind: 'opera' | 'veepn'): Promise<WayPlace[]>
+  getTorBridges(): Promise<TorBridges>
+  setTorBridges(text: string): Promise<TorBridges>
+  /** Each bridge's real handshake, fastest first. */
+  testTorBridges(): Promise<TorBridges>
+  /** The full test: opens every way in with real traffic (while disconnected) and selects the best. Progress arrives through onWayTest. */
+  testWays(): Promise<WayTest>
+  stopWayTest(): Promise<void>
+  getWayTest(): Promise<WayTest | undefined>
+  onWayTest(cb: (t: WayTest) => void): () => void
   /** Makes a share link for a WARP server or config, with a new WARP account made just for it. */
   shareWarp(id: string): Promise<string>
   /** Puts the user's own WARP+ key on the Free WARP account. */

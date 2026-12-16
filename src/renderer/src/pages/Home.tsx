@@ -16,6 +16,8 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Emoji } from '@/components/Emoji'
+import { HopsLabel, PathDiagram, WayIcon } from '@/components/Ways'
+import type { Hop } from '../../../shared/ways'
 
 const MODES: {
   id: ConnectionMode
@@ -49,10 +51,29 @@ const MODES: {
   }
 ]
 
+/** Steps that have a sentence of their own. */
+const SAID_WHOLE = { 'Connecting WARP through Firefox VPN': 1, 'Connecting Psiphon through Firefox VPN': 1 }
+
+/** The tunnels traffic is in, outer first, when there is more than one. */
+function tunnelsOf(status: CoreStatus): Hop[] | undefined {
+  if (status.hops) return status.hops.length > 1 ? status.hops : undefined
+  if (status.warpFirefox === 'all') return [{ kind: 'firefox' }, { kind: 'warp' }]
+  if (status.firefoxPsiphon === 'on') return [{ kind: 'firefox' }, { kind: 'psiphon' }]
+  return undefined
+}
+
 /** A connecting step from the core (English, sometimes with a number or a method name in it), translated. */
 function progressText(text: string): string {
   const trying = text.match(/^Finding a way through your network \(trying (\d+) at once\)$/)
   if (trying) return t('Finding a way through your network (trying {n} at once)', { n: trying[1] })
+  const tor = text.match(/^Connecting to Tor \((\d+)%\)$/)
+  if (tor) return t('Connecting to Tor ({n}%)', { n: tor[1] })
+  const signIn = text.match(/^Signing in to (.+) through Tor$/)
+  if (signIn) return t('Signing in to {name} through Tor', { name: signIn[1] })
+  const inside = text.match(/^Connecting (.+) through ([^ ]+(?: VPN)?)$/)
+  if (inside && !(text in SAID_WHOLE)) return t('Connecting {inner} through {outer}', { inner: inside[1], outer: inside[2] })
+  const to = text.match(/^Connecting to (Opera|VeePN|Tor|WARP)$/)
+  if (to) return t('Connecting to {name}', { name: to[1] })
   const method = text.match(/^Connecting with (.+)$/)
   if (method) return t('Connecting with {method}', { method: t(method[1]) })
   const via = text.match(/^Starting Psiphon in ([A-Z]{2}) for the handshake \(up to three minutes\)$/)
@@ -135,7 +156,7 @@ export function Home({ state, status, stats, run, go }: PageProps) {
                     )}
                   </div>
                 </div>
-                {running && <ConnectionPanel status={status} viaWarp={viaWarp} warpCode={warpLocation(state.settings.warpPsiphon)} down={stats?.downSpeed} up={stats?.upSpeed} />}
+                {running && <ConnectionPanel status={status} servers={state.servers} viaWarp={viaWarp} warpCode={warpLocation(state.settings.warpPsiphon)} down={stats?.downSpeed} up={stats?.upSpeed} />}
               </div>
             </div>
 
@@ -245,8 +266,9 @@ export function Home({ state, status, stats, run, go }: PageProps) {
 }
 
 /** Where traffic exits and how fast it moves, as one panel under the connect button. */
-function ConnectionPanel({ status, viaWarp, warpCode, down, up }: { status: CoreStatus; viaWarp: boolean; warpCode?: string; down?: number; up?: number }) {
+function ConnectionPanel({ status, servers, viaWarp, warpCode, down, up }: { status: CoreStatus; servers: ServerProfile[]; viaWarp: boolean; warpCode?: string; down?: number; up?: number }) {
   const exit = status.exit
+  const tunnels = tunnelsOf(status)
   return (
     <div className="bg-card/60 w-full max-w-xs overflow-hidden rounded-xl border text-start text-sm shadow-[inset_0_1px_0_oklch(1_0_0/4%)]">
       <div className="flex min-w-0 items-center gap-2.5 px-3.5 py-2.5">
@@ -269,6 +291,7 @@ function ConnectionPanel({ status, viaWarp, warpCode, down, up }: { status: Core
           </>
         )}
       </div>
+      {tunnels && <PathDiagram compact hops={tunnels} servers={servers} state="on" exit={exit?.countryCode} className="border-t px-2 py-3" />}
       {(status.warpFirefox || status.firefoxPsiphon) && <FirefoxLine use={status.warpFirefox ?? 'all'} psiphon={status.firefoxPsiphon} />}
       <div className="grid grid-cols-2 border-t">
         <div className="flex items-center gap-2 px-3.5 py-2.5">
@@ -474,8 +497,8 @@ function ServerPicker({
     )
   }
   const isWarp = (s: ServerProfile) => s.engine === 'aether'
-  // Free WARP and Firefox VPN: no ping to show, a Free badge instead.
-  const isFree = (s: ServerProfile) => isWarp(s) || !!s.firefox
+  // Free WARP, Firefox VPN, Opera, VeePN, Tor and the combined tunnel: no ping to show, a Free badge instead.
+  const isFree = (s: ServerProfile) => isWarp(s) || !!s.firefox || !!s.way
   const groups = [
     { label: t('Free'), items: servers.filter(isFree) },
     ...subscriptions.map((s) => ({
@@ -519,7 +542,8 @@ function ServerPicker({
                 <span className="flex min-w-0 items-center gap-2">
                   {isWarp(s) && <CloudflareMark />}
                   {s.firefox && <Emoji name="fox" className="size-4" />}
-                  <span className="truncate">{s.name}</span>
+                  {s.way && <WayIcon kind={s.way.hops[0].kind} small />}
+                  {s.way && s.way.hops.length > 1 ? <HopsLabel hops={s.way.hops} servers={servers} /> : <span className="truncate">{s.name}</span>}
                   {isFree(s) ? (
                     <Badge variant="success">{t('Free')}</Badge>
                   ) : (

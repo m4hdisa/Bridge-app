@@ -266,13 +266,28 @@ export class FirefoxVpn {
     await this.api('DELETE', `/api/accounts/${encodeURIComponent(id)}`)
   }
 
+  /** Sends everything the core dials through the local SOCKS proxy on `port` (another tunnel), or straight out again without one. */
+  private async setThrough(port: number | undefined): Promise<void> {
+    type Network = { upstream_proxy_enabled?: boolean; upstream_proxy_type?: string; upstream_proxy?: string }
+    const { config } = await this.api<{ config?: Json & { network?: Network } }>('GET', '/api/settings')
+    const n = config?.network
+    if (!config || !n) {
+      if (port) throw new Error('This Firefox VPN core can not run inside another tunnel')
+      return
+    }
+    const address = port ? `127.0.0.1:${port}` : ''
+    if (!!n.upstream_proxy_enabled === !!port && (!port || n.upstream_proxy === address)) return
+    await this.api('PUT', '/api/settings', { config: { ...config, network: { ...n, upstream_proxy_enabled: !!port, upstream_proxy: address } } })
+  }
+
   /**
    * Turns the proxy on (in `country`, or the recommended one) and returns its local SOCKS port once
    * a request gets through it; `ping` makes that request.
    */
-  async connect(country: string | undefined, ping: (port: number) => Promise<boolean>, cancelled: () => boolean, timeoutMs = FIREFOX_CONNECT_MS): Promise<number> {
+  async connect(country: string | undefined, ping: (port: number) => Promise<boolean>, cancelled: () => boolean, timeoutMs = FIREFOX_CONNECT_MS, through?: number): Promise<number> {
     const { accounts } = await this.info()
     if (!accounts.some((a) => a.status === 'ready' || a.active)) throw new Error(FIREFOX_SIGN_IN)
+    await this.setThrough(through)
     await this.api('POST', '/api/location', { country: country ?? '' })
     if (cancelled()) throw new Error('Cancelled')
     await this.api('POST', '/api/power', { on: true })

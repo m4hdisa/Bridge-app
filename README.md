@@ -44,6 +44,9 @@ It is built and tested against Iran's filtering, and the interface is in **Engli
 | Just get online, no setup | **Free WARP** (Cloudflare) | Free, no account |
 | Leave from another country, so sites that block your country open | **Free WARP + Psiphon**: 12 countries | Free, no account |
 | Another free way in when WARP is blocked | **Firefox VPN**: Mozilla's proxies in 33 countries | Free Mozilla account |
+| More free ways, or the hardest one to block | **Opera**, **VeePN**, **Tor** | Free, no account |
+| Hide one tunnel inside another | **Combined tunnel**: for example WARP inside Opera, or Tor inside WARP | Free |
+| Find out what works best on your internet | **Full test**: opens every way, checks blocked sites, speed, calls and cuts | Free |
 | Use servers you already have | **Your own configs**: VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC | Your server |
 | Send only some apps (a browser, Telegram) through the VPN | **Per-App** mode | Free |
 
@@ -246,6 +249,8 @@ The installer bundles these programs. They are downloaded at build time, checked
 - [sing-box](https://github.com/SagerNet/sing-box), GPL-3.0-or-later. Source: https://github.com/SagerNet/sing-box
 - [Xray-core](https://github.com/XTLS/Xray-core), MPL-2.0. Source: https://github.com/XTLS/Xray-core
 - [Aether](https://github.com/CluvexStudio/Aether) by CluvexStudio ([Telegram](https://t.me/CluvexStudio)), AGPL-3.0, for the free WARP server, with [Psiphon](https://github.com/Psiphon-Labs/psiphon-tunnel-core) (GPL-3.0) from the same Aether release for WARP + Psiphon. Bridge runs the official `aether.exe` and `psiphon-tunnel-core.exe` unmodified, as a separate program. Source: https://github.com/CluvexStudio/Aether
+- [Tor](https://www.torproject.org/) and [lyrebird](https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird) by the Tor Project (BSD licenses, in `resources/tor/licenses`): the official Tor Expert Bundle, unmodified and checked against a pinned SHA-256 hash, run as a separate program. Tor is a trademark of The Tor Project, which has no part in Bridge and does not endorse it.
+- [opera-proxy](https://github.com/Snawoot/opera-proxy) (MIT), whose description of Opera's sign-in Bridge's own `bridge-free.exe` (source in `native/free`) follows, and [VPeeN](https://github.com/SirBNL/VPeeN) (MIT), the same for VeePN. Bridge is not affiliated with Opera or VeePN.
 - [Arman VPN](https://github.com/armanlife/arman-vpn-client) by armanlife, GPL-3.0, for Firefox VPN. Bridge ships its `arman-vpn-core.exe` as `bridge-fox.exe` (renamed, otherwise unmodified) and runs it as a separate program. Source: https://github.com/armanlife/arman-vpn-client
 - [Iran sing-box rule-sets](https://github.com/Chocolate4U/Iran-sing-box-rules) by Chocolate4U.
 - [Telegram Animated Emojis](https://github.com/Tarikul-Islam-Anik/Telegram-Animated-Emojis) by Tarikul Islam Anik, the animated emoji in the app (the emoji artwork is Telegram's).

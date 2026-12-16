@@ -1,6 +1,7 @@
 // Fake backend so the UI can run in a normal browser (npm run dev:ui).
 // Nothing here touches the network or the system.
 import type { AppState, BridgeApi, FirefoxInfo, CoreStatus, LogLine, SpeedTestStatus, TrafficStats, UpdateStatus, WarpDiagnosis, WarpFastWay, WarpNameResult, WarpSpeedFind } from '../../shared/types'
+import { bestWay, WAY_NAMES, type Hop, type WayKind, type WayTest, type WayTry } from '../../shared/ways'
 
 type Listener<T> = (v: T) => void
 
@@ -64,6 +65,10 @@ export function createMockBridge(): BridgeApi {
   const warpSpeedListeners = new Set<Listener<WarpSpeedFind>>()
   let lastSpeed: WarpSpeedFind | undefined
   let warpFast: WarpFastWay | undefined
+  const wayListeners = new Set<Listener<WayTest>>()
+  let wayTest: WayTest | undefined
+  let wayStopped = false
+  let torBridges: string[] = []
   const firefox: FirefoxInfo = {
     installed: true,
     accounts: [],
@@ -126,6 +131,17 @@ export function createMockBridge(): BridgeApi {
     return () => set.delete(cb)
   }
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  /** One entry per network, and one for the combined tunnel, like the real app. */
+  const selectWay = (hops: Hop[]) => {
+    const kind = hops.length > 1 ? 'chain' : (hops[0].kind as 'opera' | 'veepn' | 'tor')
+    const name = kind === 'chain' ? 'Combined tunnel' : WAY_NAMES[kind]
+    let s = state.servers.find((x) => x.protocol === kind)
+    if (!s) state.servers.unshift((s = { id: kind, name, protocol: kind, server: name, port: 0, link: `bridge://${kind}`, outbound: { type: kind } }))
+    s.way = { hops }
+    state.selectedServerId = s.id
+    state.settings.autoServer = false
+    emitState()
+  }
 
   return {
     getState: async () => structuredClone(state),
@@ -339,6 +355,74 @@ export function createMockBridge(): BridgeApi {
     },
     onWarpDiagnosis: sub(diagListeners),
     onFirefoxInfo: () => () => undefined,
+    useFreeWay: async (kind, location) => selectWay([{ kind, location: location || undefined }]),
+    useCombined: async (hops) => selectWay(hops),
+    freePlaces: async (kind) => {
+      await wait(400)
+      return kind === 'opera'
+        ? [{ code: 'EU', name: 'Europe' }, { code: 'AM', name: 'Americas' }, { code: 'AS', name: 'Asia' }]
+        : [
+            { code: 'fr-prs', country: 'FR', name: 'Paris' },
+            { code: 'nl', country: 'NL', name: 'Amsterdam' },
+            { code: 'sg', country: 'SG', name: 'Singapore' },
+            { code: 'gb-lnd', country: 'GB', name: 'London' },
+            { code: 'us-va', country: 'US', name: 'Virginia' },
+            { code: 'us-or', country: 'US', name: 'Oregon' }
+          ]
+    },
+    getTorBridges: async () => ({ own: torBridges }),
+    setTorBridges: async (text) => ({ own: (torBridges = text.split('\n').map((l) => l.trim()).filter(Boolean)) }),
+    testTorBridges: async () => {
+      await wait(1500)
+      return { own: torBridges, answered: [{ line: 'obfs4 192.0.2.4:443 AAAA', ms: 180 }, { line: 'webtunnel 192.0.2.9:443 BBBB', ms: 420 }] }
+    },
+    // The pretend network: VeePN is blocked, Tor gets cut, WARP inside Opera is best.
+    testWays: async () => {
+      wayStopped = false
+      const way = (...kinds: WayKind[]): WayTry => ({ hops: kinds.map((kind) => ({ kind })), state: 'waiting' })
+      const tries: WayTry[] = [
+        way('warp'), way('warp', 'opera'), way('warp', 'psiphon'), way('opera'), way('opera', 'warp'), way('veepn'), way('tor'), way('tor', 'warp'),
+        ...state.servers.filter((s) => !s.way && !s.firefox && s.engine !== 'aether').map((s): WayTry => ({ hops: [{ kind: 'server', serverId: s.id }], name: s.name, state: (s.latency ?? -1) < 0 ? 'fail' : 'waiting', error: (s.latency ?? -1) < 0 ? 'did not answer' : undefined }))
+      ]
+      const test: WayTest = { running: true, startedAt: Date.now(), tries }
+      const emit = () => ((wayTest = structuredClone(test)), wayListeners.forEach((l) => l(structuredClone(test))))
+      const sites = (bad: number): WayTry['sites'] => ['YouTube', 'Telegram', 'Instagram', 'ChatGPT', 'Discord'].map((name, i) => ({ name, state: i === 3 && bad ? 'refused' : 'ok' }))
+      emit()
+      for (const [i, x] of tries.entries()) {
+        if (wayStopped) break
+        if (x.state !== 'waiting') continue
+        x.state = 'connecting'
+        emit()
+        await wait(500)
+        const kind = x.hops[x.hops.length - 1].kind
+        if (kind === 'veepn') Object.assign(x, { state: 'fail', error: 'no server answered' })
+        else {
+          Object.assign(x, { state: 'measuring', readyMs: 1500, pingMs: 60 + i * 34, sites: sites(+(i === 0)), udp: kind !== 'opera' && kind !== 'tor', exit: i === 0 ? 'IR' : 'NL' })
+          emit()
+          await wait(400)
+          Object.assign(x, { mbps: Math.round(900 / (1 + i)) / 10 + (i === 4 ? 45 : 0), upMbps: Math.round(300 / (1 + i)) / 10, state: 'holding' })
+          emit()
+          await wait(400)
+          Object.assign(x, { probes: 22, lost: i === 2 ? 2 : 0, jitterMs: 12, state: kind === 'tor' ? 'cut' : 'ok' })
+        }
+        emit()
+      }
+      if (!wayStopped) {
+        test.best = bestWay(tries)
+        test.step = 'confirm'
+        emit()
+        await wait(1200)
+        test.confirmed = true
+      }
+      Object.assign(test, { running: false, step: undefined, finishedAt: Date.now() })
+      emit()
+      const best = test.best === undefined ? undefined : tries[test.best]
+      if (best && best.hops.length > 1) selectWay(best.hops)
+      return structuredClone(test)
+    },
+    stopWayTest: async () => void (wayStopped = true),
+    getWayTest: async () => wayTest,
+    onWayTest: sub(wayListeners),
     // The pretend network: UDP is blocked, the split ClientHello is a little faster, openai.com gets cut.
     findWarpSpeed: async () => {
       diagStopped = false
@@ -514,6 +598,7 @@ export function createMockBridge(): BridgeApi {
         // Through Firefox VPN: localStorage "bridge.mockFirefox" = all shows it with all the traffic inside.
         warpFirefox: state.servers.find((s) => s.id === state.selectedServerId)?.engine === 'aether' && state.settings.warpPsiphon === 'firefox' ? (localStorage.getItem('bridge.mockFirefox') === 'all' ? 'all' : 'start') : undefined,
         firefoxPsiphon: state.servers.find((s) => s.id === state.selectedServerId)?.firefox?.psiphon ? (localStorage.getItem('bridge.mockFirefox') === 'failed' ? 'failed' : 'on') : undefined,
+        hops: state.servers.find((s) => s.id === state.selectedServerId)?.way?.hops,
         otherTunnels: ['EZConnect (Wintun Userspace Tunnel)'],
         health: { server: { ok: true, latency: 412, checkedAt: now }, internet: { ok: true, latency: 96, checkedAt: now } }
       })

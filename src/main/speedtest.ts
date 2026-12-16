@@ -463,6 +463,12 @@ export async function quickDown(port: number, bytes: number, deadlineMs: number)
   return down && Math.round(down * 10) / 10
 }
 
+/** The upload speed alone, like quickDown. */
+export async function quickUp(port: number): Promise<number | undefined> {
+  const up = await withDeadline(quickPost(port), QUICK_UP_MS + 3000).catch(() => undefined)
+  return up && Math.round(up * 10) / 10
+}
+
 /**
  * The country traffic leaves from, asked over HTTPS with the certificate checked. Undefined when
  * neither source answers, so also when the server tampers with HTTPS or doesn't really carry traffic.
@@ -476,7 +482,9 @@ export async function quickExit(port: number): Promise<string | undefined> {
   }
   const trace = () => ask('www.cloudflare.com', '/cdn-cgi/trace', (b) => b.match(/^loc=(\w+)/m)?.[1])
   const country = () => ask('api.country.is', '/', (b) => b.match(/"country"\s*:\s*"(\w+)"/)?.[1])
-  return (await withDeadline(trace()).catch(() => undefined)) ?? (await withDeadline(country()).catch(() => undefined))
+  // For Tor, whose exits Cloudflare calls "T1" and the second one often refuses.
+  const who = () => ask('ipwho.is', '/', (b) => b.match(/"country_code"\s*:\s*"(\w+)"/)?.[1])
+  return (await withDeadline(trace()).catch(() => undefined)) ?? (await withDeadline(country()).catch(() => undefined)) ?? (await withDeadline(who()).catch(() => undefined))
 }
 
 /** A server that accepts the local connection and then says nothing must not hold up the test. */

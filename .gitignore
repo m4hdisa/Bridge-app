@@ -7,6 +7,8 @@ resources/aether/
 resources/rules/
 resources/perapp/
 resources/hello/
+resources/free/
+resources/tor/
 resources/fox/
 *.log
 *.tsbuildinfo

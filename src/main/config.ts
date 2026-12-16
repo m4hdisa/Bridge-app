@@ -328,12 +328,16 @@ function serverOutbounds(server: ServerProfile, alternates: ServerProfile[] = []
 }
 
 /** A plain local SOCKS proxy into one server, nothing else: used to create the WARP account through it. */
-export function buildHelperConfig(server: ServerProfile, port: number, clashApi: ClashApi): Json {
+export function buildHelperConfig(server: ServerProfile, port: number, clashApi: ClashApi, through?: number): Json {
   return {
     log: { level: 'warn', timestamp: true },
     dns: { servers: [{ type: 'local', tag: 'dns-local' }] },
     inbounds: [{ type: 'socks', tag: 'helper-in', listen: '127.0.0.1', listen_port: port }],
-    outbounds: [{ ...normalizeOutbound(server.outbound), tag: 'proxy' }],
+    // `through`: the local SOCKS port of another tunnel that carries this one.
+    outbounds: [
+      { ...normalizeOutbound(server.outbound), tag: 'proxy', ...(through ? { detour: 'outer' } : {}) },
+      ...(through ? [{ type: 'socks', tag: 'outer', server: '127.0.0.1', server_port: through, version: '5' }] : [])
+    ],
     route: { final: 'proxy', default_domain_resolver: 'dns-local', auto_detect_interface: true },
     experimental: { clash_api: { external_controller: `127.0.0.1:${clashApi.port}`, secret: clashApi.secret } }
   }

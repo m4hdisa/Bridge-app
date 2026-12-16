@@ -7,6 +7,7 @@ import { errorMessage, speed } from './format'
 import { cn } from '@/lib/utils'
 import { isRtl, setLanguage, t } from './i18n'
 import { BridgeLogo, Flag, StatusDot, WarpMark, warpLocation, type Tone } from '@/components/common'
+import { hopName } from '@/components/Ways'
 import { Toaster } from '@/components/ui/misc'
 import { TelegramInvite } from '@/components/TelegramInvite'
 import { Button } from '@/components/ui/button'
@@ -293,7 +294,7 @@ export function App() {
                     ) : (
                       status.exit && <Flag code={status.exit.countryCode} className="h-3 w-4" />
                     ))}
-                  <span className="truncate">{server ? server.name : t('No server selected')}</span>
+                  <span className="truncate">{server ? (server.way ? server.way.hops.map((h) => hopName(h, state.servers)).join(' + ') : server.name) : t('No server selected')}</span>
                 </div>
                 {status.state === 'running' && (
                   <div className="tabular mt-1.5 grid grid-cols-2 gap-2 border-t pt-2 text-xs">

@@ -1,12 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { Check, ChevronDown, ChevronRight, ClipboardPaste, Cloud, Copy, Ellipsis, FileText, Globe, KeyRound, Link2, LoaderCircle, Plus, RefreshCw, Repeat, Share2, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, ClipboardPaste, Copy, Ellipsis, FileText, KeyRound, Link2, LoaderCircle, Plus, RefreshCw, Repeat, Share2, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
 import { PSIPHON_REGIONS, WARP_FIREFOX, WARP_FULL_SPEED, WARP_FULL_SPEED_REGIONS, WARP_METHODS, warpFullSpeedRegion, type AppState, type FirefoxAccount, type FirefoxInfo, type FirefoxSignIn, type ImportResult, type ServerProfile, type Subscription } from '../../../shared/types'
 import { api, type PageProps } from '../App'
 import { ago, bytes } from '../format'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
-import { CloudflareMark, countryName, EmptyState, FASTEST, Flag, FOX, LatencyPill, PageHeader, RoundFlag, warpLocation, warpUsesPsiphon } from '@/components/common'
+import { FREE_KINDS } from '../../../shared/ways'
+import { CloudflareMark, countryName, FASTEST, Flag, FOX, LatencyPill, PageHeader, RoundFlag, warpLocation, warpUsesPsiphon } from '@/components/common'
+import { CombinedCard, FreeRow, PlaceSelect, useOpen, WayIcon, WayRow, type Place } from '@/components/Ways'
+import { FullTestCard } from '@/components/WayTest'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -59,29 +62,6 @@ const foldTitle = 'flex cursor-pointer items-center gap-2 select-none'
 const foldedCard = 'py-3'
 const foldedHeader = 'grid-rows-1 items-center *:data-[slot=card-action]:row-span-1 *:data-[slot=card-action]:self-center'
 
-/** A free way in that isn't on the page: what it is, and a button that adds it. */
-function FreeOption({ icon, title, description, onAdd }: { icon: ReactNode; title: string; description: string; onAdd: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onAdd}
-      className="group hover:border-brand/40 hover:bg-primary/5 flex flex-col gap-2 rounded-lg border border-dashed p-3 text-start transition-colors active:scale-[0.99]"
-    >
-      <span className="flex items-center justify-between gap-2">
-        <span className="bg-muted grid size-10 shrink-0 place-items-center rounded-md">{icon}</span>
-        <span className="text-muted-foreground group-hover:text-foreground flex shrink-0 items-center gap-1 text-xs font-medium">
-          <Plus className="size-3.5" />
-          {t('Add')}
-        </span>
-      </span>
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-sm font-medium">{title}</span>
-        <span className="text-muted-foreground text-xs">{description}</span>
-      </span>
-    </button>
-  )
-}
-
 /** Lowest ping first, then the ones not tested yet, then the ones that didn't answer; otherwise as they came. */
 export function byPing<T extends { latency?: number; pingMs?: number }>(list: T[]): T[] {
   const rank = (x: T) => {
@@ -97,7 +77,6 @@ export function Servers({ state, status, run }: PageProps) {
   const [subOpen, setSubOpen] = useState(false)
   const [publicOpen, setPublicOpen] = useState(false)
   const [manualFolded, foldManual] = useFolded('manual')
-  const [freeFolded, foldFree] = useFolded('free')
 
   const test = async (key: string, ids?: string[]) => {
     setTesting(key)
@@ -107,11 +86,13 @@ export function Servers({ state, status, run }: PageProps) {
   const warp = state.servers.find((s) => s.engine === 'aether' && !s.warp?.peer)
   const warpConfigs = state.servers.filter((s) => s.engine === 'aether' && !!s.warp?.peer)
   const firefox = state.servers.find((s) => s.firefox)
-  const manual = byPing(state.servers.filter((s) => !s.subscriptionId && s.engine !== 'aether' && !s.firefox))
-  const empty = !state.servers.length && !state.subscriptions.length
-  const addWarp = () => run(() => api.addWarpServer(), () => t('Free WARP server selected'))
-  const hasPublic = state.subscriptions.some((s) => s.public)
-  const addFirefox = () => run(() => api.addFirefoxServer())
+  const combined = state.servers.find((s) => s.way?.hops.length === 2)
+  const manual = byPing(state.servers.filter((s) => !s.subscriptionId && s.engine !== 'aether' && !s.firefox && !s.way))
+  const publicSub = state.subscriptions.find((s) => s.public)
+  const ownSubs = state.subscriptions.filter((s) => !s.public)
+  // With Auto on the highlighted server is only the one Auto uses now; the built-in ways are never Auto's.
+  const pickedId = state.settings.autoServer ? undefined : state.selectedServerId
+  const connected = status.state !== 'stopped'
 
   return (
     <>
@@ -120,7 +101,7 @@ export function Servers({ state, status, run }: PageProps) {
         description={
           state.settings.autoServer
             ? t('Auto is on: Bridge uses the server with the best ping (highlighted). Picking a server here turns Auto off.')
-            : t('Subscriptions and configs. The highlighted server is the one Bridge connects to.')
+            : t('Pick how Bridge connects: a free way, two tunnels combined, or a server of your own.')
         }
         actions={
           <>
@@ -148,25 +129,6 @@ export function Servers({ state, status, run }: PageProps) {
                   <FileText />
                   {t('Paste links…')}
                 </DropdownMenuItem>
-                {(!warp || !hasPublic || !firefox) && <DropdownMenuSeparator />}
-                {!warp && (
-                  <DropdownMenuItem onClick={addWarp}>
-                    <Cloud />
-                    {t('Free WARP server')}
-                  </DropdownMenuItem>
-                )}
-                {!firefox && (
-                  <DropdownMenuItem onClick={addFirefox}>
-                    <Emoji name="fox" className="size-4" />
-                    {t('Firefox VPN')}
-                  </DropdownMenuItem>
-                )}
-                {!hasPublic && (
-                  <DropdownMenuItem onClick={() => setPublicOpen(true)}>
-                    <Globe />
-                    {t('Free public configs…')}
-                  </DropdownMenuItem>
-                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </>
@@ -174,109 +136,75 @@ export function Servers({ state, status, run }: PageProps) {
       />
 
       <div className="flex flex-col gap-4">
-        {empty && (
-          <Card>
-            <EmptyState
-              icon={() => <Emoji name="rocket" className="size-9" />}
-              title={t('No servers yet')}
-              description={t('Add your subscription link, or copy a vless:// / vmess:// / trojan:// / ss:// / hysteria2:// link and import it from the clipboard. No server yet? Use the free Cloudflare WARP server.')}
-              action={
-                <div className="flex flex-wrap justify-center gap-2">
-                  <Button variant="outline" onClick={addWarp}>
-                    <Cloud />
-                    {t('Use free WARP')}
-                  </Button>
-                  <Button variant="outline" onClick={() => setPublicOpen(true)}>
-                    <Globe />
-                    {t('Free public configs…')}
-                  </Button>
-                  <Button variant="outline" onClick={() => run(() => api.importClipboard(), importMessage)}>
-                    <ClipboardPaste />
-                    {t('Import from clipboard')}
-                  </Button>
-                  <Button onClick={() => setSubOpen(true)}>
-                    <Plus />
-                    {t('Add subscription')}
-                  </Button>
-                </div>
-              }
-            />
-          </Card>
-        )}
+        <FullTestCard servers={state.servers} connected={connected} run={run} />
 
-        {/* While no free way is on the page, one card offers them; once one is chosen it becomes its own card and this goes. */}
-        {!warp && !hasPublic && !firefox && !empty && (
-          <Card className={cn(freeFolded && foldedCard)}>
-            <CardHeader className={cn(freeFolded && foldedHeader)}>
-              <CardTitle className={foldTitle} onClick={foldFree}>
-                <Emoji name="sparkles" className="size-6" />
-                {t('Free ways to connect')}
-              </CardTitle>
-              {!freeFolded && <CardDescription>{t('No account or config of your own needed.')}</CardDescription>}
-              <CardAction>
-                <FoldButton folded={freeFolded} onToggle={foldFree} />
-              </CardAction>
-            </CardHeader>
-            {!freeFolded && (
-              <CardContent className="grid gap-2 sm:grid-cols-3">
-                <FreeOption icon={<CloudflareMark className="h-4 w-6" />} title={t('Free WARP')} description={t('Cloudflare’s network. Gets through on most connections.')} onAdd={addWarp} />
-                <FreeOption icon={<Emoji name="fox" className="size-7" />} title={t('Firefox VPN')} description={t('Mozilla’s free proxies. Needs a free Mozilla account.')} onAdd={addFirefox} />
-                <FreeOption
-                  icon={<Emoji name="compass" className="size-7" />}
-                  title={t('Public configs')}
-                  description={t('Free servers shared online, tested on your network.')}
-                  onAdd={() => setPublicOpen(true)}
-                />
-              </CardContent>
-            )}
-          </Card>
-        )}
-
-        {warp && (
-          <WarpCard
-            server={warp}
-            configs={warpConfigs}
-            plus={!!state.warpPlus}
-            psiphon={state.settings.warpPsiphon}
-            firefox={!!firefox}
-            selectedId={state.settings.autoServer ? undefined : state.selectedServerId}
-            connected={status.state !== 'stopped'}
-            run={run}
-          />
-        )}
-
-        {firefox && <FirefoxCard server={firefox} selectedId={state.settings.autoServer ? undefined : state.selectedServerId} connected={status.state !== 'stopped'} run={run} />}
-
-        {state.subscriptions
-          .filter((sub) => sub.public)
-          .map((sub) => (
-            <PublicCard
-              key={sub.id}
-              sub={sub}
-              servers={state.servers.filter((s) => s.subscriptionId === sub.id)}
+        <Card className="gap-0 overflow-hidden pb-0">
+          <CardHeader className="pb-4">
+            <CardTitle>{t('Free ways to connect')}</CardTitle>
+            <CardDescription>{t('Pick one and press Connect on the Dashboard. No server of your own needed.')}</CardDescription>
+          </CardHeader>
+          <div className="divide-y border-t">
+            <WarpRow server={warp} configs={warpConfigs} plus={!!state.warpPlus} psiphon={state.settings.warpPsiphon} firefox={!!firefox} selectedId={pickedId} connected={connected} run={run} />
+            <FirefoxRow server={firefox} selectedId={pickedId} connected={connected} run={run} />
+            {FREE_KINDS.map((kind) => {
+              const server = state.servers.find((s) => s.way?.hops.length === 1 && s.way.hops[0].kind === kind)
+              return <FreeRow key={kind} kind={kind} server={server} selected={!!server && server.id === pickedId} run={run} />
+            })}
+            <PublicRow
+              sub={publicSub}
+              servers={publicSub ? byPing(state.servers.filter((s) => s.subscriptionId === publicSub.id)) : []}
               selectedId={state.selectedServerId}
               pinging={state.pinging}
               status={state.publicStatus}
-              testing={testing === sub.id}
-              onTest={(ids) => test(sub.id, ids)}
+              testing={testing === publicSub?.id}
+              onTest={(ids) => publicSub && test(publicSub.id, ids)}
+              onAdd={() => setPublicOpen(true)}
               run={run}
             />
-          ))}
+          </div>
+        </Card>
 
-        {state.subscriptions
-          .filter((sub) => !sub.public)
-          .map((sub) => (
-            <SubscriptionCard
-              key={sub.id}
-              sub={sub}
-              servers={byPing(state.servers.filter((s) => s.subscriptionId === sub.id))}
-              selectedId={state.selectedServerId}
-              pinging={state.pinging}
-              testing={testing === sub.id}
-              onTest={(ids) => test(sub.id, ids)}
-              run={run}
-            />
-          ))}
+        <CombinedCard
+          server={combined}
+          servers={state.servers}
+          selected={!!combined && combined.id === pickedId}
+          state={status.hops?.length === 2 && status.state === 'running' ? 'on' : status.state === 'starting' ? 'connecting' : 'idle'}
+          exit={status.state === 'running' ? status.exit?.countryCode : undefined}
+          run={run}
+        />
+
+        <h2 className="mt-3 text-base font-semibold tracking-[-0.01em]">{t('Your own servers')}</h2>
+
+        {!ownSubs.length && !manual.length && (
+          <Card className="border-dashed shadow-none">
+            <CardContent className="flex flex-wrap items-center justify-between gap-4">
+              <p className="text-muted-foreground max-w-[55ch] text-sm">{t('Have a subscription link, or a vless, vmess, trojan, ss or hysteria2 link? Add it here.')}</p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" onClick={() => run(() => api.importClipboard(), importMessage)}>
+                  <ClipboardPaste />
+                  {t('Import from clipboard')}
+                </Button>
+                <Button variant="outline" onClick={() => setSubOpen(true)}>
+                  <Link2 />
+                  {t('Add subscription')}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {ownSubs.map((sub) => (
+          <SubscriptionCard
+            key={sub.id}
+            sub={sub}
+            servers={byPing(state.servers.filter((s) => s.subscriptionId === sub.id))}
+            selectedId={state.selectedServerId}
+            pinging={state.pinging}
+            testing={testing === sub.id}
+            onTest={(ids) => test(sub.id, ids)}
+            run={run}
+          />
+        ))}
 
         {manual.length > 0 && (
           <Card className={cn(manualFolded && foldedCard)}>
@@ -329,79 +257,77 @@ function publicStep(status: NonNullable<AppState['publicStatus']>): string {
   }
 }
 
-function PublicCard(props: { sub: Subscription; servers: ServerProfile[]; selectedId?: string; pinging?: string[]; status: AppState['publicStatus']; testing: boolean; onTest: (ids: string[]) => void; run: PageProps['run'] }) {
-  const { sub, servers, selectedId, pinging, status, testing, onTest, run } = props
+function PublicRow(props: {
+  sub?: Subscription
+  servers: ServerProfile[]
+  selectedId?: string
+  pinging?: string[]
+  status: AppState['publicStatus']
+  testing: boolean
+  onTest: (ids: string[]) => void
+  onAdd: () => void
+  run: PageProps['run']
+}) {
+  const { sub, servers, selectedId, pinging, status, testing, onTest, onAdd, run } = props
   const responding = servers.filter((s) => s.latency !== undefined && s.latency >= 0).length
-  const [folded, fold] = useFolded(`public-${sub.id}`)
+  const [open, setOpen] = useOpen('public')
   return (
-    <Card className={cn(sub.lastError && !status && 'border-destructive/40', folded && foldedCard)}>
-      <CardHeader className={cn(folded && foldedHeader)}>
-        <CardTitle className={foldTitle} onClick={fold}>
-          <Emoji name="compass" className="size-6" />
-          {t('Public configs')}
-          <Badge variant="warning">{t('Unknown servers')}</Badge>
-        </CardTitle>
-        <CardDescription>
-          {servers.length > 0 && t('{n} responding', { n: responding })}
-          {servers.length > 0 && sub.updatedAt && ' · '}
-          {sub.updatedAt && t('Updated {when}', { when: ago(sub.updatedAt) })}
-        </CardDescription>
-        <CardAction className="flex items-center gap-1">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" disabled={testing || !servers.length} aria-label={t('Test latency')} onClick={() => onTest(servers.map((s) => s.id))}>
-                <Zap className={cn(testing && 'animate-pulse text-brand')} />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t('Test latency')}</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" disabled={!!status} onClick={() => run(() => api.updateSubscription(sub.id), importMessage)}>
-                <RefreshCw className={cn(status && 'animate-spin')} />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t('Look for new configs')}</TooltipContent>
-          </Tooltip>
-          <FoldButton folded={folded} onToggle={fold} />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" disabled={!!status} aria-label={t('Remove public configs')} onClick={() => run(() => api.removeSubscription(sub.id), () => t('Public configs removed'))}>
-                <X />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t('Remove public configs')}</TooltipContent>
-          </Tooltip>
-        </CardAction>
-      </CardHeader>
-      {!folded && (
-      <CardContent className="flex flex-col gap-3">
-        <Alert>
-          <TriangleAlert />
-          <AlertDescription>{t(PUBLIC_WARNING)}</AlertDescription>
-        </Alert>
-        {status && (
-          <div className="text-muted-foreground flex items-center gap-2 text-sm" role="status">
-            <LoaderCircle className="size-4 animate-spin" />
+    <WayRow
+      icon={<Emoji name="compass" className="size-6" />}
+      title={t('Public configs')}
+      badge={<Badge variant="warning">{t('Unknown servers')}</Badge>}
+      description={
+        status ? (
+          <span className="flex items-center gap-1.5" role="status">
+            <LoaderCircle className="size-3.5 animate-spin" />
             {publicStep(status)}
-          </div>
-        )}
-        {sub.lastError && !status && (
-          <Alert variant="destructive">
-            <TriangleAlert />
-            <AlertDescription>{t('Last update failed: {error}', { error: t(sub.lastError) })}</AlertDescription>
-          </Alert>
-        )}
-        {servers.length > 0 && (
-          <div className="flex flex-col gap-1.5">
-            {servers.map((s) => (
-              <ServerRow key={s.id} server={s} selected={s.id === selectedId} pinging={pinging?.includes(s.id)} run={run} />
-            ))}
-          </div>
-        )}
-      </CardContent>
+          </span>
+        ) : sub ? (
+          `${t('{n} responding', { n: responding })}${sub.updatedAt ? ` · ${t('Updated {when}', { when: ago(sub.updatedAt) })}` : ''}`
+        ) : (
+          t('Free servers shared online, tested on your network.')
+        )
+      }
+      selected={servers.some((s) => s.id === selectedId)}
+      onUse={sub ? (servers.length ? () => run(() => api.selectServer(servers[0].id)) : undefined) : onAdd}
+      useLabel={sub ? undefined : t('Find')}
+      open={open}
+      onOpen={setOpen}
+    >
+      <Alert>
+        <TriangleAlert />
+        <AlertDescription>{t(PUBLIC_WARNING)}</AlertDescription>
+      </Alert>
+      {sub?.lastError && !status && (
+        <Alert variant="destructive">
+          <TriangleAlert />
+          <AlertDescription>{t('Last update failed: {error}', { error: t(sub.lastError) })}</AlertDescription>
+        </Alert>
       )}
-    </Card>
+      {sub && (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" disabled={!!status} onClick={() => run(() => api.updateSubscription(sub.id), importMessage)}>
+            <RefreshCw className={cn(status && 'animate-spin')} />
+            {t('Look for new configs')}
+          </Button>
+          <Button variant="outline" size="sm" disabled={testing || !servers.length} onClick={() => onTest(servers.map((s) => s.id))}>
+            <Zap className={cn(testing && 'text-brand animate-pulse')} />
+            {t('Test latency')}
+          </Button>
+          <Button variant="ghost" size="sm" disabled={!!status} onClick={() => run(() => api.removeSubscription(sub.id), () => t('Public configs removed'))}>
+            <X />
+            {t('Remove public configs')}
+          </Button>
+        </div>
+      )}
+      {servers.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          {servers.map((s) => (
+            <ServerRow key={s.id} server={s} selected={s.id === selectedId} pinging={pinging?.includes(s.id)} run={run} />
+          ))}
+        </div>
+      )}
+    </WayRow>
   )
 }
 
@@ -616,7 +542,7 @@ function useWarpShare(id: string, run: PageProps['run']) {
   return { sharing, share }
 }
 
-/** A key icon for the card's header. The box opens only when asked for: most people have no key. The key goes to Cloudflare and isn't kept, so the box is empty again afterwards. */
+/** The box for the key opens only when asked for: most people have no key. The key goes to Cloudflare and isn't kept, so the box is empty again afterwards. */
 function WarpPlusKey({ active, run }: { active: boolean; run: PageProps['run'] }) {
   const [open, setOpen] = useState(false)
   const [key, setKey] = useState('')
@@ -632,14 +558,10 @@ function WarpPlusKey({ active, run }: { active: boolean; run: PageProps['run'] }
   }
   return (
     <>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label={t('WARP+ key')} className={cn(active && 'text-brand')} onClick={() => setOpen(true)}>
-            <KeyRound />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{t('WARP+ key')}</TooltipContent>
-      </Tooltip>
+      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+        <KeyRound className={cn(active && 'text-brand')} />
+        {t('WARP+ key')}
+      </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
@@ -689,7 +611,7 @@ function WarpPlusKey({ active, run }: { active: boolean; run: PageProps['run'] }
   )
 }
 
-function WarpCard({
+function WarpRow({
   server: s,
   configs,
   plus,
@@ -699,7 +621,8 @@ function WarpCard({
   connected,
   run
 }: {
-  server: ServerProfile
+  /** Missing until Free WARP is used for the first time. */
+  server?: ServerProfile
   configs: ServerProfile[]
   plus: boolean
   psiphon: string
@@ -710,8 +633,8 @@ function WarpCard({
   run: PageProps['run']
 }) {
   const [finding, setFinding] = useState(false)
-  const { sharing, share } = useWarpShare(s.id, run)
-  const selected = s.id === selectedId
+  const { sharing, share } = useWarpShare(s?.id ?? '', run)
+  const selected = !!s && s.id === selectedId
   const find = async () => {
     setFinding(true)
     await run(
@@ -722,26 +645,26 @@ function WarpCard({
   }
   // Fastest and Iran are WARP alone; any other location is Psiphon carried inside WARP
   // (Settings.warpPsiphon). Picking one also puts Free WARP in use, unless one of its saved configs already is.
-  const location = warpLocation(psiphon)
   const inUse = selected || configs.some((c) => c.id === selectedId)
-  const [folded, fold] = useFolded('warp')
+  const [open, setOpen] = useOpen('warp')
+  const use = () => (s ? api.selectServer(s.id) : api.addWarpServer())
   const locate = (v: string) =>
     run(async () => {
       await api.updateSettings({ warpPsiphon: v })
-      if (!inUse) await api.selectServer(s.id)
+      if (!inUse) await use()
     })
-  // The two that pick for you on top, the countries under them.
-  const groups = [
+  // The ones that pick for you on top, the countries under them.
+  const groups: Place[][] = [
     [
-      { value: '', code: FASTEST, name: t('Fastest'), note: t('Whatever works now') },
-      { value: 'auto', code: undefined, name: t('Any country'), note: t('through Psiphon') },
+      { value: '', code: FASTEST, name: t('Fastest') },
+      { value: 'auto', name: t('Any country'), note: t('through Psiphon') },
       ...(firefox || psiphon === WARP_FIREFOX ? [{ value: WARP_FIREFOX, code: FOX, name: t('Firefox VPN'), note: t('WARP through Firefox VPN') }] : [])
     ],
     [
       { value: 'IR', code: 'IR', name: countryName('IR'), note: t('WARP only') },
-      ...WARP_FULL_SPEED_REGIONS.map((code) => ({ value: WARP_FULL_SPEED + code, code, name: countryName(code), note: t('full speed, HTTP/3') })),
-      ...PSIPHON_REGIONS.map((code) => ({ value: code, code, name: countryName(code), note: t('through Psiphon') }))
-    ]
+      ...WARP_FULL_SPEED_REGIONS.map((code) => ({ value: WARP_FULL_SPEED + code, code, name: countryName(code), note: t('full speed, HTTP/3') }))
+    ],
+    PSIPHON_REGIONS.map((code) => ({ value: code, code, name: countryName(code), note: t('through Psiphon') }))
   ]
   const hint = psiphon === WARP_FIREFOX
     ? `${t("WARP's connection starts inside Firefox VPN, where filtering can't see it, and then runs on your own internet at full speed. Where UDP is blocked, all of it goes through Firefox VPN: slower, and it uses your Mozilla account's monthly data. Needs a signed-in Mozilla account.")} ${t("If it doesn't get through on your network at the time, Bridge connects with Fastest instead.")}`
@@ -751,121 +674,55 @@ function WarpCard({
     ? `${t('WARP from Iran usually exits in Iran, even with two hops. Psiphon, carried inside WARP, leaves from another country, so sites that refuse Iranian users open. It is slower, connecting takes up to a minute and a half longer, and calls and games that use UDP may not work. The traffic passes through the Psiphon network.')} ${t("If Psiphon doesn't connect on your network at the time, Bridge connects with Fastest instead.")}`
     : t('Tries every fast way at once and keeps the fastest that works. The exit is usually registered in Iran: filtering is bypassed, but sites that block Iranian users may refuse.') + (firefox ? ` ${t('If nothing gets through on your network, try Firefox VPN here.')}` : '')
   return (
-    <Card className={cn(selected && 'border-brand/50', folded && foldedCard)}>
-      <CardHeader className={cn(folded && foldedHeader)}>
-        <CardTitle className={foldTitle} onClick={fold}>
-          <CloudflareMark className="h-4 w-6" />
-          {t('Free WARP')}
-          <Badge variant="success">{plus ? 'WARP+' : t('Free')}</Badge>
-          {/* Folded, the card still says where it leaves from. */}
-          {folded && <RoundFlag code={location} className="size-4" />}
-        </CardTitle>
-        {!folded && (
-          <CardDescription>
-            {t('No config needed. Connecting can take up to a minute; a saved config connects in seconds.')}
-          </CardDescription>
+    <WayRow
+      icon={<WayIcon kind="warp" />}
+      title={t('Free WARP')}
+      badge={plus ? <Badge variant="success">WARP+</Badge> : undefined}
+      description={t('Cloudflare’s network. No account, gets through on most connections.')}
+      location={<PlaceSelect groups={groups} value={psiphon} onChange={locate} />}
+      selected={inUse}
+      onUse={() => run(use)}
+      open={open}
+      onOpen={setOpen}
+    >
+      <p className="text-muted-foreground max-w-[75ch] text-xs leading-relaxed">{hint}</p>
+      <div className="flex flex-wrap gap-2">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            {/* A span, so the tooltip still shows while the button is disabled. */}
+            <span>
+              <Button variant="outline" size="sm" disabled={finding || connected} onClick={find}>
+                <RefreshCw className={cn(finding && 'animate-spin')} />
+                {finding ? t('Finding… (up to 4 min)') : configs.length ? t('Find again') : t('Find configs')}
+              </Button>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-72">
+            {connected
+              ? t('Disconnect to find configs: Bridge tests every way on your own network.')
+              : t('Tests every way through your network, looks for several gateways, measures the speed of each (about 10 MB per config) and saves them fastest first. Connecting to a saved config skips the search, so it takes seconds. Got a link from someone? Copy it, then choose Add servers, Links from clipboard.')}
+          </TooltipContent>
+        </Tooltip>
+        <WarpTestButton connected={connected} run={run} />
+        <WarpPlusKey active={plus} run={run} />
+        {s && (
+          <Button variant="outline" size="sm" disabled={sharing} onClick={share}>
+            {sharing ? <LoaderCircle className="animate-spin" /> : <Share2 />}
+            {sharing ? t('Making a link…') : t('Share with someone')}
+          </Button>
         )}
-        <CardAction className="flex items-center gap-1">
-          {selected ? (
-            <Badge variant="primary">
-              <Check />
-              {t('In use')}
-            </Badge>
-          ) : (
-            <Button size="sm" onClick={() => run(() => api.selectServer(s.id))}>
-              {t('Use')}
-            </Button>
-          )}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              {/* A span, so the tooltip still shows while the button is disabled. */}
-              <span>
-                <Button variant="ghost" size="icon-sm" aria-label={configs.length ? t('Find again') : t('Find configs')} disabled={finding || connected} onClick={find}>
-                  <RefreshCw className={cn(finding && 'animate-spin')} />
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent className="max-w-72">
-              <div className="font-medium">{finding ? t('Finding… (up to 4 min)') : configs.length ? t('Find again') : t('Find configs')}</div>
-              <div>
-                {connected
-                  ? t('Disconnect to find configs: Bridge tests every way on your own network.')
-                  : t('Tests every way through your network, looks for several gateways, measures the speed of each (about 10 MB per config) and saves them fastest first. Connecting to a saved config skips the search, so it takes seconds. Got a link from someone? Copy it, then choose Add servers, Links from clipboard.')}
-              </div>
-            </TooltipContent>
-          </Tooltip>
-          <WarpTestButton connected={connected} run={run} />
-          <WarpPlusKey active={plus} run={run} />
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm">
-                <Ellipsis />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem disabled={sharing} onClick={share}>
-                <Share2 />
-                {sharing ? t('Making a link…') : t('Share with someone')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <FoldButton folded={folded} onToggle={fold} />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={t('Remove Free WARP')} onClick={() => run(() => api.removeServer(s.id), () => t('Free WARP removed'))}>
-                <X />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t('Remove Free WARP')}</TooltipContent>
-          </Tooltip>
-        </CardAction>
-      </CardHeader>
-      {!folded && (
-      <CardContent className="@container flex flex-col gap-1.5">
-        <div className="text-sm font-medium">{t('Location')}</div>
-        <div role="radiogroup" aria-label={t('Location')} className="flex flex-col">
-          {groups.map((group, g) => (
-            <div key={g} className={cn('grid gap-1', g === 0 ? cn('mb-3 border-b pb-3', group.length > 2 ? 'grid-cols-2 @min-[34rem]:grid-cols-3' : 'grid-cols-2') : 'grid-cols-[repeat(auto-fill,minmax(11rem,1fr))]')}>
-              {group.map((l) => {
-                // Only the server in use shows its location as picked, so Free WARP and Firefox VPN never look picked together.
-                const on = inUse && psiphon === l.value
-                return (
-                  <button
-                    key={l.value}
-                    role="radio"
-                    aria-checked={on}
-                    onClick={() => !on && locate(l.value)}
-                    className={cn(
-                      'flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-                      on ? 'border-brand/50 bg-primary/8' : 'hover:bg-muted/40 border-transparent'
-                    )}
-                  >
-                    <RoundFlag code={l.code} className="size-5" />
-                    <span className="flex min-w-0 flex-col leading-tight">
-                      <span className="truncate text-sm font-medium">{l.name}</span>
-                      <span className="text-muted-foreground truncate text-xs">{l.note}</span>
-                    </span>
-                    {on && <Check className="text-brand ms-auto size-4 shrink-0" />}
-                  </button>
-                )
-              })}
-            </div>
+      </div>
+
+      {/* Made by Find configs; the section shows only once there are some. */}
+      {configs.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <div className="text-sm font-medium">{t('Saved configs')}</div>
+          {configs.map((c) => (
+            <WarpConfigRow key={c.id} server={c} selected={c.id === selectedId} psiphon={psiphon} run={run} />
           ))}
         </div>
-        <p className="text-muted-foreground text-xs">{hint}</p>
-
-        {/* Found with the refresh icon in the header; the section shows only once there are some. */}
-        {configs.length > 0 && (
-          <div className="mt-3 flex flex-col gap-1 border-t pt-3">
-            <div className="text-sm font-medium">{t('Saved configs')}</div>
-            {configs.map((c) => (
-              <WarpConfigRow key={c.id} server={c} selected={c.id === selectedId} psiphon={psiphon} run={run} />
-            ))}
-          </div>
-        )}
-      </CardContent>
       )}
-    </Card>
+    </WayRow>
   )
 }
 
@@ -1144,47 +1001,52 @@ function SubscriptionDialog({ open, onOpenChange, run }: { open: boolean; onOpen
   )
 }
 
+/** Mozilla's list often gives the country again as the city ("Argentina, Argentina", "South Korea, Korea"). */
+function cityOf(l: { code: string; name: string; city?: string }): string | undefined {
+  const city = l.city?.trim()
+  if (!city) return undefined
+  return [l.name, countryName(l.code)].some((n) => n.toLowerCase().includes(city.toLowerCase())) ? undefined : city
+}
+
 /**
  * Firefox VPN: Mozilla's free proxies, through Arman VPN's core that ships with Bridge. Each Mozilla
  * account the user signs in with has its own monthly data; the core moves on to the next when one runs out.
  */
-function FirefoxCard({ server: s, selectedId, connected, run }: { server: ServerProfile; selectedId?: string; connected: boolean; run: PageProps['run'] }) {
+function FirefoxRow({ server: s, selectedId, connected, run }: { server?: ServerProfile; selectedId?: string; connected: boolean; run: PageProps['run'] }) {
   const [info, setInfo] = useState<FirefoxInfo>()
   const [error, setError] = useState<string>()
   const [signingIn, setSigningIn] = useState(false)
-  const [folded, fold] = useFolded('firefox')
-  const selected = s.id === selectedId
-  const location = s.firefox?.location ?? ''
+  const [open, setOpen] = useOpen('firefox')
+  const selected = !!s && s.id === selectedId
+  const location = s?.firefox?.location ?? ''
+  const added = !!s
   const load = () =>
     api.firefoxInfo().then(
       (i) => (setInfo(i), setError(undefined)),
       (e: unknown) => setError(e instanceof Error ? e.message : String(e))
     )
   useEffect(() => {
+    // Its core starts only for people who use it.
+    if (!added) return
     void load()
     // Bridge measures the locations by itself after connecting through Firefox VPN.
     return api.onFirefoxInfo((i) => (setInfo(i), setError(undefined)))
-  }, [])
+  }, [added])
   const accounts = info?.accounts ?? []
   const ready = accounts.some((a) => a.status === 'ready' || a.active)
   const locate = (code: string) =>
     run(async () => {
       await api.setFirefoxLocation(code)
-      if (!selected) await api.selectServer(s.id)
+      if (!selected) await api.addFirefoxServer()
     })
-  const places = [{ code: '', name: t('Recommended'), city: t('Picked by Mozilla'), pingMs: undefined as number | undefined }, ...byPing(info?.locations ?? [])]
-  // Mozilla's list often gives the country again as the city ("Argentina, Argentina", "South Korea, Korea").
-  const cityOf = (l: (typeof places)[number]) => {
-    const city = l.city?.trim()
-    if (!city || !l.code) return city
-    const names = [l.name, countryName(l.code)].map((n) => n.toLowerCase())
-    return names.some((n) => n.includes(city.toLowerCase())) ? undefined : city
-  }
+  const places: Place[][] = [
+    [{ value: '', name: t('Recommended'), code: FASTEST }],
+    byPing(info?.locations ?? []).map((l) => ({ value: l.code, code: l.code, name: countryName(l.code), note: [cityOf(l), l.pingMs === undefined ? undefined : l.pingMs < 0 ? t('Timeout') : `${l.pingMs} ms`].filter(Boolean).join(' · ') || undefined }))
+  ]
   // Connected or not: without a connection the core measures with the signed-in account. Opening
   // the card also measures by itself when the last measurement is old (info.pinging meanwhile).
   const [pressed, setPressed] = useState(false)
   const pinging = pressed || !!info?.pinging
-  const canPing = ready
   const ping = async () => {
     setPressed(true)
     await run(async () => setInfo(await api.firefoxPingLocations()))
@@ -1192,46 +1054,32 @@ function FirefoxCard({ server: s, selectedId, connected, run }: { server: Server
   }
 
   return (
-    <Card className={cn(selected && 'border-brand/50', folded && foldedCard)}>
-      <CardHeader className={cn(folded && foldedHeader)}>
-        <CardTitle className={foldTitle} onClick={fold}>
-          <Emoji name="fox" className="size-6" />
-          {t('Firefox VPN')}
-          <Badge variant="success">{t('Free')}</Badge>
-          {folded && location && <RoundFlag code={location} className="size-4" />}
-        </CardTitle>
-        {!folded && <CardDescription>{t('Mozilla’s free proxies, the VPN built into Firefox. Sign in with a Mozilla account; each account gets its own monthly data.')}</CardDescription>}
-        <CardAction className="flex items-center gap-1">
-          {selected ? (
-            <Badge variant="primary">
-              <Check />
-              {t('In use')}
-            </Badge>
-          ) : (
-            <Button size="sm" disabled={!ready} onClick={() => run(() => api.selectServer(s.id))}>
-              {t('Use')}
-            </Button>
-          )}
-          <FoldButton folded={folded} onToggle={fold} />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={t('Remove Firefox VPN')} onClick={() => run(() => api.removeServer(s.id), () => t('Firefox VPN removed'))}>
-                <X />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t('Remove Firefox VPN')}</TooltipContent>
-          </Tooltip>
-        </CardAction>
-      </CardHeader>
-      {!folded && (
-        <CardContent className="flex flex-col gap-4">
+    <WayRow
+      icon={<WayIcon kind="firefox" />}
+      title={t('Firefox VPN')}
+      description={t('Mozilla’s free proxies. Needs a free Mozilla account, with its own monthly data.')}
+      location={ready && <PlaceSelect groups={places} value={location} onChange={locate} />}
+      selected={selected && ready}
+      onUse={() =>
+        run(async () => {
+          if (ready) return api.selectServer(s!.id)
+          if (!s) await api.addFirefoxServer()
+          setOpen(true)
+          setSigningIn(true)
+        })
+      }
+      useLabel={ready ? undefined : t('Sign in')}
+      open={open}
+      onOpen={setOpen}
+    >
+          {!s && <p className="text-muted-foreground text-xs leading-relaxed">{t('Sign in with a Mozilla account to connect. No account yet? Make one free at accounts.firefox.com.')}</p>}
           {error && (
             <Alert variant="destructive">
               <TriangleAlert />
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          {!info && !error && (
+          {s && !info && !error && (
             <div className="text-muted-foreground flex items-center gap-2 text-sm">
               <LoaderCircle className="size-4 animate-spin" />
               {t('Starting Firefox VPN…')}
@@ -1262,7 +1110,7 @@ function FirefoxCard({ server: s, selectedId, connected, run }: { server: Server
             </div>
           )}
 
-          {info && (
+          {s && info && (
             <div className="flex flex-col gap-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-sm font-medium">{t('Psiphon inside it')}</div>
@@ -1293,67 +1141,39 @@ function FirefoxCard({ server: s, selectedId, connected, run }: { server: Server
             </div>
           )}
 
-          {info && (
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-sm font-medium">{t('Location')}</div>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    {/* A span, so the tooltip still shows while the button is disabled. */}
-                    <span>
-                      <Button variant="ghost" size="sm" disabled={!canPing || pinging} onClick={ping}>
-                        <Zap className={cn(pinging && 'text-brand animate-pulse')} />
-                        {pinging ? t('Testing…') : t('Test ping')}
-                      </Button>
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent className="max-w-64">
-                    {canPing ? t('Measures each location, also without connecting. Takes up to two minutes.') : t('Sign in with a Mozilla account to measure each location.')}
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-              <div role="radiogroup" aria-label={t('Location')} className="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-1">
-                {places.map((l) => {
-                  const on = selected && location === l.code
-                  return (
-                    <button
-                      key={l.code || 'auto'}
-                      role="radio"
-                      aria-checked={on}
-                      onClick={() => !on && locate(l.code)}
-                      className={cn(
-                        'flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-                        on ? 'border-brand/50 bg-primary/8' : 'hover:bg-muted/40 border-transparent'
-                      )}
-                    >
-                      <RoundFlag code={l.code || FASTEST} className="size-5" />
-                      <span className="flex min-w-0 flex-1 flex-col leading-tight">
-                        <span className="truncate text-sm font-medium">{l.code ? countryName(l.code) : l.name}</span>
-                        {cityOf(l) && <span className="text-muted-foreground truncate text-xs">{cityOf(l)}</span>}
-                      </span>
-                      {l.pingMs !== undefined && <LatencyPill ms={l.pingMs} className="shrink-0" />}
-                      {on && <Check className="text-brand size-4 shrink-0" />}
-                    </button>
-                  )
-                })}
-              </div>
-              <p className="text-muted-foreground text-xs">
-                {connected && selected ? t('Changing the location reconnects.') : ''}{' '}
-                {t('Mozilla refuses connections from Iran, so the core goes through a shared relay first. Not made or endorsed by Mozilla, and Mozilla may stop it working at any time.')}
-              </p>
+          {s && info && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  {/* A span, so the tooltip still shows while the button is disabled. */}
+                  <span>
+                    <Button variant="outline" size="sm" disabled={!ready || pinging} onClick={ping}>
+                      <Zap className={cn(pinging && 'text-brand animate-pulse')} />
+                      {pinging ? t('Testing…') : t('Test the locations')}
+                    </Button>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-64">{ready ? t('Measures each location, also without connecting. Takes up to two minutes.') : t('Sign in with a Mozilla account to measure each location.')}</TooltipContent>
+              </Tooltip>
+              <Button variant="ghost" size="sm" onClick={() => run(() => api.removeServer(s.id), () => t('Firefox VPN removed'))}>
+                <X />
+                {t('Remove Firefox VPN')}
+              </Button>
             </div>
           )}
-        </CardContent>
-      )}
+          <p className="text-muted-foreground max-w-[75ch] text-xs leading-relaxed">
+            {connected && selected ? `${t('Changing the location reconnects.')} ` : ''}
+            {t('Mozilla refuses connections from Iran, so the core goes through a shared relay first. Not made or endorsed by Mozilla, and Mozilla may stop it working at any time.')}
+          </p>
       <FirefoxSignInDialog
         open={signingIn}
         onOpenChange={setSigningIn}
         onDone={() => {
           void load()
-          if (!selected) void run(() => api.selectServer(s.id))
+          if (!selected) void run(() => api.addFirefoxServer())
         }}
       />
-    </Card>
+    </WayRow>
   )
 }
 

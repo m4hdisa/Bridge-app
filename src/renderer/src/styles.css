@@ -209,3 +209,20 @@
 [dir='rtl'] :is(.lucide-arrow-right, .lucide-arrow-left, .lucide-chevron-right, .lucide-chevron-left, .lucide-panel-left-open, .lucide-panel-left-close) {
   transform: scaleX(-1);
 }
+
+/* Traffic moving along a tunnel in the path picture (components/Ways.tsx), away from this computer. */
+@keyframes path-flow {
+  from {
+    inset-inline-start: -20%;
+  }
+  to {
+    inset-inline-start: 105%;
+  }
+}
+@utility animate-path-flow {
+  animation: path-flow 1.6s linear infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    inset-inline-start: 40%;
+  }
+}

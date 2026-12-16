@@ -93,7 +93,7 @@ npm run dist
 
 安装包包含 [sing-box](https://github.com/SagerNet/sing-box)（GPL-3.0）、[Xray-core](https://github.com/XTLS/Xray-core)（MPL-2.0）、[Aether](https://github.com/CluvexStudio/Aether)（AGPL-3.0）及其中的 [Psiphon](https://github.com/Psiphon-Labs/psiphon-tunnel-core)（GPL-3.0），以及用于 Firefox VPN 的 [Arman VPN](https://github.com/armanlife/arman-vpn-client) 核心（GPL-3.0）。它们都未经修改，作为独立程序运行。完整列表和许可证见[英文版](README.md#third-party-software)。
 
-Bridge 与 Cloudflare、Psiphon Inc. 或 Mozilla 均无关联。Firefox 和 Firefox 标志是 Mozilla Foundation 的商标；Bridge 并非由 Mozilla 制作或认可。
+Tor 网络使用 Tor Project 官方的 Tor Expert Bundle（BSD 许可证），同样未经修改。Bridge 与 Cloudflare、Psiphon Inc.、Mozilla、Opera、VeePN 或 The Tor Project 均无关联。Firefox 和 Firefox 标志是 Mozilla Foundation 的商标；Bridge 并非由 Mozilla 制作或认可。
 
 ## 许可证
 

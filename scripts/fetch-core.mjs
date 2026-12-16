@@ -1,8 +1,8 @@
 // Downloads the sing-box core, the Xray core, the Aether core (free WARP server), Arman VPN's core
 // (Firefox VPN) and the Iran routing rule-sets into resources/.
 // Usage: node scripts/fetch-core.mjs [sing-box version] [xray version] [aether version]
-// FETCH_ONLY=aether (or a comma list of core, xray, aether, arman, perapp, hello, rules) fetches just
-// those; the per-app and hidden-name helpers need Go, so updating one core this way leaves them alone.
+// FETCH_ONLY=aether (or a comma list of core, xray, aether, tor, arman, perapp, hello, free, rules) fetches just
+// those; Bridge's own helpers need Go, so updating one core this way leaves them alone.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,6 +20,10 @@ const AETHER_VERSION = process.argv[4] || '2.5.0'
 // to this hash (from the release's SHA256SUMS.txt).
 const ARMAN_VERSION = '1.0.22'
 const ARMAN_SHA256 = '68ee3c2d7783f2af675c54da715a75e356c255436042b4223c2610a919fc32bb'
+// Tor is the Tor Project's own Windows build (tor.exe, its lyrebird for bridges, and the bridges it
+// ships with), pinned to the hash in that release's sha256sums-signed-build.txt.
+const TOR_VERSION = '16.0.4'
+const TOR_SHA256 = 'a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const coreDir = join(root, 'resources', 'core')
 const xrayDir = join(root, 'resources', 'xray')
@@ -95,7 +99,7 @@ async function fetchAether() {
   rmSync(aetherDir, { recursive: true, force: true })
   mkdirSync(aetherDir, { recursive: true })
   // The WARP engine, the Psiphon client it chains into for an exit outside Iran, and their
-  // licenses. The Tor helper in pt\ is not used.
+  // licenses. The Tor helper in pt\ is not used: Tor is the Tor Project's own program (see fetchTor).
   cpSync(join(work, 'aether.exe'), join(aetherDir, 'aether.exe'))
   mkdirSync(join(aetherDir, 'pt'), { recursive: true })
   cpSync(join(work, 'pt', 'psiphon-tunnel-core.exe'), join(aetherDir, 'pt', 'psiphon-tunnel-core.exe'))
@@ -120,6 +124,43 @@ async function fetchAether() {
   console.log(`Aether ${AETHER_VERSION} -> ${aetherDir}`)
 }
 
+const torDir = join(root, 'resources', 'tor')
+
+async function fetchTor() {
+  const file = `tor-expert-bundle-windows-x86_64-${TOR_VERSION}.tar.gz`
+  // Old releases move to the archive.
+  const urls = [`https://dist.torproject.org/torbrowser/${TOR_VERSION}/${file}`, `https://archive.torproject.org/tor-package-archive/torbrowser/${TOR_VERSION}/${file}`]
+  console.log(`Downloading ${urls[0]}`)
+  const bytes = await download(urls[0]).catch(() => download(urls[1]))
+  const actual = createHash('sha256').update(bytes).digest('hex')
+  if (actual !== TOR_SHA256) throw new Error(`${file}: checksum mismatch, got ${actual}, expected ${TOR_SHA256}`)
+  const work = join(tmpdir(), `bridge-tor-${Date.now()}`)
+  mkdirSync(work, { recursive: true })
+  const path = join(work, 'tor.tar.gz')
+  writeFileSync(path, bytes)
+  execFileSync(TAR, ['-xzf', path, '-C', work])
+  rmSync(torDir, { recursive: true, force: true })
+  mkdirSync(join(torDir, 'licenses'), { recursive: true })
+  cpSync(join(work, 'tor', 'tor.exe'), join(torDir, 'tor.exe'))
+  for (const f of ['lyrebird.exe', 'pt_config.json']) cpSync(join(work, 'tor', 'pluggable_transports', f), join(torDir, f))
+  // For choosing the exit's country. The IPv6 one (17 MB) isn't worth its size.
+  cpSync(join(work, 'data', 'geoip'), join(torDir, 'geoip'))
+  for (const f of ['tor.txt', 'lyrebird.txt', 'libevent.txt', 'openssl.txt', 'zlib.txt']) cpSync(join(work, 'docs', f), join(torDir, 'licenses', f))
+  writeFileSync(
+    join(torDir, 'SOURCE.txt'),
+    [
+      `tor.exe, lyrebird.exe, pt_config.json and geoip come unmodified from the Tor Project's Tor Expert Bundle ${TOR_VERSION} for Windows.`,
+      'Their licenses are in licenses\\. Source code: https://gitlab.torproject.org/tpo/core/tor and',
+      'https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird',
+      'Bridge runs them as separate programs. "Tor" is a trademark of The Tor Project, Inc.; Bridge is made independently',
+      'of the Tor Project and is not sponsored or endorsed by it.',
+      ''
+    ].join('\r\n')
+  )
+  rmSync(work, { recursive: true, force: true })
+  console.log(`Tor (bundle ${TOR_VERSION}) -> ${torDir}`)
+}
+
 // Per-App (see src/main/perapp.ts): Bridge's own bridge-perapp.exe, built here from native/perapp,
 // and the Windows Packet Filter driver it uses, installed without the internet since GitHub and
 // Microsoft downloads are often blocked or slow from Iran. Windows Packet Filter's EULA allows
@@ -139,7 +180,7 @@ function goTool() {
   try {
     execFileSync(go, ['version'], { stdio: 'ignore' })
   } catch {
-    throw new Error('Building bridge-perapp.exe and bridge-hello.exe needs Go 1.26 or newer (https://go.dev/dl/); put it on PATH or set GO to its go.exe')
+    throw new Error('Building bridge-perapp.exe, bridge-hello.exe and bridge-free.exe needs Go 1.26 or newer (https://go.dev/dl/); put it on PATH or set GO to its go.exe')
   }
   return go
 }
@@ -213,6 +254,32 @@ function buildHello() {
   console.log(`Hidden-name helper -> ${helloDir}`)
 }
 
+// Opera's free VPN, VeePN's free locations, and what finds a way into Tor (see src/main/free.ts): Bridge's
+// own bridge-free.exe, built here from native/free.
+const freeDir = join(root, 'resources', 'free')
+
+function buildFree() {
+  rmSync(freeDir, { recursive: true, force: true })
+  mkdirSync(freeDir, { recursive: true })
+  console.log('Building bridge-free.exe')
+  execFileSync(goTool(), ['build', '-trimpath', '-ldflags', '-s -w -buildid=', '-o', join(freeDir, 'bridge-free.exe'), '.'], {
+    cwd: join(root, 'native', 'free'),
+    env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' },
+    stdio: 'inherit'
+  })
+  writeFileSync(
+    join(freeDir, 'SOURCE.txt'),
+    [
+      'bridge-free.exe: part of Bridge (GPL-3.0-or-later), source in native/free.',
+      "How Opera's and VeePN's services are spoken to follows opera-proxy (github.com/Snawoot/opera-proxy and",
+      '  github.com/Alexey71/opera-proxy, MIT) and VPeeN (github.com/SirBNL/VPeeN, MIT).',
+      'Not made, owned, sponsored or endorsed by Opera, VeePN or the Tor Project.',
+      ''
+    ].join('\r\n')
+  )
+  console.log(`Free networks helper -> ${freeDir}`)
+}
+
 async function fetchArman() {
   const base = `https://github.com/armanlife/arman-vpn-client/releases/download/v${ARMAN_VERSION}`
   const url = `${base}/Arman-VPN-${ARMAN_VERSION}-Windows-x64.zip`
@@ -258,14 +325,18 @@ const wanted = (name) => !only || only.has(name)
 if (wanted('core')) await fetchCore()
 if (wanted('xray')) await fetchXray()
 if (wanted('aether')) await fetchAether()
+if (wanted('tor')) await fetchTor()
 if (wanted('arman')) await fetchArman()
 if (wanted('perapp')) await fetchPerApp()
 if (wanted('hello')) buildHello()
+if (wanted('free')) buildFree()
 if (wanted('rules')) await fetchRules()
 if (!existsSync(join(coreDir, 'sing-box.exe'))) throw new Error('sing-box.exe missing after extraction')
 if (!existsSync(join(xrayDir, 'xray.exe'))) throw new Error('xray.exe missing after extraction')
 if (!existsSync(join(aetherDir, 'aether.exe'))) throw new Error('aether.exe missing after extraction')
 if (!existsSync(join(aetherDir, 'pt', 'psiphon-tunnel-core.exe'))) throw new Error('psiphon-tunnel-core.exe missing after extraction')
+for (const f of ['tor.exe', 'lyrebird.exe', 'pt_config.json', 'geoip']) if (!existsSync(join(torDir, f))) throw new Error(`${f} missing after extraction`)
+if (!existsSync(join(freeDir, 'bridge-free.exe'))) throw new Error('bridge-free.exe missing after the build')
 if (!existsSync(join(foxDir, 'bridge-fox.exe'))) throw new Error('bridge-fox.exe missing after extraction')
 if (!existsSync(join(perAppDir, 'bridge-perapp.exe'))) throw new Error('bridge-perapp.exe missing after the build')
 if (!existsSync(join(helloDir, 'bridge-hello.exe'))) throw new Error('bridge-hello.exe missing after the build')

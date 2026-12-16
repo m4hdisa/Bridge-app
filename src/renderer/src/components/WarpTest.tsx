@@ -164,13 +164,13 @@ export function WarpTestButton({ connected, run }: { connected: boolean; run: Pa
         <TooltipTrigger asChild>
           {/* A span, so the tooltip still shows while the button is disabled. */}
           <span>
-            <Button variant="ghost" size="icon-sm" aria-label={t('Network test')} onClick={() => (d ? setOpen(true) : start())}>
+            <Button variant="outline" size="sm" onClick={() => (d ? setOpen(true) : start())}>
               {running ? <LoaderCircle className="animate-spin" /> : <Stethoscope />}
+              {running ? t('Testing…') : t('Network test')}
             </Button>
           </span>
         </TooltipTrigger>
         <TooltipContent className="max-w-72">
-          <div className="font-medium">{running ? t('Testing…') : t('Network test')}</div>
           <div>
             {t('Finds where WARP is blocked on your network and which server names get through, then uses the best one. Takes about three minutes.')}
           </div>

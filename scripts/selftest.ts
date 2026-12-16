@@ -17,6 +17,8 @@ import { findPathMtu, recommendMtu } from '../src/main/mtu'
 import { adapterDialer, averageMbps } from '../src/main/speedtest'
 import { fastestTry, fastWay, speedFindTries } from '../src/main/warp'
 import { Store } from '../src/main/store'
+import { bridgeLines, torrc } from '../src/main/ways'
+import { bestWay, canNest, wayScore, type WayTry } from '../src/shared/ways'
 import type { DirectDns } from '../src/main/resolve'
 import type { AppRule, ConnectionMode, ServerProfile, Settings } from '../src/shared/types'
 
@@ -493,6 +495,20 @@ console.log('MTU finder')
     else fail('nothing answers', JSON.stringify(none))
     if (recommendMtu(1500) === undefined) ok('1500 keeps the default')
     else fail('recommendMtu(1500)', recommendMtu(1500))
+
+    console.log('\nFree ways and the full test:')
+    const same = (name: string, got: unknown, want: unknown) => (JSON.stringify(got) === JSON.stringify(want) ? ok(name) : fail(name, JSON.stringify(got)))
+    same('no network inside itself, Psiphon only inside', [canNest({ kind: 'warp' }, { kind: 'warp' }), canNest({ kind: 'psiphon' }, { kind: 'warp' }), canNest({ kind: 'opera' }, { kind: 'warp' })], [false, false, true])
+    same('two of your own servers, not the same one twice', [canNest({ kind: 'server', serverId: 'a' }, { kind: 'server', serverId: 'b' }), canNest({ kind: 'server', serverId: 'a' }, { kind: 'server', serverId: 'a' })], [true, false])
+    const sites = (n: number): WayTry['sites'] => [0, 1, 2, 3, 4].map((i) => ({ name: String(i), state: i < n ? 'ok' : 'dead' }))
+    const way = (x: Partial<WayTry>): WayTry => ({ hops: [{ kind: 'warp' }], state: 'ok', pingMs: 100, mbps: 40, sites: sites(5), udp: true, probes: 20, lost: 0, ...x })
+    same('one that was cut is never the best', bestWay([way({ state: 'cut', mbps: 900 }), way({ state: 'fail' }), way({ mbps: 2 })]), 2)
+    same('nothing held: no best', bestWay([way({ state: 'cut' }), way({ state: 'answered' })]), undefined)
+    same('opening the sites beats a little more speed', bestWay([way({ mbps: 50, sites: sites(2) }), way({ mbps: 30 })]), 1)
+    same('losing requests costs', wayScore(way({ lost: 5 })) < wayScore(way({})) / 2, true)
+    same('only whole Tor bridge lines are taken', bridgeLines('Bridge obfs4 192.0.2.4:443 ABCD cert=x iat-mode=0\n# note\nobfs4 example.com:443 AB\nwebtunnel [2001:db8::1]:443 AB url=https://a.example/x\nobfs4 192.0.2.4:443 ABCD cert=x iat-mode=0'), ['obfs4 192.0.2.4:443 ABCD cert=x iat-mode=0', 'webtunnel [2001:db8::1]:443 AB url=https://a.example/x'])
+    const rc = torrc({ port: 9050, data: 'C:\\a b\\tor', geoip: 'C:\\a b\\geoip', country: 'DE', through: 1080 })
+    same('Tor: the country, the outer tunnel, and paths with spaces', [/ExitNodes \{de\}/i.test(rc), rc.includes('Socks5Proxy 127.0.0.1:1080'), rc.includes('"C:/a b/tor"')], [true, true, true])
 
     console.log('\nProxy left on after a shutdown (on a scratch registry key, not the real proxy setting):')
     const longest = proxyCleanupCommand(65535)
