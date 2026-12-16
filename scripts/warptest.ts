@@ -17,7 +17,7 @@ import { parseLink } from '../src/main/parser'
 import { DEFAULT_SETTINGS } from '../src/main/store'
 import { parseSniList, SNI_LIST_EVERY_MS, SNI_LIST_MAX, SNI_LIST_URLS, SniList } from '../src/main/snilist'
 import { orderSniWays, sniVerdict, type SniWay, markFailedSnis, nameCutTunnel, sniFinderNames, SNI_FINDER_POOL, WARP_EARLY_DEATH_MS, cleanMasqueSnis, GOOL_RETRY_MS, markSnis, SNI_CUT_FORGET_MS, isHostName, isWarpConfig, MASQUE_SNIS, WARP_SNI_CANDIDATES, masqueSni, nextMasqueSni, WARP_STALLED, newWarpConfig, newWarpServer, parseWarpLine, parseWarpShareLink, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpMethods, warpReady, warpServerFromLink, warpShareLink, fastWay, forgetWay, knownWay, rememberWay, spareMethods, takeGateway, WARP_GATEWAYS, type WarpState } from '../src/main/warp'
-import { WARP_FIREFOX_PEERS, psiphonArgs, rescueMethods } from '../src/main/warp'
+import { WARP_FIREFOX_PEERS, psiphonArgs, rescueMethods, steadyFirst } from '../src/main/warp'
 import { WARP_NO_WAY } from '../src/main/core'
 import { FIREFOX_SIGN_IN, newFirefoxServer } from '../src/main/firefox'
 import { currentNetwork, networkCode } from '../src/main/hello'
@@ -170,6 +170,8 @@ function offline() {
   const auto = warpMethods({ method: 'auto' })
   check(!knownWay(rememberWay({}, 'home', { method: 'h3', peer: '162.159.198.2:443', name: 'www.chess.com', firefox: 'start', at: Date.now() }), 'home', auto), 'a way through Firefox VPN that 0.8.8 remembered is ignored')
   check(rescueMethods('h2-hidden', auto).join() === 'h2-hidden,h2,h3' && rescueMethods('h3', ['h3']).join() === 'h3', 'a dead tunnel without a spare: every fast way, or only the one the user chose')
+  const cuts = new Map([['h2-hidden', [Date.now() - 60_000, Date.now()]], ['h2', [Date.now()]], ['h3', [Date.now() - 3_600_000, Date.now() - 3_600_000]]])
+  check(steadyFirst(['h2-hidden', 'h2', 'h3'], cuts).join() === 'h2,h3,h2-hidden', 'a method cut twice lately goes last; one cut, or old ones, change nothing')
   const psi = psiphonArgs(1234, 10810, 'C:\\data\\fox', 'C:\\pt\\psi.exe', 'DE').join(' ')
   check(psi.includes('--psiphon-only --bind 127.0.0.1:1234 --upstream socks5://127.0.0.1:10810') && psi.includes('--psiphon-region DE') && !/--masque|--h[23]/.test(psi), 'Psiphon inside Firefox VPN runs without WARP')
   check(warpFullSpeedRegion('fast:DE') === 'DE' && warpFullSpeedRegion('DE') === undefined && warpFullSpeedRegion('fast:NL') === undefined && warpFullSpeedRegion('') === undefined, 'only Germany is a full-speed exit')
@@ -567,6 +569,66 @@ async function liveSpare() {
     if (relay) kill(relay)
     const cut = await until(() => inside.wonWarp !== first, 30)
     check(!!relay && cut !== undefined && core.status.startedAt === startedAt && (await works()), `the tunnel cut on the way: apps are on the spare after ${cut?.toFixed(1)} s (${core.logs.slice(mark).find((l) => /so apps move to the spare/.test(l.text))?.text})`)
+    await core.stop()
+    check((await until(() => processes('aether.exe') === aethers && processes('bridge-hello.exe') === relays, 10)) !== undefined, 'nothing is left running')
+
+    console.log('A name search of its own while connected')
+    const search = core as unknown as {
+      diagnoseWarp(only: undefined, on: (d: { names: { state: string }[]; hopeless?: boolean; error?: string }) => void, find: boolean, background: boolean): Promise<{ names: { state: string }[]; hopeless?: boolean; error?: string }>
+      testWarpNameOver(way: string, n: { state: string }, emit: () => void, ms: number): Promise<void>
+      launchWarpApart(method: string, port: number, opts: object): Promise<{ stalled?: boolean }>
+      launchWarp(method: string, port: number, opts: { fresh?: boolean }): Promise<unknown>
+      dropSpare(why: string, blame?: boolean): void
+      scanningWarp: boolean
+      diagnosisHalted: boolean
+    }
+    const suspend = (pid: number) =>
+      execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -Name N -Namespace W -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h);'; [W.N]::NtSuspendProcess((Get-Process -Id ${pid}).Handle)`], { stdio: 'ignore' })
+    // A network like the user's: the test tunnels are cut after a while, whatever the name, and a hidden name doesn't help.
+    const [over, launch] = [search.testWarpNameOver, search.launchWarp]
+    let [now, most, holdMs] = [0, 0, 3000]
+    search.testWarpNameOver = async (_way, n) => {
+      most = Math.max(most, ++now)
+      for (let i = 0; i < holdMs / 100 && !search.diagnosisHalted; i++) await new Promise((r) => setTimeout(r, 100))
+      now--
+      n.state = search.diagnosisHalted ? 'waiting' : 'cut'
+    }
+    search.launchWarp = async (method, p, opts) => {
+      if (opts.fresh) throw new Error('blocked here')
+      return launch.call(core, method, p, opts)
+    }
+    const find = () => search.diagnoseWarp(undefined, () => undefined, true, true)
+    await core.start(warp, settings, [])
+    const gaveUp = await find()
+    check(!!gaveUp.hopeless && most === 2 && gaveUp.names.length <= 8, `names that are all cut: it gives up after ${gaveUp.names.length}, ${most} at once`)
+    holdMs = 60_000
+    search.dropSpare('test', false)
+    const long = find()
+    check((await until(() => !!inside.spareWarp, 40)) !== undefined && search.scanningWarp, 'a spare is opened while it runs')
+    const since = core.status.startedAt
+    const used = inside.wonWarp!
+    search.dropSpare('test', false)
+    suspend(used.child.pid)
+    const rescued = await until(() => inside.wonWarp !== used, 40)
+    check(rescued !== undefined && core.status.startedAt === since && (await works()), `the tunnel in use dies: working again after ${rescued?.toFixed(1)} s without reconnecting`)
+    check((await long).error === 'Stopped' && said(/stopped, because the tunnel in use/), 'and the search has made way')
+    const other = find()
+    await new Promise((r) => setTimeout(r, 3000))
+    await core.start(warp, settings, [])
+    check(core.status.state === 'running' && (await other).error === 'Stopped' && (await works()), 'connecting again during a search works')
+    search.testWarpNameOver = over
+    search.launchWarp = launch
+    const apart = search.launchWarpApart
+    search.launchWarpApart = async (m, p, o) => {
+      const w = await apart.call(core, m, p, o)
+      setTimeout(() => (w.stalled = true), 4000)
+      return w
+    }
+    const cutName = { name: 'www.chess.com', state: 'running' }
+    Object.assign(core, { diagnosisState: 'running', diagnosisStopped: false })
+    await search.testWarpNameOver('h2', cutName, () => undefined, 30_000)
+    check(cutName.state === 'cut', 'a test tunnel that was cut once counts as cut, even if it comes back by itself')
+    search.launchWarpApart = apart
     await core.stop()
     check((await until(() => processes('aether.exe') === aethers && processes('bridge-hello.exe') === relays, 10)) !== undefined, 'nothing is left running')
 

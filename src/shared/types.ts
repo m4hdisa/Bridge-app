@@ -159,6 +159,8 @@ export interface WarpDiagnosis {
   finder?: { total: number; checked: number; passed: number }
   /** Bridge started it by itself while connected, because few clean names were left. */
   background?: boolean
+  /** That search gave up: every name it tried was cut or did not connect. */
+  hopeless?: boolean
 }
 
 export interface WarpNames {

@@ -296,6 +296,13 @@ export const SNI_SCREEN_PARALLEL = 16
 export const SNI_FINDER_PARALLEL = 6
 export const SNI_FINDER_NAME_MS = 30_000
 export const SNI_FINDER_ENOUGH = 4
+/** A search Bridge starts by itself while connected shares the line with apps, so it goes gently. */
+export const SNI_BACKGROUND_PARALLEL = 2
+export const SNI_BACKGROUND_SCREEN = 4
+/** It gives up once this many names carried nothing and none did: the firewall here cuts them whatever the name. */
+export const SNI_HOPELESS_AFTER = 6
+/** And then waits this long before looking again. */
+export const SNI_HOPELESS_WAIT_MS = 3 * 60 * 60 * 1000
 /** A run starts no new names after this long; the next one goes further down the list. */
 export const SNI_FINDER_MS = 8 * 60 * 1000
 /** Names cut or failed lately are left out of a run, unless fewer than this many would remain. */
@@ -522,6 +529,8 @@ export const WARP_FIREFOX_TUNNEL_MS = 15_000
 /** How long it is left alone after it failed. */
 export const WARP_FIREFOX_REST_MS = 5 * 60 * 1000
 /** After a tunnel that only started through it was cut, the next ones run inside it for this long. */
+/** A method this often cut soon after connecting, in WARP_CUTS_WINDOW_MS, goes behind the others. */
+export const WARP_CUTS_TO_AVOID = 2
 export const WARP_CUTS_WINDOW_MS = 10 * 60 * 1000
 
 /** Psiphon alone, dialling out through a local SOCKS proxy (Firefox VPN). `data` is where it keeps its files. */
@@ -634,6 +643,16 @@ export const SPARE_AFTER_FAILING_MS = 5_000
  */
 export function spareMethods(used: WarpMethod, allowed: WarpMethod[]): WarpMethod[] {
   return dedupe([...(allowed.includes('h2-hidden') ? ['h2-hidden'] : []), used]) as WarpMethod[]
+}
+
+/** Puts the methods whose tunnels the firewall kept cutting lately last. `cuts`: when, for each method. */
+export function steadyFirst(ways: WarpMethod[], cuts: Map<string, number[]>, now = Date.now()): WarpMethod[] {
+  const bad = (w: WarpMethod) => cutOften(w, cuts, now)
+  return [...ways.filter((w) => !bad(w)), ...ways.filter(bad)]
+}
+
+export function cutOften(method: WarpMethod, cuts: Map<string, number[]>, now = Date.now()): boolean {
+  return (cuts.get(method) ?? []).filter((t) => now - t < WARP_CUTS_WINDOW_MS).length >= WARP_CUTS_TO_AVOID
 }
 
 /** The same when the tunnel in use is already dead: the fast ways that are left too, since apps are waiting. */
