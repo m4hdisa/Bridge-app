@@ -519,16 +519,15 @@ export const WARP_FIREFOX_COUNTRY = 'DE'
 /** How long Firefox VPN may take to connect for this, and one tunnel through it. */
 export const WARP_FIREFOX_CONNECT_MS = 40_000
 export const WARP_FIREFOX_TUNNEL_MS = 15_000
-/** How long the other ways have before Firefox VPN joins in, and how long it is left alone after it failed. */
-export const WARP_FIREFOX_AFTER_MS = 15_000
+/** How long it is left alone after it failed. */
 export const WARP_FIREFOX_REST_MS = 5 * 60 * 1000
-/** This many tunnels cut soon after connecting, in this time, and Firefox VPN goes first. */
-export const WARP_CUTS_TO_FIREFOX = 2
+/** After a tunnel that only started through it was cut, the next ones run inside it for this long. */
 export const WARP_CUTS_WINDOW_MS = 10 * 60 * 1000
-/** A way without Firefox VPN that has stayed up this long beside a tunnel inside it takes over, to save its data. */
-export const WARP_LEAVE_FIREFOX_MS = 2 * 60 * 1000
-/** How long a way through Firefox VPN is remembered for a network, so the others get another chance. */
-const FIREFOX_WAY_MS: Record<WarpFirefox, number> = { start: 24 * 60 * 60 * 1000, all: 6 * 60 * 60 * 1000 }
+
+/** Psiphon alone, dialling out through a local SOCKS proxy (Firefox VPN). `data` is where it keeps its files. */
+export function psiphonArgs(port: number, proxyPort: number, data: string, bin: string, region?: string): string[] {
+  return ['--psiphon-only', '--bind', `127.0.0.1:${port}`, '--upstream', `socks5://127.0.0.1:${proxyPort}`, '--psiphon-bin', bin, '--psiphon-dir', data, '--config', `${data}.toml`, ...(region ? ['--psiphon-region', region] : [])]
+}
 
 export interface PsiphonChain {
   bin: string
@@ -591,7 +590,8 @@ const WARP_NETWORKS_MAX = 12
 export function knownWay(state: WarpState, net: string | undefined, methods: WarpMethod[], now = Date.now()): WarpWay | undefined {
   const way = net ? state.networks?.[net] : undefined
   if (!way?.peer || !way.name) return undefined
-  if (way.firefox) return now - way.at < FIREFOX_WAY_MS[way.firefox] ? way : undefined
+  // 0.8.8 went through Firefox VPN by itself and remembered that; now only the user's choice does.
+  if (way.firefox) return undefined
   if (!methods.includes(way.method)) return undefined
   // The firewall can't read a hidden name, so it doesn't matter there.
   if (way.method === 'h2-hidden') return way
@@ -614,12 +614,17 @@ export function forgetWay(state: WarpState, net: string | undefined): WarpState 
 }
 
 /** The spare tunnel: how long after connecting it starts, when it is first checked, and how often after that. */
-export const SPARE_AFTER_MS = 15_000
-export const SPARE_FIRST_CHECK_MS = 30_000
+export const SPARE_AFTER_MS = 5_000
+export const SPARE_FIRST_CHECK_MS = 10_000
 export const SPARE_CHECK_MS = 60_000
 /** How long a spare may take to connect, and the longest wait before another try when none does. */
 export const SPARE_CONNECT_MS = 40_000
 export const SPARE_WAIT_MAX_MS = 15 * 60 * 1000
+/** After a spare that was up is cut, the next one starts this soon (twice as long each time in a row). */
+export const SPARE_AGAIN_MS = 2_000
+/** With the tunnel in use already dead: how long each way may take, and how long before Bridge connects all over instead. */
+export const SPARE_RESCUE_MS = 15_000
+export const WARP_RESCUE_MS = 30_000
 /** How long the tunnel in use may miss its health checks before the spare takes over; Bridge connects again after 15 s. */
 export const SPARE_AFTER_FAILING_MS = 5_000
 
@@ -629,6 +634,11 @@ export const SPARE_AFTER_FAILING_MS = 5_000
  */
 export function spareMethods(used: WarpMethod, allowed: WarpMethod[]): WarpMethod[] {
   return dedupe([...(allowed.includes('h2-hidden') ? ['h2-hidden'] : []), used]) as WarpMethod[]
+}
+
+/** The same when the tunnel in use is already dead: the fast ways that are left too, since apps are waiting. */
+export function rescueMethods(used: WarpMethod, allowed: WarpMethod[]): WarpMethod[] {
+  return dedupe([...spareMethods(used, allowed), ...(['h2', 'h3'] as const).filter((m) => allowed.includes(m))]) as WarpMethod[]
 }
 
 /**

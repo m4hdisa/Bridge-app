@@ -269,7 +269,7 @@ function ConnectionPanel({ status, viaWarp, warpCode, down, up }: { status: Core
           </>
         )}
       </div>
-      {status.warpFirefox && <FirefoxLine use={status.warpFirefox} />}
+      {(status.warpFirefox || status.firefoxPsiphon) && <FirefoxLine use={status.warpFirefox ?? 'all'} psiphon={status.firefoxPsiphon} />}
       <div className="grid grid-cols-2 border-t">
         <div className="flex items-center gap-2 px-3.5 py-2.5">
           <ArrowDown className="text-brand size-4" />
@@ -290,8 +290,8 @@ function ConnectionPanel({ status, viaWarp, warpCode, down, up }: { status: Core
   )
 }
 
-/** WARP goes through Firefox VPN; with all of it inside, also what is left of the Mozilla account's monthly data. */
-function FirefoxLine({ use }: { use: WarpFirefox }) {
+/** WARP or Psiphon goes through Firefox VPN; with all of it inside, also what is left of the Mozilla account's monthly data. */
+function FirefoxLine({ use, psiphon }: { use: WarpFirefox; psiphon?: CoreStatus['firefoxPsiphon'] }) {
   const [left, setLeft] = useState<string>()
   useEffect(() => {
     if (use !== 'all') return
@@ -315,7 +315,7 @@ function FirefoxLine({ use }: { use: WarpFirefox }) {
     <div className="flex items-center gap-2.5 border-t px-3.5 py-2.5">
       <Emoji name="fox" className="size-5 shrink-0" />
       <div className="min-w-0 flex-1 text-xs leading-snug">
-        <div className="font-medium">{use === 'all' ? t('All of it through Firefox VPN') : t('Started through Firefox VPN')}</div>
+        <div className="font-medium">{psiphon === 'on' ? t('Psiphon inside Firefox VPN') : psiphon ? t("Psiphon didn't connect; Firefox VPN alone") : use === 'all' ? t('All of it through Firefox VPN') : t('Started through Firefox VPN')}</div>
         <div className="text-muted-foreground">{use === 'start' ? t("Runs on your own internet; hardly uses your Mozilla account's data") : left ? t('Monthly data left: {left}', { left }) : t("Uses your Mozilla account's monthly data")}</div>
       </div>
     </div>
@@ -333,7 +333,7 @@ function ConnectError({ error, firefox, onRetry, onLogs, onNames }: { error: str
       <AlertDescription>
         <p className="line-clamp-3">{t(error)}</p>
         {noWay && <p className="mt-1">{t('Bridge is now looking for server names that get through on your network, and connects again when it finds one.')}</p>}
-        {noWay && !firefox && <p className="mt-1">{t('With Firefox VPN added and signed in (Servers page), Bridge can also take WARP through it.')}</p>}
+        {noWay && <p className="mt-1">{firefox ? t('Or pick Firefox VPN under Location on the Free WARP card.') : t('Or add Firefox VPN on the Servers page and sign in, then pick it under Location on the Free WARP card.')}</p>}
         <div className="mt-2 flex flex-wrap gap-2">
           <Button size="sm" onClick={onRetry}>
             {t('Try again')}

@@ -15,7 +15,7 @@ import { checkForUpdate, downloadInstaller, runInstaller } from './updater'
 import { isWarp, isWarpConfig, newWarpConfig, newWarpServer } from './warp'
 import { isFirefox, newFirefoxServer } from './firefox'
 import { normalizeSite } from '../shared/sites'
-import { AUTO_SERVER, usesTun } from '../shared/types'
+import { AUTO_SERVER, PSIPHON_REGIONS, usesTun } from '../shared/types'
 import type { AppRule, AppState, CoreStatus, Engine, ImportResult, LogLine, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, Subscription, UpdateStatus, WarpOptions } from '../shared/types'
 
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -505,16 +505,16 @@ let failingOver = false
 const WARP_RECOVERY_WAIT_MS = [0, 60_000, 120_000, 300_000, 600_000]
 let warpRecoveries = 0
 let warpRecoveredAt = 0
-function recoverWarp(): void {
+function recoverTunnel(name: string): void {
   const wait = WARP_RECOVERY_WAIT_MS[Math.min(warpRecoveries, WARP_RECOVERY_WAIT_MS.length - 1)]
   if (Date.now() - warpRecoveredAt < wait) return
   failingOver = true
   warpRecoveries++
   warpRecoveredAt = Date.now()
-  core.log(`Free WARP stopped carrying traffic, so Bridge connects it again${warpRecoveries > 1 ? ` (try ${warpRecoveries})` : ''}`, 'warn')
+  core.log(`${name} stopped carrying traffic, so Bridge connects it again${warpRecoveries > 1 ? ` (try ${warpRecoveries})` : ''}`, 'warn')
   core.markDeadWarpName()
   void connect()
-    .catch((e) => core.log(`Free WARP: connecting again failed: ${e instanceof Error ? e.message : e}`, 'error'))
+    .catch((e) => core.log(`${name}: connecting again failed: ${e instanceof Error ? e.message : e}`, 'error'))
     .finally(() => {
       failingOver = false
       failedChecks = 0
@@ -536,8 +536,8 @@ function watchHealth(s: CoreStatus): void {
   if (failedChecks < 2 || h.checkedAt - failingSince < FAILOVER_AFTER_MS || failingOver) return
   if (!(store.state.settings.autoServer || onPublic)) {
     // Connecting again can't help when the computer's own internet is down too.
-    // Not while Free WARP moves to another server name in place: that is the fix already under way.
-    if (s.warp && s.health?.internet?.ok !== false && !core.warpSwapping) recoverWarp()
+    // Not while Free WARP moves to another tunnel in place, or opens one: that is the fix already under way.
+    if ((s.warp || s.firefoxPsiphon) && s.health?.internet?.ok !== false && !core.warpSwapping && !core.warpRescuing) recoverTunnel(s.warp ? 'Free WARP' : 'Firefox VPN')
     return
   }
   failingOver = true
@@ -796,6 +796,17 @@ handle('setFirefoxLocation', async (code: string) => {
   store.update((s) => {
     const server = s.servers.find(isFirefox)
     if (server) server.firefox = { ...server.firefox, location }
+  })
+  pushState()
+  const server = store.state.servers.find((s) => s.id === store.state.selectedServerId)
+  if (server && isFirefox(server)) await reconnectIfRunning()
+})
+handle('setFirefoxPsiphon', async (choice: string) => {
+  const c = String(choice ?? '')
+  const psiphon = c === 'auto' || PSIPHON_REGIONS.includes(c) ? c : undefined
+  store.update((s) => {
+    const server = s.servers.find(isFirefox)
+    if (server) server.firefox = { ...server.firefox, psiphon }
   })
   pushState()
   const server = store.state.servers.find((s) => s.id === store.state.selectedServerId)

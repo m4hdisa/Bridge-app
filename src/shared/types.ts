@@ -31,8 +31,8 @@ export interface ServerProfile {
   warp?: WarpOptions
   /** Set on configs from public lists, whose operators nobody knows: what was measured when found. Auto only uses them when there is nothing else. */
   publicConfig?: { downMbps?: number; exit?: string }
-  /** Set on the Firefox VPN server (Mozilla's free proxies through Arman VPN's core); `outbound` is only a placeholder. `location` is a country code, missing for the recommended one. */
-  firefox?: { location?: string }
+  /** Set on the Firefox VPN server (Mozilla's free proxies through Arman VPN's core); `outbound` is only a placeholder. `location` is a country code, missing for the recommended one. `psiphon`: Psiphon runs inside it, leaving from that country ('auto': any). */
+  firefox?: { location?: string; psiphon?: string }
 }
 
 /** A Mozilla account signed in to Firefox VPN, with what is left of its monthly data. */
@@ -238,8 +238,7 @@ export const WARP_FULL_SPEED = 'fast:'
 export const WARP_FULL_SPEED_REGIONS = ['DE']
 
 /**
- * Settings.warpPsiphon's value for WARP always through Firefox VPN. Without it Free WARP does that by
- * itself where no other way gets through (see raceWithFirefox in core.ts).
+ * Settings.warpPsiphon's value for WARP through Firefox VPN. With any other, Free WARP never uses it.
  */
 export const WARP_FIREFOX = 'firefox'
 
@@ -444,6 +443,8 @@ export interface CoreStatus {
   warp?: boolean
   /** The WARP tunnel in use was started through Firefox VPN, or runs inside it. */
   warpFirefox?: WarpFirefox
+  /** On Firefox VPN with Psiphon chosen inside it: whether it runs, or didn't connect and Firefox VPN is used alone. */
+  firefoxPsiphon?: 'on' | 'failed'
 }
 
 export interface ExitLocation {
@@ -605,6 +606,8 @@ export interface BridgeApi {
   addFirefoxServer(): Promise<void>
   /** A country code, or '' for the recommended one. Reconnects if Firefox VPN is in use. */
   setFirefoxLocation(code: string): Promise<void>
+  /** Psiphon inside Firefox VPN: '' is off, 'auto' any country, or a country code. Reconnects if it is in use. */
+  setFirefoxPsiphon(choice: string): Promise<void>
   /** Makes a share link for a WARP server or config, with a new WARP account made just for it. */
   shareWarp(id: string): Promise<string>
   /** Puts the user's own WARP+ key on the Free WARP account. */

@@ -324,7 +324,12 @@ export function createMockBridge(): BridgeApi {
     },
     setFirefoxLocation: async (code) => {
       const ff = state.servers.find((s) => s.firefox)
-      if (ff) ff.firefox = { location: code.toUpperCase() || undefined }
+      if (ff) ff.firefox = { ...ff.firefox, location: code.toUpperCase() || undefined }
+      emitState()
+    },
+    setFirefoxPsiphon: async (choice) => {
+      const ff = state.servers.find((s) => s.firefox)
+      if (ff) ff.firefox = { ...ff.firefox, psiphon: choice || undefined }
       emitState()
     },
     forgetWarpName: async (name) => {
@@ -508,6 +513,7 @@ export function createMockBridge(): BridgeApi {
         warp: state.servers.find((s) => s.id === state.selectedServerId)?.engine === 'aether' || undefined,
         // Through Firefox VPN: localStorage "bridge.mockFirefox" = all shows it with all the traffic inside.
         warpFirefox: state.servers.find((s) => s.id === state.selectedServerId)?.engine === 'aether' && state.settings.warpPsiphon === 'firefox' ? (localStorage.getItem('bridge.mockFirefox') === 'all' ? 'all' : 'start') : undefined,
+        firefoxPsiphon: state.servers.find((s) => s.id === state.selectedServerId)?.firefox?.psiphon ? (localStorage.getItem('bridge.mockFirefox') === 'failed' ? 'failed' : 'on') : undefined,
         otherTunnels: ['EZConnect (Wintun Userspace Tunnel)'],
         health: { server: { ok: true, latency: 412, checkedAt: now }, internet: { ok: true, latency: 96, checkedAt: now } }
       })

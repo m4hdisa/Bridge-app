@@ -9,6 +9,7 @@ import { t } from '@/i18n'
 import { CloudflareMark, countryName, EmptyState, FASTEST, Flag, FOX, LatencyPill, PageHeader, RoundFlag, warpLocation, warpUsesPsiphon } from '@/components/common'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -748,7 +749,7 @@ function WarpCard({
     ? `${t('Only the start of the connection goes through Psiphon in this country; then the tunnel moves to your own internet, so it runs at full speed while the exit stays there. Needs UDP (HTTP/3), and connecting can take up to three minutes.')} ${t("If it doesn't get through on your network at the time, Bridge connects with Fastest instead.")}`
     : warpUsesPsiphon(psiphon)
     ? `${t('WARP from Iran usually exits in Iran, even with two hops. Psiphon, carried inside WARP, leaves from another country, so sites that refuse Iranian users open. It is slower, connecting takes up to a minute and a half longer, and calls and games that use UDP may not work. The traffic passes through the Psiphon network.')} ${t("If Psiphon doesn't connect on your network at the time, Bridge connects with Fastest instead.")}`
-    : t('Tries every fast way at once and keeps the fastest that works. The exit is usually registered in Iran: filtering is bypassed, but sites that block Iranian users may refuse.') + (firefox ? ` ${t('When no way gets through, Bridge tries WARP through Firefox VPN by itself.')}` : '')
+    : t('Tries every fast way at once and keeps the fastest that works. The exit is usually registered in Iran: filtering is bypassed, but sites that block Iranian users may refuse.') + (firefox ? ` ${t('If nothing gets through on your network, try Firefox VPN here.')}` : '')
   return (
     <Card className={cn(selected && 'border-brand/50', folded && foldedCard)}>
       <CardHeader className={cn(folded && foldedHeader)}>
@@ -1258,6 +1259,37 @@ function FirefoxCard({ server: s, selectedId, connected, run }: { server: Server
               ) : (
                 accounts.map((a) => <FirefoxAccountRow key={a.id} account={a} onRemove={() => run(async () => (await api.firefoxRemoveAccount(a.id), await load()))} />)
               )}
+            </div>
+          )}
+
+          {info && (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm font-medium">{t('Psiphon inside it')}</div>
+                <Select value={s.firefox?.psiphon ?? 'off'} onValueChange={(v) => run(async () => (await api.setFirefoxPsiphon(v === 'off' ? '' : v), !selected && v !== 'off' && ready && (await api.selectServer(s.id))))}>
+                  <SelectTrigger className="w-52" aria-label={t('Psiphon inside it')}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="off">{t('Off')}</SelectItem>
+                    <SelectItem value="auto">
+                      <span className="flex items-center gap-2">
+                        <RoundFlag className="size-4" />
+                        {t('Any country')}
+                      </span>
+                    </SelectItem>
+                    {PSIPHON_REGIONS.map((code) => (
+                      <SelectItem key={code} value={code}>
+                        <span className="flex items-center gap-2">
+                          <RoundFlag code={code} className="size-4" />
+                          {countryName(code)}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <p className="text-muted-foreground text-xs">{t("Psiphon connects through Firefox VPN, without WARP, and your traffic leaves from its country. Slower, uses the account's monthly data, and calls and games that use UDP may not work. If Psiphon doesn't connect, Firefox VPN is used alone. The traffic passes through the Psiphon network.")}</p>
             </div>
           )}
 

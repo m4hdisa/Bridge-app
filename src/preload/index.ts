@@ -41,6 +41,7 @@ const api: BridgeApi = {
   firefoxPingLocations: invoke('firefoxPingLocations'),
   addFirefoxServer: invoke('addFirefoxServer'),
   setFirefoxLocation: invoke('setFirefoxLocation'),
+  setFirefoxPsiphon: invoke('setFirefoxPsiphon'),
   onWarpDiagnosis: subscribe('warpDiagnosis'),
   onFirefoxInfo: subscribe('firefoxInfo'),
   onWarpSpeed: subscribe('warpSpeed'),
