@@ -48,7 +48,8 @@ const HOST_NAME = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,
 const CHECK_LABELS: Record<WarpCheck['id'], string> = {
   internet: 'Your internet',
   address: 'WARP address',
-  udp: 'HTTP/3 (UDP)'
+  udp: 'HTTP/3 (UDP)',
+  hidden: 'Hidden server name'
 }
 
 function checkText(c: WarpCheck): string {
@@ -58,6 +59,7 @@ function checkText(c: WarpCheck): string {
   if (c.id === 'internet') return c.state === 'ok' ? t('Works ({ms} ms)', { ms: c.ms ?? 0 }) : t("Doesn't work")
   if (c.id === 'address' && c.state === 'ok' && c.ipv6) return t('Reachable only over IPv6 ({ms} ms)', { ms: c.ms ?? 0 })
   if (c.id === 'address') return c.state === 'ok' ? t('Reachable ({ms} ms)', { ms: c.ms ?? 0 }) : t('Blocked')
+  if (c.id === 'hidden') return c.state === 'ok' ? t('Gets through: no clean name is needed here') : t("Doesn't get through here")
   return c.state === 'ok' ? t('Gets through') : t('Blocked: Bridge uses HTTP/2, which is slower')
 }
 
@@ -81,6 +83,14 @@ function nameText(n: WarpNameResult, finished: boolean): string {
 /** Names matter over HTTP/2 only, so a network that lets HTTP/3 through can do without a clean one. */
 const H3_WORKS = 'No name got through over HTTP/2, but HTTP/3 works on this network, and Free WARP connects with it.'
 
+const HIDDEN_WORKS = 'No name got through, but a hidden server name works on this network, and Free WARP connects with it.'
+
+/** Why Free WARP connects even though no name got through, if it does. */
+function withoutNames(d: WarpDiagnosis): string | undefined {
+  const ok = (id: WarpCheck['id']) => d.checks.some((c) => c.id === id && c.state === 'ok')
+  return ok('hidden') ? HIDDEN_WORKS : ok('udp') ? H3_WORKS : undefined
+}
+
 /** What the test found, in a sentence or two. */
 function verdict(d: WarpDiagnosis): string | undefined {
   if (d.running || d.error) return undefined
@@ -90,7 +100,7 @@ function verdict(d: WarpDiagnosis): string | undefined {
   const def = d.names.find((n) => n.name === AETHER_DEFAULT)
   if (def && (def.state === 'cut' || def.state === 'no-tunnel')) parts.push(t("This network blocks WARP's usual server name ({name}).", { name: AETHER_DEFAULT }))
   if (works.length) parts.push(t('{ok} of {n} names get through. Free WARP now uses {name}.', { ok: works.length, n: tested.length, name: d.current }))
-  else if (tested.length && d.checks.some((c) => c.id === 'udp' && c.state === 'ok')) parts.push(t(H3_WORKS))
+  else if (tested.length && withoutNames(d)) parts.push(t(withoutNames(d)!))
   else if (tested.length) parts.push(t('No name got through here. The firewall may be blocking WARP itself now: try a location through Psiphon, or one of your own servers.'))
   return parts.join(' ')
 }
@@ -410,7 +420,7 @@ export function SniFinder({ connected, run }: { connected: boolean; run: PagePro
             {d.error && <p className="text-destructive text-xs">{d.error === 'Stopped' ? t('Stopped. The clean names found so far are kept.') : t(d.error)}</p>}
             {!running && !d.error && tested.length > 0 && !tested.some((n) => n.state === 'works') && (
               <p className="text-xs">
-                {t(d.checks.some((c) => c.id === 'udp' && c.state === 'ok') ? H3_WORKS : 'No name got through this time. Run it again: the next search goes further down the list.')}
+                {t(withoutNames(d) ?? 'No name got through this time. Run it again: the next search goes further down the list.')}
               </p>
             )}
           </div>
@@ -460,6 +470,7 @@ export function SniFinder({ connected, run }: { connected: boolean; run: PagePro
 const SPEED_METHOD_LABELS: Partial<Record<WarpMethod, string>> = {
   h2: 'HTTP/2',
   'h2-fragment': 'HTTP/2 + fragment',
+  'h2-hidden': 'HTTP/2, hidden name',
   h3: 'HTTP/3'
 }
 

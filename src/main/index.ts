@@ -24,6 +24,7 @@ const resourcesDir = app.isPackaged ? process.resourcesPath : join(app.getAppPat
 const dataDir = app.getPath('userData')
 const store = new Store(join(dataDir, 'state.json'))
 const perAppHelper = join(resourcesDir, 'perapp', 'bridge-perapp.exe')
+const helloHelper = join(resourcesDir, 'hello', 'bridge-hello.exe')
 const core = new Core({
   singBox: join(resourcesDir, 'core', 'sing-box.exe'),
   xray: join(resourcesDir, 'xray', 'xray.exe'),
@@ -31,6 +32,7 @@ const core = new Core({
   psiphon: join(resourcesDir, 'aether', 'pt', 'psiphon-tunnel-core.exe'),
   perApp: perAppHelper,
   fox: join(resourcesDir, 'fox', 'bridge-fox.exe'),
+  hello: helloHelper,
   rulesDir: join(resourcesDir, 'rules'),
   dataDir: join(dataDir, 'core')
 })
@@ -208,7 +210,7 @@ core.on('warpFailed', () => {
   void core.findWarpNamesAfterFailure().then((found) => {
     const still = store.state.servers.find((s) => s.id === store.state.selectedServerId)
     if (!found || core.status.state !== 'stopped' || store.state.selectedServerId !== tried || !still || !isWarp(still)) return
-    core.log('Free WARP: the SNI finder found server names that get through, so Bridge connects again')
+    core.log('Free WARP: the SNI finder found a way that gets through, so Bridge connects again')
     void connect().catch((e) => core.log(`Free WARP: connecting again failed: ${e instanceof Error ? e.message : e}`, 'error'))
   })
 })
@@ -1039,7 +1041,7 @@ app.whenReady().then(async () => {
   // If a previous run crashed while connected, undo what it left behind: its engines (a sing-box
   // left in a TUN mode would keep slowing every app), the system proxy setting, and fake IPs in
   // Windows' DNS cache.
-  const engines = [join(resourcesDir, 'core', 'sing-box.exe'), join(resourcesDir, 'xray', 'xray.exe'), join(resourcesDir, 'aether', 'aether.exe'), join(resourcesDir, 'aether', 'pt', 'psiphon-tunnel-core.exe'), perAppHelper]
+  const engines = [join(resourcesDir, 'core', 'sing-box.exe'), join(resourcesDir, 'xray', 'xray.exe'), join(resourcesDir, 'aether', 'aether.exe'), join(resourcesDir, 'aether', 'pt', 'psiphon-tunnel-core.exe'), perAppHelper, helloHelper]
   const leftover = await stopLeftoverEngines(engines).catch(() => 0)
   if (leftover) core.log(`Stopped ${leftover} engine program(s) a previous run of Bridge left running`, 'warn')
   await clearSystemProxy(store.state.settings.mixedPort).catch(() => undefined)

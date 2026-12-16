@@ -18,6 +18,7 @@ const needed = [
   'perapp/install-driver.ps1',
   'perapp/WindowsPacketFilter-3.6.2.1-x64.msi.bin',
   'perapp/WindowsPacketFilter-EULA.rtf',
+  'hello/bridge-hello.exe',
   'rules/geoip-ir.srs',
   'rules/geosite-ir.srs',
   'icon.png',

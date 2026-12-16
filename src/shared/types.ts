@@ -80,7 +80,7 @@ export interface FirefoxSignIn {
 export type Engine = 'sing-box' | 'xray' | 'aether'
 
 /** How the free WARP server reaches Cloudflare. Which ones get through depends on the network. */
-export type WarpMethod = 'gool' | 'gool-h3' | 'mim-h2' | 'mim' | 'h3' | 'h2' | 'h2-fragment' | 'h2-ipv6' | 'wireguard'
+export type WarpMethod = 'gool' | 'gool-h3' | 'mim-h2' | 'mim' | 'h3' | 'h2' | 'h2-fragment' | 'h2-hidden' | 'h2-ipv6' | 'wireguard'
 
 export interface WarpOptions {
   /**
@@ -119,7 +119,8 @@ export type WarpCheckState = 'waiting' | 'running' | 'ok' | 'fail' | 'skipped'
 
 /** One step of the network test. */
 export interface WarpCheck {
-  id: 'internet' | 'address' | 'udp'
+  /** `hidden`: a tunnel whose server name the firewall can't read (see hello.ts). */
+  id: 'internet' | 'address' | 'udp' | 'hidden'
   state: WarpCheckState
   /** How long it took, when it worked. */
   ms?: number
@@ -180,6 +181,8 @@ export interface WarpFastWay {
   peer: string
   mbps: number
   at: number
+  /** The network it was measured on (see networkCode in hello.ts). */
+  net?: string
 }
 
 /**
@@ -217,6 +220,7 @@ export const WARP_METHODS: { id: WarpMethod; label: string; hint: string; auto: 
   { id: 'h3', label: 'MASQUE over HTTP/3', hint: 'Fastest. Needs UDP, which some networks block (often Irancell).', auto: true },
   { id: 'h2', label: 'MASQUE over HTTP/2', hint: 'Runs over TCP, for networks that block QUIC / UDP.', auto: true },
   { id: 'h2-fragment', label: 'HTTP/2 + fragment', hint: 'Splits the TLS handshake, for networks that reset it (some home internet).', auto: true },
+  { id: 'h2-hidden', label: 'HTTP/2, hidden name', hint: "Hides the server name from the firewall, so it doesn't depend on a clean one.", auto: true },
   { id: 'h2-ipv6', label: 'HTTP/2 over IPv6', hint: "For Hamrah-e Aval (MCI), which filters Cloudflare's IPv4 addresses. Needs IPv6.", auto: true },
   { id: 'wireguard', label: 'WireGuard', hint: 'Classic WARP. Usually blocked in Iran; not tried by Auto.', auto: false }
 ]

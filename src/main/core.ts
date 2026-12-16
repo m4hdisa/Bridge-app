@@ -12,7 +12,8 @@ import { networkInterfaces } from 'node:os'
 import { DnsRelay } from './dnsrelay'
 import { DOH_SERVERS, pickDirectDns, ServerResolver } from './resolve'
 import { buildXrayConfig, needsRelay, xrayServer, xrayWithServerIp, type XrayOutbound } from './xray'
-import { cleanMasqueSnis, fastestTry, fastWay, markSnis, sniRecentlyCut, SNI_RESERVE, SNI_SEARCH_EVERY_MS, GOOL_RETRY_MS, isHostName, isWarp, masqueSni, masqueSniOrder, SPEED_FIND_AGAIN, SPEED_FIND_HOLD_MS, SPEED_FIND_MEASURE, speedFindTries, SNI_FINDER_ENOUGH, SNI_FINDER_NAME_MS, SNI_FINDER_PARALLEL, SNI_FINDER_MS, sniFinderNames, markFailedSnis, nameCutTunnel, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_ADDRESS6, MASQUE_SNIS, orderSniWays, sniVerdict, type SniTally, type SniWay, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, type WarpHandoff, warpRegisterArgs, warpShareLink, type WarpState } from './warp'
+import { cleanMasqueSnis, fastestTry, fastWay, markSnis, sniRecentlyCut, SNI_RESERVE, SNI_SEARCH_EVERY_MS, GOOL_RETRY_MS, isHostName, isWarp, masqueSni, masqueSniOrder, SPEED_FIND_AGAIN, SPEED_FIND_HOLD_MS, SPEED_FIND_MEASURE, speedFindTries, SNI_FINDER_ENOUGH, SNI_FINDER_NAME_MS, SNI_FINDER_PARALLEL, SNI_FINDER_MS, sniFinderNames, markFailedSnis, nameCutTunnel, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_ADDRESS6, MASQUE_SNIS, orderSniWays, sniVerdict, type SniTally, type SniWay, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, type WarpHandoff, warpRegisterArgs, warpShareLink, type WarpState, forgetWay, knownWay, rememberWay, SPARE_AFTER_FAILING_MS, WARP_EARLY_DEATH_MS, WARP_TEST_HIDDEN_MS, SPARE_AFTER_MS, SPARE_CHECK_MS, SPARE_CONNECT_MS, SPARE_FIRST_CHECK_MS, SPARE_WAIT_MAX_MS, spareMethods, takeGateway, takesGateway, WARP_OWN_GATEWAY_MS, WARP_WAY_MS, WARP_WAY_PROVEN_MS } from './warp'
+import { currentNetwork, startHelloRelay, type HelloRelay, type HelloStyle } from './hello'
 import { clearSystemProxy, flushDns, freePort, hasInternetIpv6, internetIpv6, networkInfo, setHostRoutes, setSystemProxy } from './system'
 import { handoffCandidates } from './handoff'
 import { findPathMtu, MTU_TARGETS } from './mtu'
@@ -40,6 +41,8 @@ export interface CorePaths {
   perApp?: string
   /** bridge-fox.exe (Arman VPN's core, renamed), for Firefox VPN (see firefox.ts). */
   fox?: string
+  /** bridge-hello.exe, which hides the server name of Free WARP's tunnels (see hello.ts). */
+  hello?: string
 }
 
 function socksOutbound(port: number): ServerProfile['outbound'] {
@@ -145,8 +148,9 @@ const WARP_PEER_MS = 25_000
 const WARP_PREFER_WAIT_MS = 60_000
 /** How long Psiphon gets, once WARP is up, to carry a first HTTPS request. */
 const PSIPHON_READY_MS = 90_000
-/** The id suffix of Free WARP's spare outbound (see swapWarpName). */
+/** The id suffix of Free WARP's extra outbounds, and how many there are: one for the spare tunnel and one to move to (see WarpSlots). */
 const WARP_SPARE = '-spare'
+const WARP_EXTRA_SLOTS = 2
 /** How often the health check also asks the direct line (the VPN server is asked every HEALTH_INTERVAL_MS). */
 const DIRECT_CHECK_EVERY_MS = 5_000
 /** After a failed connect, the SNI finder doesn't run again sooner than this. */
@@ -174,6 +178,29 @@ interface WarpAccount {
   verify: boolean
 }
 
+/**
+ * Free WARP's local ports in the running config, each with its own outbound: the tunnel in use is on
+ * one, the spare on another, and the last is free for a tunnel to move to (see swapWarp).
+ */
+interface WarpSlots {
+  tags: string[]
+  ports: number[]
+  active: number
+  /** Where the spare is, or is being started. */
+  spare?: number
+}
+
+interface WarpLaunch {
+  peer?: string
+  timeoutMs?: number
+  fresh?: boolean
+  account?: WarpAccount
+  sni?: string
+  style?: HelloStyle
+  /** True once the tunnel is no longer wanted: nothing new is started for it. */
+  halt?: () => boolean
+}
+
 interface WarpWinner {
   method: WarpMethod
   port: number
@@ -185,9 +212,18 @@ interface WarpWinner {
   readyMs: number
   /** Psiphon's local SOCKS port, when it rides inside this tunnel. */
   psiphonPort?: number
-  /** The server name in its ClientHello (none for WireGuard). */
+  /** The server name the firewall reads in its ClientHello (none for WireGuard or a hidden name). */
   sni?: string
-  /** Its local SOCKS port is what sing-box uses, so another tunnel can take over (see swapWarpName). */
+  /** The server name it connected with, hidden or not. */
+  name: string
+  /** How the name is hidden, for h2-hidden. */
+  style?: HelloStyle
+  account: WarpAccount
+  /** Since when apps use it; a spare has none. */
+  inUseAt?: number
+  /** Its way is remembered for this network (see rememberWarpWay). */
+  remembered?: boolean
+  /** Its local SOCKS port is what sing-box uses, so another tunnel can take over (see swapWarp). */
   swappable?: boolean
   /** When it began to carry traffic. */
   wonAt: number
@@ -525,16 +561,50 @@ export class Core extends EventEmitter {
     return child
   }
 
+  /** The gateways given out lately (see takeGateway). */
+  private gatewaysUsed = new Map<string, number>()
+
+  /**
+   * launchWarp on a gateway that no other tunnel has: one, then another, and what time is left on
+   * the ones Aether's scan finds. A hidden name is tried the other way round on the second.
+   */
+  private async launchWarpApart(method: WarpMethod, port: number, opts: WarpLaunch = {}): Promise<WarpWinner> {
+    const style = opts.style ?? this.helloStyle
+    if (opts.peer || !takesGateway(method)) return this.launchWarp(method, port, { ...opts, style })
+    const until = Date.now() + (opts.timeoutMs ?? WARP_ATTEMPT_MS)
+    for (const s of [style, style === 0 ? 1 : 0] as HelloStyle[]) {
+      try {
+        return await this.launchWarp(method, port, { ...opts, style: s, peer: takeGateway(this.gatewaysUsed), timeoutMs: WARP_OWN_GATEWAY_MS })
+      } catch (e) {
+        if (opts.halt?.()) throw e
+      }
+    }
+    return this.launchWarp(method, port, { ...opts, style, timeoutMs: Math.max(WARP_OWN_GATEWAY_MS, until - Date.now()) })
+  }
+
+  private get helloStyle(): HelloStyle {
+    return this.readWarpState().helloStyle === 1 ? 1 : 0
+  }
+
   /**
    * Starts one WARP attempt; resolves once Aether serves a working tunnel on `port`. `peer` is a
    * saved gateway to use without scanning; `fresh` ignores the last working gateway.
    */
-  private async launchWarp(method: WarpMethod, port: number, opts: { peer?: string; timeoutMs?: number; fresh?: boolean; account?: WarpAccount; sni?: string } = {}): Promise<WarpWinner> {
+  private async launchWarp(method: WarpMethod, port: number, opts: WarpLaunch = {}): Promise<WarpWinner> {
     const timeoutMs = opts.timeoutMs ?? (this.handoff ? WARP_HANDOFF_MS : WARP_ATTEMPT_MS)
     const account = opts.account ?? this.ownWarpAccount
     // Finding configs measures WARP itself, so Psiphon only rides along when connecting.
     const psiphon = this.psiphonChain && !opts.fresh ? { ...this.psiphonChain, port: await freePort() } : undefined
-    const sni = opts.sni ?? masqueSni(this.readWarpState())
+    const name = opts.sni ?? masqueSni(this.readWarpState())
+    const hidden = method === 'h2-hidden'
+    const style = hidden ? (opts.style ?? this.helloStyle) : undefined
+    // Only a name the firewall can read can be what it cut a tunnel for.
+    const sni = method === 'wireguard' || hidden ? undefined : name
+    const relay: HelloRelay | undefined = hidden ? await startHelloRelay(this.paths.hello, style!) : undefined
+    if (opts.halt?.()) {
+      relay?.stop()
+      throw new Cancelled()
+    }
     return new Promise((resolve, reject) => {
       const t0 = Date.now()
       let won: WarpWinner | undefined
@@ -543,7 +613,7 @@ export class Core extends EventEmitter {
       let refused = 0
       let stalls: number[] = []
       const handoff = opts.fresh || method !== 'h3' ? undefined : this.handoff
-      const child = this.spawnAether(warpArgs(method, port, account.config, opts.peer, opts.fresh, account.verify, psiphon, sni, handoff), `warp ${method}`, (text) => {
+      const child = this.spawnAether(warpArgs(method, port, account.config, opts.peer, opts.fresh, account.verify, psiphon, name, handoff, relay?.port), `warp ${method}`, (text) => {
         if (won) {
           // Only Gool checks its exit before serving; the others print it just after.
           won.exit ??= warpExitCountry(text)
@@ -552,12 +622,9 @@ export class Core extends EventEmitter {
             won.stalled = true
             const now = Date.now()
             stalls = [...stalls.filter((t) => now - t < WARP_STALL_WINDOW_MS), now]
-            if (stalls.length >= WARP_STALLS_TO_SWITCH) {
-              stalls = []
-              const next = this.switchMasqueSni(sni)
-              // The tunnel in use moves to the next name in place, and the VPN stays connected.
-              if (next && this.wonWarp === won) void this.swapWarpName(won, next)
-            }
+            const often = stalls.length >= WARP_STALLS_TO_SWITCH
+            if (often) stalls = []
+            void this.warpStalled(won, often)
           }
           return
         }
@@ -585,7 +652,10 @@ export class Core extends EventEmitter {
             peer: gateway,
             readyMs: Date.now() - t0,
             psiphonPort: psiphon?.port,
-            sni: method === 'wireguard' ? undefined : sni,
+            sni,
+            name,
+            style,
+            account,
             // With Psiphon inside, or a handshake made abroad, the tunnel can't simply be restarted.
             swappable: !opts.fresh && !psiphon && !handoff,
             wonAt: Date.now(),
@@ -593,18 +663,22 @@ export class Core extends EventEmitter {
           })
         )
       })
+      // 'close' and not 'exit', whose listeners killProcess takes off.
+      child.once('close', () => relay?.stop())
       // A test's tunnel: Stop ends it at once, even while Bridge is connected.
       if (opts.fresh) {
         this.testChildren.add(child)
         child.once('exit', () => this.testChildren.delete(child))
       }
+      // It fails once the program has really ended, so the next one can have its port.
+      let late = false
       const timer = setTimeout(() => {
+        late = true
         child.kill()
-        reject(new Error(`${warpLabel(method)}: no working gateway within ${timeoutMs / 1000} s`))
       }, timeoutMs)
       child.once('exit', (code) => {
         clearTimeout(timer)
-        if (!won) reject(new Error(`${warpLabel(method)}: stopped (exit code ${code})`))
+        if (!won) reject(new Error(`${warpLabel(method)}: ${late ? `no working gateway within ${timeoutMs / 1000} s` : `stopped (exit code ${code})`}`))
       })
     })
   }
@@ -868,7 +942,11 @@ export class Core extends EventEmitter {
     }
     // Fastest starts with the way the speed finder measured fastest, on its gateway, and races
     // every way only if that doesn't answer.
-    const fast = !shared && !peer && !this.handoff ? fastWay(this.readWarpState()) : undefined
+    const own = !shared && !peer && !this.handoff
+    const net = own ? await currentNetwork(this.paths.hello) : undefined
+    this.checkCancelled(gen)
+    const halt = () => this.status.state !== 'starting' || gen !== this.startGen
+    const fast = own ? fastWay(this.readWarpState(), net) : undefined
     if (fast && !winner) {
       this.log(`Free WARP: connecting the fastest way the speed finder found, ${warpLabel(fast.method)} with ${fast.name} via ${fast.peer}`)
       this.progress('Connecting the fastest way the speed finder found')
@@ -879,6 +957,20 @@ export class Core extends EventEmitter {
         this.writeWarpState({ ...state, fast: undefined })
         this.log(`Free WARP: the speed finder's way didn't answer (${e instanceof Error ? e.message : e}); racing every way, and from now on too. Run the speed finder again to find a new one.`, 'warn')
         this.progress("The fastest way didn't answer; looking for another")
+        return undefined
+      })
+      this.checkCancelled(gen)
+    }
+    // Then the way that last kept working on this internet connection.
+    const known = own && !winner ? knownWay(this.readWarpState(), net, methods) : undefined
+    if (known && !(fast && fast.peer === known.peer)) {
+      this.log(`Free WARP: connecting the way that last worked on this network, ${warpLabel(known.method)}${known.method === 'h2-hidden' ? '' : ` with ${known.name}`} via ${known.peer}`)
+      this.progress('Connecting the way that worked last time on this network')
+      winner = await this.launchWarp(known.method, await freePort(), { peer: known.peer, timeoutMs: WARP_WAY_MS, account, sni: known.name, style: known.style, halt }).catch((e) => {
+        this.checkCancelled(gen)
+        this.writeWarpState(forgetWay(this.readWarpState(), net))
+        this.log(`Free WARP: that way didn't answer this time (${e instanceof Error ? e.message : e}); racing every way`, 'warn')
+        this.progress("Last time's way didn't answer; looking for another")
         return undefined
       })
       this.checkCancelled(gen)
@@ -894,8 +986,9 @@ export class Core extends EventEmitter {
     await Promise.all(losers.map((c) => killProcess(c)))
     this.checkCancelled(gen)
     this.watchWarp(won)
+    won.inUseAt = Date.now()
     this.wonWarp = won
-    this.log(`Free WARP connected with ${warpLabel(won.method)}${won.exit ? `, exit ${won.exit}` : ''}${won.peer ? ` via ${won.peer}` : ''}${won.method === 'wireguard' ? '' : `, server name ${masqueSni(this.readWarpState())}`} (local SOCKS ${won.port})`)
+    this.log(`Free WARP connected with ${warpLabel(won.method)}${won.exit ? `, exit ${won.exit}` : ''}${won.peer ? ` via ${won.peer}` : ''}${won.method === 'h2-hidden' ? ', server name hidden' : won.sni ? `, server name ${won.sni}` : ''} (local SOCKS ${won.port})`)
     if (won.exit === 'IR') {
       this.log(
         'Free WARP: Cloudflare registers this exit address in Iran. Filtering is still bypassed (the traffic leaves abroad), but sites that block Iranian users may refuse. If one does, choose another country under Location on the Free WARP card.',
@@ -953,61 +1046,223 @@ export class Core extends EventEmitter {
     if (await this.firefox.wantsPing().catch(() => false)) void this.pingFirefox(false).catch(() => undefined)
   }
 
-  /** Disconnects when the tunnel in use goes away by itself (not one that another took over from). */
+  /** When the tunnel in use goes away by itself (not one that another took over from), the spare takes over, or else Bridge disconnects. */
   private watchWarp(won: WarpWinner): void {
-    won.child.once('exit', (code) => {
+    won.child.once('exit', async (code) => {
+      if (this.spareWarp === won) return this.dropSpare('its program stopped', false)
       if (this.status.state !== 'running' || this.wonWarp !== won) return
       this.log(`WARP core stopped unexpectedly (exit code ${code})`, 'error')
+      if ((await this.moveToSpare('its program stopped', false)) || this.status.state !== 'running' || this.wonWarp !== won) return
       void this.stop().then(() => this.setStatus({ state: 'stopped', error: 'WARP core stopped unexpectedly, see Logs' }))
     })
   }
 
   /**
-   * Moves Free WARP to the server name `name` while staying connected: a new tunnel starts on the
-   * spare port the running config already has (see warpSlots), sing-box switches to it once it
-   * works, and the old one is stopped. Only connections that went through the old tunnel are
-   * closed; the adapter and everything else stay as they are. If it doesn't work, Bridge's health
-   * check connects again as before.
+   * Moves Free WARP to another tunnel while staying connected: a new one, on another gateway and with
+   * the server name `name` if it shows one, starts on a spare port the running config already has
+   * (see WarpSlots). Only connections that went through the old tunnel are closed; the adapter and
+   * everything else stay as they are. If it doesn't work, Bridge's health check connects again.
    */
-  private async swapWarpName(old: WarpWinner, name: string): Promise<void> {
+  private async swapWarp(old: WarpWinner, name: string): Promise<void> {
     const slots = this.warpSlots
-    const api = this.api
-    if (!slots || !api || !old.swappable || this.swappingWarp || this.status.state !== 'running') return
+    if (!slots || !old.swappable || this.swappingWarp || this.status.state !== 'running') return
     this.swappingWarp = true
     const gen = this.startGen
-    const next = slots.active === 0 ? 1 : 0
+    const to = slots.ports.findIndex((_, i) => i !== slots.active && i !== slots.spare)
+    const where = old.method === 'h2-hidden' ? 'another gateway' : `the server name ${name}`
+    const halt = () => this.status.state !== 'running' || gen !== this.startGen || this.wonWarp !== old
     try {
-      this.log(`Free WARP: moving to the server name ${name} without disconnecting`)
-      const w = await this.launchWarp(old.method, slots.ports[next], { peer: old.peer, sni: name })
-      if (this.status.state !== 'running' || gen !== this.startGen || this.wonWarp !== old) {
+      this.log(`Free WARP: moving to ${where} without disconnecting`)
+      const w = await this.launchWarpApart(old.method, slots.ports[to], { sni: name, account: old.account, timeoutMs: SPARE_CONNECT_MS, halt })
+      if (halt()) {
         this.warpChildren.delete(w.child)
         await killProcess(w.child)
         return
       }
-      await clashPut(api, '/proxies/proxy', { name: slots.tags[next] })
-      slots.active = next
       this.watchWarp(w)
-      this.wonWarp = w
-      w.exit ??= old.exit
-      this.warpChildren.delete(old.child)
-      await killProcess(old.child)
-      this.log(`Free WARP: now on ${name}${w.peer ? ` via ${w.peer}` : ''} (local SOCKS ${w.port}); the VPN stayed connected`)
-      void this.checkHealth()
+      await this.useWarpTunnel(w, old, to)
     } catch (e) {
-      this.log(`Free WARP: could not move to ${name} without disconnecting (${e instanceof Error ? e.message : e}); if the tunnel stays down, Bridge connects again`, 'warn')
+      this.log(`Free WARP: could not move to ${where} without disconnecting (${e instanceof Error ? e.message : e}); if the tunnel stays down, Bridge connects again`, 'warn')
     } finally {
       this.swappingWarp = false
     }
     void this.keepSniReserve()
   }
 
-  /** Free WARP's two local ports in the running config: the tunnel in use and a spare, for swapWarpName. */
-  private warpSlots?: { tags: [string, string]; ports: [number, number]; active: 0 | 1 }
+  /** Puts apps on the tunnel `w`, which is up on slot `to`, and ends the one they were on. */
+  private async useWarpTunnel(w: WarpWinner, old: WarpWinner, to: number): Promise<void> {
+    const slots = this.warpSlots
+    const api = this.api
+    if (!slots || !api) throw new Error('not connected')
+    await clashPut(api, '/proxies/proxy', { name: slots.tags[to] })
+    slots.active = to
+    w.inUseAt = Date.now()
+    w.exit ??= old.exit
+    this.wonWarp = w
+    this.failingSince = undefined
+    this.warpChildren.delete(old.child)
+    await killProcess(old.child)
+    this.log(`Free WARP: now on ${warpLabel(w.method)}${w.sni ? ` with ${w.sni}` : ''}${w.peer ? ` via ${w.peer}` : ''} (local SOCKS ${w.port}); the VPN stayed connected`)
+    void this.checkHealth()
+    if (!this.spareWarp) this.planSpare(SPARE_AFTER_MS)
+  }
+
+  /** Free WARP's local ports in the running config, for swapWarp and the spare tunnel. */
+  private warpSlots?: WarpSlots
   private swappingWarp = false
-  /** True while Free WARP moves to another server name; reconnecting then would only get in its way. */
+  /** True while Free WARP moves to another tunnel; reconnecting then would only get in its way. */
   get warpSwapping(): boolean {
     return this.swappingWarp
   }
+
+  /** A second tunnel kept up while connected, that apps move to the moment the one in use fails. */
+  private spareWarp?: WarpWinner
+  /** What the Free WARP server in use is set to. */
+  private warpOptions?: ServerProfile['warp']
+  private spareTimer?: NodeJS.Timeout
+  private spareFails = 0
+  /** Since when the tunnel in use has missed every health check. */
+  private failingSince?: number
+
+  private planSpare(ms: number): void {
+    clearTimeout(this.spareTimer)
+    this.spareTimer = setTimeout(() => void this.tendSpare().catch((e) => this.log(`Free WARP: spare tunnel: ${e instanceof Error ? e.message : e}`, 'warn')), ms)
+  }
+
+  /** Waits longer after each failure in a row. */
+  private planSpareLater(): void {
+    this.planSpare(Math.min(SPARE_CHECK_MS * 2 ** this.spareFails++, SPARE_WAIT_MAX_MS))
+  }
+
+  private dropSpare(why: string, blame = true): void {
+    const spare = this.spareWarp
+    if (!spare) return
+    this.spareWarp = undefined
+    if (this.warpSlots) this.warpSlots.spare = undefined
+    this.warpChildren.delete(spare.child)
+    void killProcess(spare.child)
+    if (this.status.state !== 'running') return
+    if (blame) this.blameWarpWay(spare)
+    this.log(`Free WARP: the spare tunnel is gone (${why}); Bridge opens another in a while`)
+    this.planSpareLater()
+  }
+
+  /** Checks the spare tunnel, or opens one when there is none. */
+  private async tendSpare(): Promise<void> {
+    const won = this.wonWarp
+    const slots = this.warpSlots
+    if (!won?.swappable || !slots || this.status.state !== 'running' || prefersForeignExit(won.method)) return
+    const spare = this.spareWarp
+    if (spare) {
+      const up = (await quickPing(spare.port)) ?? (await quickPing(spare.port))
+      if (this.spareWarp !== spare) return
+      // With the computer's own internet down neither tunnel answers, and that is not the spare's fault.
+      if (up === undefined && this.status.health?.internet?.ok !== false) return this.dropSpare("it doesn't answer")
+      if (up !== undefined) {
+        this.spareFails = 0
+        void this.keepSniReserve()
+      }
+      return this.planSpare(SPARE_CHECK_MS)
+    }
+    // One is being opened already.
+    if (slots.spare !== undefined) return
+    if (this.swappingWarp || this.scanningWarp || this.status.health?.internet?.ok === false) return this.planSpare(SPARE_CHECK_MS)
+    const gen = this.startGen
+    const slot = slots.ports.findIndex((_, i) => i !== slots.active)
+    slots.spare = slot
+    const halt = () => this.status.state !== 'running' || gen !== this.startGen || !this.wonWarp
+    const state = this.readWarpState()
+    const ways = spareMethods(won.method, warpMethods(this.warpOptions))
+    // Either way of hiding the name was cut here: the other method first from now on.
+    if (this.spareFails >= 2) ways.reverse()
+    for (const method of ways) {
+      // The other clean name, so a name the firewall learns doesn't take both.
+      const name = method === 'h2-hidden' || state.sniChosen || !won.sni ? won.name : nextMasqueSni(won.sni, state)
+      const w = await this.launchWarpApart(method, slots.ports[slot], { sni: name, account: won.account, timeoutMs: SPARE_CONNECT_MS, halt }).catch((e) => {
+        if (!halt()) this.log(`Free WARP: no spare tunnel yet: ${e instanceof Error ? e.message : e}`)
+        return undefined
+      })
+      if (halt()) {
+        if (w) {
+          this.warpChildren.delete(w.child)
+          await killProcess(w.child)
+        }
+        return
+      }
+      if (!w) continue
+      this.spareWarp = w
+      this.watchWarp(w)
+      this.log(`Free WARP: a spare tunnel is ready (${warpLabel(w.method)}${w.sni ? ` with ${w.sni}` : ''}${w.peer ? ` via ${w.peer}` : ''}); if this one is cut, apps move to it at once`)
+      return this.planSpare(SPARE_FIRST_CHECK_MS)
+    }
+    slots.spare = undefined
+    this.planSpareLater()
+    void this.keepSniReserve()
+  }
+
+  /** Moves apps to the spare tunnel, if there is one and it still carries traffic. `blame`: the network did it (see blameWarpWay). */
+  private async moveToSpare(why: string, blame = true): Promise<boolean> {
+    const old = this.wonWarp
+    const spare = this.spareWarp
+    const slots = this.warpSlots
+    if (!old || !spare || slots?.spare === undefined || this.swappingWarp || this.status.state !== 'running') return false
+    this.swappingWarp = true
+    try {
+      const up = await quickPing(spare.port, 4000)
+      if (this.spareWarp !== spare || this.wonWarp !== old || this.status.state !== 'running') return false
+      // Neither answers: the line itself may be down, so the spare stays; its own check decides.
+      if (up === undefined) return false
+      this.log(`Free WARP: ${why}, so apps move to the spare tunnel`, 'warn')
+      const to = slots.spare
+      this.spareWarp = undefined
+      slots.spare = undefined
+      // The line is fine, so what failed is this tunnel: its way isn't the one to start with next time.
+      if (blame) this.blameWarpWay(old)
+      await this.useWarpTunnel(spare, old, to)
+      return true
+    } catch (e) {
+      this.log(`Free WARP: could not move to the spare tunnel (${e instanceof Error ? e.message : e})`, 'warn')
+      return false
+    } finally {
+      this.swappingWarp = false
+    }
+  }
+
+  /** Aether says a tunnel's traffic is dropped; `often` once it has several times in a short while. */
+  private async warpStalled(won: WarpWinner, often: boolean): Promise<void> {
+    if (won === this.spareWarp) return this.dropSpare('its traffic is dropped')
+    if (won === this.wonWarp && (await this.moveToSpare("the tunnel's traffic is dropped"))) return
+    if (!often || (this.wonWarp && this.wonWarp !== won)) return
+    const next = won.sni ? this.switchMasqueSni(won.sni) : won.name
+    if (!won.sni) this.blameWarpWay(won)
+    // The tunnel in use moves on in place, and the VPN stays connected.
+    if (next && this.wonWarp === won) void this.swapWarp(won, next)
+  }
+
+  /** A tunnel that died soon after connecting: its server name, or its way of hiding it, gives way to the next. */
+  private blameWarpWay(won: WarpWinner): void {
+    if (nameCutTunnel(won)) this.switchMasqueSni(won.sni!)
+    if (won.method === 'h2-hidden' && Date.now() - won.wonAt < WARP_EARLY_DEATH_MS) this.writeWarpState({ ...this.readWarpState(), helloStyle: won.style === 0 ? 1 : 0 })
+    if (Date.now() - won.wonAt >= WARP_EARLY_DEATH_MS) return
+    // Where a tunnel with this way was remembered, another is raced for next time.
+    const state = this.readWarpState()
+    const net = Object.entries(state.networks ?? {}).find(([, way]) => way.method === won.method && way.peer === won.peer)?.[0]
+    if (net) this.writeWarpState(forgetWay(state, net))
+  }
+
+  /** Once the tunnel in use has lasted, its way is the first to try next time on this network. */
+  private async rememberWarpWay(): Promise<void> {
+    const won = this.wonWarp
+    if (!won?.inUseAt || won.remembered || won.indirect || won.account.verify || !won.peer || prefersForeignExit(won.method) || Date.now() - won.inUseAt < WARP_WAY_PROVEN_MS) return
+    won.remembered = true
+    // Asked again: the computer may have changed networks since it connected.
+    const net = await currentNetwork(this.paths.hello)
+    if (!net || this.wonWarp !== won) return
+    const state = this.readWarpState()
+    this.writeWarpState({ ...rememberWay(state, net, { method: won.method, peer: won.peer, name: won.name, style: won.style, at: Date.now() }), ...(won.style !== undefined ? { helloStyle: won.style } : {}) })
+    this.log(`Free WARP: ${warpLabel(won.method)} via ${won.peer} keeps working here, so Bridge starts with it next time on this network`)
+  }
+
   /** When the background name search last ran. */
   private sniSearchAt = 0
 
@@ -1017,6 +1272,8 @@ export class Core extends EventEmitter {
    * cut, it then moves to the best name found.
    */
   private async keepSniReserve(): Promise<void> {
+    // With a hidden name working here, clean ones hardly matter.
+    if (this.wonWarp?.method === 'h2-hidden' || this.spareWarp?.method === 'h2-hidden') return
     const state = this.readWarpState()
     const left = cleanMasqueSnis(state)
     if (left.length > SNI_RESERVE || this.scanningWarp || this.status.state !== 'running') return
@@ -1028,7 +1285,7 @@ export class Core extends EventEmitter {
     if (!d || d.error || !won?.sni || this.status.state !== 'running') return
     const now = this.readWarpState()
     const best = masqueSni(now)
-    if (best !== won.sni && sniRecentlyCut(now, won.sni)) void this.swapWarpName(won, best)
+    if (best !== won.sni && sniRecentlyCut(now, won.sni)) void this.swapWarp(won, best)
   }
 
   /**
@@ -1041,7 +1298,7 @@ export class Core extends EventEmitter {
     this.sniSearchAt = Date.now()
     this.log('Free WARP could not connect, so Bridge looks for server names that get through on your network (Tools, SNI finder)')
     const d = await this.diagnoseWarp(undefined, (x) => this.emit('warpDiagnosis', x), true, true).catch(() => undefined)
-    return !!d && !d.error && d.names.some((n) => n.state === 'works')
+    return !!d && !d.error && (d.names.some((n) => n.state === 'works') || d.checks.some((c) => c.id === 'hidden' && c.state === 'ok'))
   }
 
   /** Races `methods` (each on its own port) and returns the winner; see raceWarp. */
@@ -1057,7 +1314,7 @@ export class Core extends EventEmitter {
     if (prefer && !wait) this.log(`Free WARP: ${foreign ? 'Gool' : 'HTTP/3'} didn't get through recently, so Bridge takes the first way that works (it gets waited for again after ${GOOL_RETRY_MS / 3_600_000} h)`)
     let winner: WarpWinner
     try {
-      winner = await this.raceWarp(attempts, wait ? prefer : undefined, account)
+      winner = await this.raceWarp(attempts, wait ? prefer : undefined, account, () => this.status.state !== 'starting' || gen !== this.startGen)
     } catch (e) {
       this.checkCancelled(gen)
       const reasons = e instanceof AggregateError ? e.errors.map((x) => (x instanceof Error ? x.message : String(x))) : [String(e)]
@@ -1091,7 +1348,7 @@ export class Core extends EventEmitter {
       // One speed test at a time, or the tunnels would compete for the line and every number would be wrong.
       let speedTurn: Promise<unknown> = Promise.resolve()
       const tryMethod = async (method: WarpMethod, timeoutMs?: number): Promise<void> => {
-        const w = await this.launchWarp(method, await freePort(), { fresh: true, timeoutMs })
+        const w = await this.launchWarpApart(method, await freePort(), { fresh: true, timeoutMs, halt: () => this.status.state !== 'stopped' })
         try {
           // Give the exit-country line, printed just after the tunnel is up, a moment.
           for (let i = 0; i < 25 && !w.exit; i++) await new Promise((r) => setTimeout(r, 200))
@@ -1344,7 +1601,7 @@ export class Core extends EventEmitter {
    */
   markDeadWarpName(): void {
     const won = this.wonWarp
-    if (won?.sni && nameCutTunnel(won)) this.switchMasqueSni(won.sni)
+    if (won) this.blameWarpWay(won)
   }
 
   /**
@@ -1443,7 +1700,7 @@ export class Core extends EventEmitter {
       }
       const best = fastestTry(f.tries)
       if (!best) throw new Error('No way into WARP carried traffic for half a minute on this network. Run the SNI finder for other clean names, or try Firefox VPN.')
-      f.best = { method: best.method, name: best.name, peer: best.peer!, mbps: best.mbps!, at: Date.now() }
+      f.best = { method: best.method, name: best.name, peer: best.peer!, mbps: best.mbps!, at: Date.now(), net: await currentNetwork(this.paths.hello) }
       const state = this.readWarpState()
       // Its name becomes the one in use, as Bridge's own choice: the firewall may still learn it.
       this.writeWarpState({ ...state, fast: f.best, sni: best.name, sniChosen: undefined })
@@ -1465,7 +1722,7 @@ export class Core extends EventEmitter {
   private async measureWarpWay(x: WarpSpeedTry, emit: () => void): Promise<void> {
     let w: WarpWinner
     try {
-      w = await this.launchWarp(x.method, await freePort(), { fresh: true, timeoutMs: x.method === 'h3' ? WARP_TEST_UDP_MS : WARP_TEST_NAME_MS, sni: x.name })
+      w = await this.launchWarpApart(x.method, await freePort(), { fresh: true, timeoutMs: x.method === 'h3' ? WARP_TEST_UDP_MS : WARP_TEST_NAME_MS, sni: x.name, halt: () => this.diagnosisHalted })
     } catch {
       x.state = this.diagnosisHalted ? 'waiting' : 'no-tunnel'
       return
@@ -1595,7 +1852,7 @@ export class Core extends EventEmitter {
     const d: WarpDiagnosis = {
       running: true,
       startedAt: Date.now(),
-      checks: find ? (['internet', 'udp'] as const).map((id) => ({ id, state: 'waiting' })) : only?.length ? [] : (['internet', 'address', 'udp'] as const).map((id) => ({ id, state: 'waiting' })),
+      checks: find ? (['internet', 'udp', 'hidden'] as const).map((id) => ({ id, state: 'waiting' })) : only?.length ? [] : (['internet', 'address', 'udp', 'hidden'] as const).map((id) => ({ id, state: 'waiting' })),
       names: find ? [] : names.map((name) => ({ name, state: 'waiting' })),
       current: masqueSni(this.readWarpState()),
       ...(find ? { finder: { total: names.length, checked: 0, passed: 0 } } : {}),
@@ -1687,6 +1944,24 @@ export class Core extends EventEmitter {
           await killProcess(w.child)
         }
       })
+      // A hidden name, either way of hiding it: if one holds, Free WARP needs no clean name here.
+      const hidden = check('hidden', async () => {
+        const first = this.helloStyle
+        for (const style of [first, first === 0 ? 1 : 0] as HelloStyle[]) {
+          if (this.diagnosisHalted) return undefined
+          const w = await this.launchWarp('h2-hidden', await freePort(), { fresh: true, style, peer: takeGateway(this.gatewaysUsed), timeoutMs: WARP_TEST_HIDDEN_MS, halt: () => this.diagnosisHalted }).catch(() => undefined)
+          if (!w) continue
+          try {
+            if (sniVerdict((await this.holdTunnel(w.port)).map((x) => x.ok)) !== 'works' || this.diagnosisHalted) continue
+            this.writeWarpState({ ...this.readWarpState(), helloStyle: style })
+            return w.readyMs
+          } finally {
+            this.warpChildren.delete(w.child)
+            await killProcess(w.child)
+          }
+        }
+        return undefined
+      })
       // The finder's quick check: each name that passes joins the list the tunnels work through.
       const screen = async () => {
         let i = 0
@@ -1716,7 +1991,8 @@ export class Core extends EventEmitter {
         screening = false
       }
       // The finder stops once it has enough clean names; the network test goes through its whole list.
-      const enough = () => find && d.names.filter((n) => n.state === 'works').length >= SNI_FINDER_ENOUGH
+      // One Bridge started by itself also stops when a hidden name works: no clean one is needed then.
+      const enough = () => find && (d.names.filter((n) => n.state === 'works').length >= SNI_FINDER_ENOUGH || (background && d.checks.some((c) => c.id === 'hidden' && c.state === 'ok')))
       const timeUp = () => find && Date.now() - d.startedAt > SNI_FINDER_MS
       let next = 0
       const worker = async () => {
@@ -1733,7 +2009,7 @@ export class Core extends EventEmitter {
           emit()
         }
       }
-      await Promise.all([udp, ...(find ? [screen()] : []), ...Array.from({ length: find ? SNI_FINDER_PARALLEL : WARP_TEST_PARALLEL }, worker)])
+      await Promise.all([udp, hidden, ...(find ? [screen()] : []), ...Array.from({ length: find ? SNI_FINDER_PARALLEL : WARP_TEST_PARALLEL }, worker)])
       // Names left when the finder had enough clean ones were simply not needed; the ones left
       // when its time was up get their turn in the next run.
       if (enough() || timeUp()) d.names = d.names.filter((n) => n.state !== 'waiting')
@@ -1741,7 +2017,7 @@ export class Core extends EventEmitter {
       save()
       const show = (n: WarpNameResult) => `${n.name} ${n.state}${n.ipv6 ? ' over IPv6' : ''}${n.state === 'cut' && n.cutAfterS !== undefined ? ` after ${n.cutAfterS} s` : ''}`
       this.log(
-        `${find ? `SNI finder: ${d.finder!.passed} of ${names.length} passed the TLS check` : `Free WARP network test: ${d.checks.map((c) => `${c.id} ${c.state}`).join(', ')}`}${d.checks.length || find ? '; ' : ''}${d.names.map(show).join(', ')}${find ? `; HTTP/3 ${d.checks.find((c) => c.id === 'udp')?.state}` : ''}. Server name now: ${d.current}`
+        `${find ? `SNI finder: ${d.finder!.passed} of ${names.length} passed the TLS check` : `Free WARP network test: ${d.checks.map((c) => `${c.id} ${c.state}`).join(', ')}`}${d.checks.length || find ? '; ' : ''}${d.names.map(show).join(', ')}${find ? `; HTTP/3 ${d.checks.find((c) => c.id === 'udp')?.state}, hidden name ${d.checks.find((c) => c.id === 'hidden')?.state}` : ''}. Server name now: ${d.current}`
       )
     } catch (e) {
       d.error = e instanceof Cancelled ? 'Stopped' : e instanceof Error ? e.message : String(e)
@@ -1783,11 +2059,25 @@ export class Core extends EventEmitter {
     Object.assign(n, { readyMs: undefined, probes: undefined, okProbes: undefined, cutAfterS: undefined, ipv6: undefined }, this.diagnosisHalted && best?.state !== 'works' ? { state: 'waiting' } : best)
   }
 
+  /** Keeps a test tunnel busy for half a minute with a small request every few seconds. */
+  private async holdTunnel(port: number, onAnswer?: (ok: boolean) => void): Promise<{ ok: boolean; atMs: number }[]> {
+    const answers: { ok: boolean; atMs: number }[] = []
+    const t0 = Date.now()
+    while (Date.now() - t0 < WARP_TEST_PROBE_MS && !this.diagnosisHalted) {
+      const at = Date.now()
+      const ok = (await quickPing(port, 5000)) !== undefined
+      answers.push({ ok, atMs: Date.now() - t0 })
+      onAnswer?.(ok)
+      await this.testPause(Math.max(0, WARP_TEST_PROBE_EVERY_MS - (Date.now() - at)))
+    }
+    return answers
+  }
+
   /** One name in a real tunnel: connects, then sends a small request every few seconds for half a minute. */
   private async testWarpNameOver(way: SniWay, n: WarpNameResult, emit: () => void, connectMs: number): Promise<void> {
     let w: WarpWinner
     try {
-      w = await this.launchWarp(way, await freePort(), { fresh: true, timeoutMs: connectMs, sni: n.name })
+      w = await this.launchWarpApart(way, await freePort(), { fresh: true, timeoutMs: connectMs, sni: n.name, halt: () => this.diagnosisHalted })
     } catch {
       n.state = this.diagnosisHalted ? 'waiting' : 'no-tunnel'
       return
@@ -1796,25 +2086,15 @@ export class Core extends EventEmitter {
       n.readyMs = w.readyMs
       n.probes = 0
       n.okProbes = 0
-      let lastOkAt: number | undefined
-      const answers: boolean[] = []
-      const t0 = Date.now()
-      while (Date.now() - t0 < WARP_TEST_PROBE_MS && !this.diagnosisHalted) {
-        const at = Date.now()
-        const ok = (await quickPing(w.port, 5000)) !== undefined
-        n.probes++
-        answers.push(ok)
-        if (ok) {
-          n.okProbes++
-          lastOkAt = Date.now() - t0
-        }
+      const answers = await this.holdTunnel(w.port, (ok) => {
+        n.probes!++
+        if (ok) n.okProbes!++
         emit()
-        await this.testPause(Math.max(0, WARP_TEST_PROBE_EVERY_MS - (Date.now() - at)))
-      }
+      })
       // Stopped halfway: no verdict on a name that hasn't had its half minute.
       if (this.diagnosisHalted) return void (n.state = 'waiting')
-      n.state = sniVerdict(answers)
-      if (n.state === 'cut') n.cutAfterS = Math.round((lastOkAt ?? 0) / 1000)
+      n.state = sniVerdict(answers.map((x) => x.ok))
+      if (n.state === 'cut') n.cutAfterS = Math.round((answers.filter((x) => x.ok).pop()?.atMs ?? 0) / 1000)
     } finally {
       this.warpChildren.delete(w.child)
       await killProcess(w.child)
@@ -1826,7 +2106,7 @@ export class Core extends EventEmitter {
    * running: then it gets a little longer (Gool WARP_PREFER_WAIT_MS, HTTP/3 WARP_PREFER_H3_MS),
    * wins outright if it makes it, and the first one is used if it doesn't.
    */
-  private raceWarp(attempts: { method: WarpMethod; port: number }[], prefer: WarpMethod | undefined, account: WarpAccount): Promise<WarpWinner> {
+  private raceWarp(attempts: { method: WarpMethod; port: number }[], prefer: WarpMethod | undefined, account: WarpAccount, stopped: () => boolean): Promise<WarpWinner> {
     return new Promise((resolve, reject) => {
       // With a foreign exit in mind, any method with two hops will do.
       const foreign = !!prefer && prefersForeignExit(prefer)
@@ -1843,7 +2123,11 @@ export class Core extends EventEmitter {
         resolve(w)
       }
       for (const a of attempts) {
-        this.launchWarp(a.method, a.port, { account }).then(
+        // Plain HTTP/2 goes the usual way, through Aether's scan and its last gateway; the others that
+        // use TCP keep off those addresses.
+        const opts = { account, halt: () => done || stopped() }
+        const launch = a.method === 'h2' ? this.launchWarp(a.method, a.port, opts) : this.launchWarpApart(a.method, a.port, opts)
+        launch.then(
           (w) => {
             settled++
             if (wanted.has(a.method)) return finish(w)
@@ -1993,11 +2277,11 @@ export class Core extends EventEmitter {
       // In TUN modes Xray goes straight out of the real adapter instead of looping through TUN.
       const { server: pinned, alternates: ready } = await timed('Xray', this.viaXray(main, alternatesPinned, tun ? net.interfaceAlias : undefined))
       this.checkCancelled(gen)
-      // Free WARP gets a spare port in the config, so it can move to another server name without
-      // reconnecting (see swapWarpName). Nothing listens there until it does.
+      // Free WARP gets spare ports in the config, so it can move to another tunnel without
+      // reconnecting (see WarpSlots). Nothing listens there until it does.
       const wonWarp = usesWarp ? this.wonWarp : undefined
-      const sparePort = wonWarp?.swappable ? await freePort() : undefined
-      const spare = sparePort ? { ...pinned, id: `${pinned.id}${WARP_SPARE}`, name: `${pinned.name} (spare)`, outbound: socksOutbound(sparePort) } : undefined
+      const sparePorts = wonWarp?.swappable ? await Promise.all(Array.from({ length: WARP_EXTRA_SLOTS }, freePort)) : []
+      const spares = sparePorts.map((port, i) => ({ ...pinned, id: `${pinned.id}${WARP_SPARE}${i + 1}`, name: `${pinned.name} (spare ${i + 1})`, outbound: socksOutbound(port) }))
       const dohDirect = localDns?.type === 'https' ? (localDns.working ?? [localDns.server]) : []
       if (dohDirect.length) this.log(`Direct apps resolve names with DNS-over-HTTPS ${dohDirect.join(', ')}`)
       else if (ownDns) {
@@ -2068,12 +2352,12 @@ export class Core extends EventEmitter {
           dnsRelayPort,
           // xray.exe's traffic (a safety net; it is bound to the real adapter) and aether.exe's
           // (which can't be bound on Windows, so it does reach TUN) must not loop back into the VPN.
-          // aether.exe always: the network test and SNI finder run it while connected to any server.
-          bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...(this.paths.aether ? [this.paths.aether] : [])],
+          // bridge-hello.exe finds its own way past TUN (see dial in native/hello). aether.exe always: the network test and SNI finder run it while connected to any server.
+          bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...[this.paths.aether, this.paths.hello].flatMap((p) => p ?? [])],
           defaultInterface,
           otherInterface: tun ? net.otherInterface : undefined,
           probePort,
-          alternates: spare ? [...others, spare] : others,
+          alternates: [...others, ...spares],
           redirect: redirectTo,
           dnsListen,
           sites: siteDomains(this.sites)
@@ -2109,13 +2393,14 @@ export class Core extends EventEmitter {
       this.probePort = probePort
       this.tunUp = tun
       this.selectable = new Set(kept.length ? [server.id, ...kept.map((s) => s.id)] : [])
-      if (kept.length || spare) {
+      if (kept.length || spares.length) {
         // sing-box puts the selector back on the server it was last switched to (it keeps that in its
         // cache file) instead of the one asked for: a user who picked Free WARP stayed on a public config.
         await clashPut(api, '/proxies/proxy', { name: serverTag(server.id) })
         if (kept.length) this.log(`${kept.length} more server(s) ready; switching to them needs no reconnect`)
       }
-      this.warpSlots = spare && wonWarp ? { tags: [serverTag(server.id), serverTag(spare.id)], ports: [wonWarp.port, sparePort!], active: 0 } : undefined
+      this.warpSlots = spares.length && wonWarp ? { tags: [serverTag(server.id), ...spares.map((s) => serverTag(s.id))], ports: [wonWarp.port, ...sparePorts], active: 0 } : undefined
+      this.warpOptions = usesWarp ? server.warp : undefined
       this.child.once('exit', (code) => this.onUnexpectedExit(code))
       // Apps opened before connecting may have Iran's fake answer (10.10.34.x) for blocked
       // sites in Windows' DNS cache; drop it so they ask again through Bridge's clean DNS.
@@ -2162,7 +2447,9 @@ export class Core extends EventEmitter {
       void this.checkHealth()
       this.healthTimer = setInterval(() => void this.checkHealth(), HEALTH_INTERVAL_MS)
       if (usesWarp && !server.warp?.shared) void this.replaceStarterAccount().catch((e) => this.log(`Free WARP: ${e instanceof Error ? e.message : e}`, 'warn'))
-      if (usesWarp) void this.keepSniReserve()
+      // The spare tunnel shows first whether a hidden name works here; new clean ones may not be needed.
+      if (this.warpSlots) this.planSpare(SPARE_AFTER_MS)
+      else if (usesWarp) void this.keepSniReserve()
       if (usesFirefox) this.pingFirefoxSoon(gen)
     } catch (e) {
       // A step that failed after a cancel (stop() killed what it waited for) counts as cancelled,
@@ -2296,6 +2583,11 @@ export class Core extends EventEmitter {
       this.log(server.ok ? `VPN server is responding again (${server.latency} ms)` : `VPN server is not responding: ${server.error}`, server.ok ? 'info' : 'warn')
     }
     this.setStatus({ ...this.status, health: { server, internet } })
+    if (!this.wonWarp) return
+    if (server.ok) {
+      this.failingSince = undefined
+      void this.rememberWarpWay()
+    } else if (Date.now() - (this.failingSince ??= Date.now()) >= SPARE_AFTER_FAILING_MS) void this.moveToSpare('the tunnel stopped answering')
   }
 
   private get appRulesDir(): string {
@@ -2360,7 +2652,7 @@ export class Core extends EventEmitter {
 
   /** Bridge's own programs, which the Per-App driver must never hand back to Bridge. */
   private ownPrograms(): string[] {
-    return [process.execPath, this.paths.singBox, this.paths.xray, this.paths.aether, this.paths.psiphon, this.paths.perApp].filter((p): p is string => !!p)
+    return [process.execPath, this.paths.singBox, this.paths.xray, this.paths.aether, this.paths.psiphon, this.paths.perApp, this.paths.hello].filter((p): p is string => !!p)
   }
 
   /** The rules bridge-perapp.exe reads. */
@@ -2406,6 +2698,14 @@ export class Core extends EventEmitter {
       return false
     }
     this.wonWarp = undefined
+    this.warpSlots = undefined
+    clearTimeout(this.spareTimer)
+    const spare = this.spareWarp
+    this.spareWarp = undefined
+    if (spare) {
+      this.warpChildren.delete(spare.child)
+      void killProcess(spare.child)
+    }
     this.log(`Switched to ${server.name} without reconnecting (${check.latency} ms)`)
     // The servers kept ready are never Free WARP.
     this.setStatus({ ...this.status, serverId: server.id, health: undefined, exit: undefined, switchedAt: Date.now(), warp: undefined })
@@ -2447,6 +2747,10 @@ export class Core extends EventEmitter {
     this.tunUp = false
     this.selectable.clear()
     this.warpSlots = undefined
+    clearTimeout(this.spareTimer)
+    this.spareWarp = undefined
+    this.spareFails = 0
+    this.failingSince = undefined
     // Apps stop being handed to Bridge before sing-box goes away, so none is left pointing at a closed port.
     if (this.redirect) {
       this.redirect = undefined

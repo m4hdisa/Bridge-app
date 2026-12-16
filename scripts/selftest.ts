@@ -404,7 +404,7 @@ console.log('Defaults (a PC with no other VPN or game tool open)')
   else fail('Discord activity once', 'wrong')
   {
     const tries = speedFindTries(['chatgpt.com', 'openai.com', 'stackoverflow.com', 'claude.ai'])
-    if (tries.length === 7 && tries.filter((x) => x.method === 'h3').length === 1 && !tries.some((x) => x.name === 'claude.ai')) ok('the speed finder measures HTTP/2, the split ClientHello and HTTP/3 once, for the three best names')
+    if (tries.length === 8 && ['h3', 'h2-hidden'].every((m) => tries.filter((x) => x.method === m).length === 1) && !tries.some((x) => x.name === 'claude.ai')) ok('the speed finder measures HTTP/2 and the split ClientHello for the three best names, and a hidden name and HTTP/3 once')
     else fail('speed finder ways', JSON.stringify(tries))
     const best = fastestTry([
       { method: 'h2', name: 'a.com', state: 'cut', peer: '1.1.1.1:443', mbps: 40 },

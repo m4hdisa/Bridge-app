@@ -1,8 +1,8 @@
 // Downloads the sing-box core, the Xray core, the Aether core (free WARP server), Arman VPN's core
 // (Firefox VPN) and the Iran routing rule-sets into resources/.
 // Usage: node scripts/fetch-core.mjs [sing-box version] [xray version] [aether version]
-// FETCH_ONLY=aether (or a comma list of core, xray, aether, arman, perapp, rules) fetches just those;
-// the per-app helper needs Go, so updating one core this way leaves bridge-perapp.exe alone.
+// FETCH_ONLY=aether (or a comma list of core, xray, aether, arman, perapp, hello, rules) fetches just
+// those; the per-app and hidden-name helpers need Go, so updating one core this way leaves them alone.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -139,7 +139,7 @@ function goTool() {
   try {
     execFileSync(go, ['version'], { stdio: 'ignore' })
   } catch {
-    throw new Error('Building bridge-perapp.exe needs Go 1.26 or newer (https://go.dev/dl/); put it on PATH or set GO to its go.exe')
+    throw new Error('Building bridge-perapp.exe and bridge-hello.exe needs Go 1.26 or newer (https://go.dev/dl/); put it on PATH or set GO to its go.exe')
   }
   return go
 }
@@ -194,6 +194,25 @@ async function fetchPerApp() {
   console.log(`Per-App files -> ${perAppDir}`)
 }
 
+// Hidden name (see src/main/hello.ts): Bridge's own bridge-hello.exe, built here from native/hello.
+const helloDir = join(root, 'resources', 'hello')
+
+function buildHello() {
+  rmSync(helloDir, { recursive: true, force: true })
+  mkdirSync(helloDir, { recursive: true })
+  console.log('Building bridge-hello.exe')
+  execFileSync(goTool(), ['build', '-trimpath', '-ldflags', '-s -w -buildid=', '-o', join(helloDir, 'bridge-hello.exe'), '.'], {
+    cwd: join(root, 'native', 'hello'),
+    env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' },
+    stdio: 'inherit'
+  })
+  writeFileSync(
+    join(helloDir, 'SOURCE.txt'),
+    ['bridge-hello.exe: part of Bridge (GPL-3.0-or-later), source in native/hello. Built on golang.org/x/sys', '  (BSD-3-Clause, Copyright 2009 The Go Authors).', ''].join('\r\n')
+  )
+  console.log(`Hidden-name helper -> ${helloDir}`)
+}
+
 async function fetchArman() {
   const base = `https://github.com/armanlife/arman-vpn-client/releases/download/v${ARMAN_VERSION}`
   const url = `${base}/Arman-VPN-${ARMAN_VERSION}-Windows-x64.zip`
@@ -241,6 +260,7 @@ if (wanted('xray')) await fetchXray()
 if (wanted('aether')) await fetchAether()
 if (wanted('arman')) await fetchArman()
 if (wanted('perapp')) await fetchPerApp()
+if (wanted('hello')) buildHello()
 if (wanted('rules')) await fetchRules()
 if (!existsSync(join(coreDir, 'sing-box.exe'))) throw new Error('sing-box.exe missing after extraction')
 if (!existsSync(join(xrayDir, 'xray.exe'))) throw new Error('xray.exe missing after extraction')
@@ -248,3 +268,4 @@ if (!existsSync(join(aetherDir, 'aether.exe'))) throw new Error('aether.exe miss
 if (!existsSync(join(aetherDir, 'pt', 'psiphon-tunnel-core.exe'))) throw new Error('psiphon-tunnel-core.exe missing after extraction')
 if (!existsSync(join(foxDir, 'bridge-fox.exe'))) throw new Error('bridge-fox.exe missing after extraction')
 if (!existsSync(join(perAppDir, 'bridge-perapp.exe'))) throw new Error('bridge-perapp.exe missing after the build')
+if (!existsSync(join(helloDir, 'bridge-hello.exe'))) throw new Error('bridge-hello.exe missing after the build')

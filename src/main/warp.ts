@@ -5,6 +5,7 @@
 //   app -> TUN -> sing-box (rules) -> socks 127.0.0.1 -> aether.exe -> Cloudflare WARP
 import { randomUUID } from 'node:crypto'
 import { deflateRawSync, inflateRawSync } from 'node:zlib'
+import type { HelloStyle } from './hello'
 import { WARP_METHODS, type ServerProfile, type WarpFastWay, type WarpFound, type WarpMethod, type WarpOptions, type WarpSpeedTry } from '../shared/types'
 
 /** Name of the identity file Aether keeps beside `--config` (its WARP account); keep it, or Cloudflare rate-limits new sign-ups. */
@@ -252,6 +253,39 @@ export const SNI_FINDER_POOL = dedupe([
 function dedupe(names: string[]): string[] {
   return [...new Set(names)]
 }
+
+/**
+ * Cloudflare's WARP gateways (the list in Aether's prober.rs; each carried a tunnel on 2026-12-16
+ * except the two left out). Aether's own scan always starts with the same four addresses, so tunnels
+ * started together met there, and when the firewall blocked one for its name it blocked the others'
+ * address with it. Bridge therefore gives each its own.
+ */
+export const WARP_GATEWAYS: string[] = [
+  ...[
+    4, 31, 33, 35, 36, 37, 48, 49, 53, 54, 58, 60, 63, 64, 65, 69, 71, 72, 74, 75, 77, 79, 80, 82, 86, 89, 109, 114, 116, 120, 123, 124, 125, 127, 131, 135, 137, 141, 145, 147, 169, 172, 175, 176,
+    178, 183, 184, 186, 192, 195, 197, 198, 202, 203, 204, 205, 206, 207, 213, 216, 219, 226, 227, 230, 231, 232, 233, 234, 239, 240, 241, 244, 245, 250
+  ].map((n) => `162.159.198.${n}`),
+  ...[[34, 39], [41, 79], [81, 162], [164, 254]].flatMap(([from, to]) => Array.from({ length: to - from + 1 }, (_, i) => `162.159.199.${from + i}`))
+]
+/** A gateway isn't given to another tunnel for this long, while others are left. */
+const GATEWAY_REST_MS = 30 * 60 * 1000
+/** How long a tunnel gets on a gateway of its own before the next one, and finally Aether's scan. */
+export const WARP_OWN_GATEWAY_MS = 10_000
+
+/** A gateway no other tunnel used lately, marked as used in `used`. */
+export function takeGateway(used: Map<string, number>, now = Date.now(), random = Math.random): string {
+  const rested = WARP_GATEWAYS.filter((ip) => now - (used.get(ip) ?? -Infinity) >= GATEWAY_REST_MS)
+  const from = rested.length ? rested : WARP_GATEWAYS
+  const ip = from[Math.floor(random() * from.length)]
+  used.set(ip, now)
+  return `${ip}:443`
+}
+
+/** The methods that can start on a gateway from WARP_GATEWAYS: one hop, over TCP and IPv4. */
+export function takesGateway(method: WarpMethod): boolean {
+  return method === 'h2' || method === 'h2-fragment' || method === 'h2-hidden'
+}
+
 /** The quick TLS check: how long a name gets, and how many at once (a handshake that works takes well under a second). */
 export const SNI_SCREEN_MS = 4_000
 export const SNI_SCREEN_PARALLEL = 16
@@ -271,6 +305,7 @@ export const SNI_FINDER_MIN = 10
 export const WARP_TEST_ADDRESS = '162.159.198.1'
 export const WARP_TEST_UDP_MS = 40_000
 export const WARP_TEST_NAME_MS = 45_000
+export const WARP_TEST_HIDDEN_MS = 20_000
 /** The firewall cuts a tunnel with a name it has learned within about 20 s, so each is kept busy this long. */
 export const WARP_TEST_PROBE_MS = 30_000
 export const WARP_TEST_PROBE_EVERY_MS = 5_000
@@ -414,6 +449,8 @@ const METHOD_ARGS: Record<WarpMethod, string[]> = {
   h3: ['--masque', '--h3', '-4'],
   h2: ['--masque', '--h2', '-4'],
   'h2-fragment': ['--masque', '--h2', '--fragment', '-4'],
+  // Through bridge-hello.exe, which hides the server name (see hello.ts).
+  'h2-hidden': ['--masque', '--h2', '-4'],
   'h2-ipv6': ['--masque', '--h2', '-6'],
   wireguard: ['--wg', '-4']
 }
@@ -423,7 +460,7 @@ const METHOD_ARGS: Record<WarpMethod, string[]> = {
  * never waits for input. `configFile` is Aether's base identity path; its WARP account
  * files are kept beside it.
  */
-export function warpArgs(method: WarpMethod, port: number, configFile: string, peer?: string, fresh = false, verifyGateway = false, psiphon?: PsiphonChain, sni = MASQUE_SNIS[0], handoff?: WarpHandoff): string[] {
+export function warpArgs(method: WarpMethod, port: number, configFile: string, peer?: string, fresh = false, verifyGateway = false, psiphon?: PsiphonChain, sni = MASQUE_SNIS[0], handoff?: WarpHandoff, relayPort?: number): string[] {
   // The handshake moves to this line by QUIC connection migration, so only HTTP/3 over IPv4 can.
   const via = handoff && method === 'h3' ? handoff : undefined
   return [
@@ -453,7 +490,8 @@ export function warpArgs(method: WarpMethod, port: number, configFile: string, p
     ...(psiphon ? ['--psiphon', '--psiphon-bin', psiphon.bin, '--psiphon-bind', `127.0.0.1:${psiphon.port}`, ...(psiphon.region ? ['--psiphon-region', psiphon.region] : [])] : []),
     // Full speed abroad: only the handshake goes through Psiphon in `region`; Aether then refuses
     // an exit anywhere else by itself (its --exit-loc follows the region).
-    ...(via && !psiphon ? ['--handshake-via', via.region, '--psiphon-bin', via.bin] : [])
+    ...(via && !psiphon ? ['--handshake-via', via.region, '--psiphon-bin', via.bin] : []),
+    ...(relayPort ? ['--upstream', `socks5://127.0.0.1:${relayPort}`] : [])
   ]
 }
 
@@ -495,14 +533,79 @@ export interface WarpState {
   sniFailed?: Record<string, number>
   /** The fastest way the speed finder found; used while its name is still the one in use (see fastWay). */
   fast?: WarpFastWay
+  /** Which way of hiding the name to start with: the one that last worked (see hello.ts). */
+  helloStyle?: HelloStyle
+  /** The way that last kept working on each network, by its code (see networkCode). */
+  networks?: Record<string, WarpWay>
+}
+
+/** A way into WARP that carried traffic for WARP_WAY_PROVEN_MS on one network. */
+export interface WarpWay {
+  method: WarpMethod
+  /** The Cloudflare gateway, ip:port. */
+  peer: string
+  /** The server name in its ClientHello. */
+  name: string
+  style?: HelloStyle
+  at: number
+}
+
+/** How long a tunnel has to last before Bridge remembers its way: the firewall's cut comes within about 20 s. */
+export const WARP_WAY_PROVEN_MS = 60_000
+/** How long the remembered way gets to answer before every way is raced. */
+export const WARP_WAY_MS = 10_000
+const WARP_NETWORKS_MAX = 12
+
+/** The way that last worked on this network, if it is one of `methods` and its name wasn't cut since. */
+export function knownWay(state: WarpState, net: string | undefined, methods: WarpMethod[], now = Date.now()): WarpWay | undefined {
+  const way = net ? state.networks?.[net] : undefined
+  if (!way?.peer || !way.name || !methods.includes(way.method)) return undefined
+  // The firewall can't read a hidden name, so it doesn't matter there.
+  if (way.method === 'h2-hidden') return way
+  if (sniRecentlyCut(state, way.name, now)) return undefined
+  // The user's own choice of name stands.
+  return state.sniChosen && masqueSni(state) !== way.name ? undefined : way
+}
+
+export function rememberWay(state: WarpState, net: string, way: WarpWay): WarpState {
+  const kept = Object.entries(state.networks ?? {})
+    .filter(([n]) => n !== net)
+    .sort(([, a], [, b]) => b.at - a.at)
+    .slice(0, WARP_NETWORKS_MAX - 1)
+  return { ...state, networks: Object.fromEntries([[net, way], ...kept]) }
+}
+
+export function forgetWay(state: WarpState, net: string | undefined): WarpState {
+  if (!net || !state.networks?.[net]) return state
+  return { ...state, networks: Object.fromEntries(Object.entries(state.networks).filter(([n]) => n !== net)) }
+}
+
+/** The spare tunnel: how long after connecting it starts, when it is first checked, and how often after that. */
+export const SPARE_AFTER_MS = 15_000
+export const SPARE_FIRST_CHECK_MS = 30_000
+export const SPARE_CHECK_MS = 60_000
+/** How long a spare may take to connect, and the longest wait before another try when none does. */
+export const SPARE_CONNECT_MS = 40_000
+export const SPARE_WAIT_MAX_MS = 15 * 60 * 1000
+/** How long the tunnel in use may miss its health checks before the spare takes over; Bridge connects again after 15 s. */
+export const SPARE_AFTER_FAILING_MS = 5_000
+
+/**
+ * The ways to try for the spare tunnel, in order: one the firewall has to block separately from the
+ * tunnel in use, so one cut doesn't take both. A method the user fixed is kept to.
+ */
+export function spareMethods(used: WarpMethod, allowed: WarpMethod[]): WarpMethod[] {
+  return dedupe([...(allowed.includes('h2-hidden') ? ['h2-hidden'] : []), used]) as WarpMethod[]
 }
 
 /**
  * The speed finder's fastest way, while Free WARP still uses its server name: once the firewall
  * learns that name and Bridge moves on (or the user picks another), Fastest races every way again.
  */
-export function fastWay(state: WarpState): WarpFastWay | undefined {
+export function fastWay(state: WarpState, net?: string): WarpFastWay | undefined {
   const f = state.fast
+  // Measured on another network: it says nothing about this one.
+  if (f?.net && net && f.net !== net) return undefined
   return f && f.peer && f.name === masqueSni(state) && WARP_METHODS.some((m) => m.id === f.method) ? f : undefined
 }
 
@@ -516,14 +619,15 @@ export const SPEED_FIND_AGAIN = 2
 
 /**
  * The ways the speed finder measures, in order: HTTP/2 with and without the split ClientHello for
- * each of the best clean names, and HTTP/3 once (it fails fast where UDP is blocked).
+ * each of the best clean names, and once each with a hidden name and over HTTP/3 (it fails fast
+ * where UDP is blocked).
  */
 export function speedFindTries(names: string[]): WarpSpeedTry[] {
   const list = names.slice(0, SPEED_FIND_NAMES)
   return list.flatMap((name, i): WarpSpeedTry[] => [
     { method: 'h2', name, state: 'waiting' },
     { method: 'h2-fragment', name, state: 'waiting' },
-    ...(i === 0 ? [{ method: 'h3' as const, name, state: 'waiting' as const }] : [])
+    ...(i === 0 ? (['h2-hidden', 'h3'] as const).map((method) => ({ method, name, state: 'waiting' as const })) : [])
   ])
 }
 

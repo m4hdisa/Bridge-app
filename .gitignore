@@ -6,6 +6,7 @@ resources/xray/
 resources/aether/
 resources/rules/
 resources/perapp/
+resources/hello/
 resources/fox/
 *.log
 *.tsbuildinfo

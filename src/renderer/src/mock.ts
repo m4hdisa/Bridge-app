@@ -181,7 +181,7 @@ export function createMockBridge(): BridgeApi {
       const d: WarpDiagnosis = {
         running: true,
         startedAt: Date.now(),
-        checks: only?.length ? [] : (['internet', 'address', 'udp'] as const).map((id) => ({ id, state: 'waiting' })),
+        checks: only?.length ? [] : (['internet', 'address', 'udp', 'hidden'] as const).map((id) => ({ id, state: 'waiting' })),
         names: list.map((name) => ({ name, state: 'waiting' })),
         current: warpName
       }
@@ -194,7 +194,7 @@ export function createMockBridge(): BridgeApi {
         c.state = 'running'
         emit()
         await wait(500)
-        Object.assign(c, c.id === 'udp' ? { state: 'fail' } : { state: 'ok', ms: c.id === 'internet' ? 120 : 95 })
+        Object.assign(c, c.id === 'udp' ? { state: 'fail' } : { state: 'ok', ms: c.id === 'internet' ? 120 : c.id === 'hidden' ? 2100 : 95 })
         emit()
       }
       for (let i = 0; i < d.names.length && !diagStopped; i += 4) {
@@ -243,7 +243,7 @@ export function createMockBridge(): BridgeApi {
       // The pretend firewall: resets some names at the TLS check, cuts others in the tunnel.
       const reset = ['www.shopify.com', 'discord.com', 'www.quora.com']
       const cut = ['claude.ai', 'medium.com', 'poe.com']
-      const d: WarpDiagnosis = { running: true, startedAt: Date.now(), checks: [{ id: 'internet', state: 'ok', ms: 120 }, { id: 'udp', state: 'fail' }], names: [], current: warpName, finder: { total: pool.length, checked: 0, passed: 0 } }
+      const d: WarpDiagnosis = { running: true, startedAt: Date.now(), checks: [{ id: 'internet', state: 'ok', ms: 120 }, { id: 'udp', state: 'fail' }, { id: 'hidden', state: 'ok', ms: 2100 }], names: [], current: warpName, finder: { total: pool.length, checked: 0, passed: 0 } }
       const emit = () => {
         lastDiag = structuredClone(d)
         diagListeners.forEach((l) => l(structuredClone(d)))
@@ -344,7 +344,7 @@ export function createMockBridge(): BridgeApi {
         tries: names.flatMap((name, i) => [
           { method: 'h2' as const, name, state: 'waiting' as const },
           { method: 'h2-fragment' as const, name, state: 'waiting' as const },
-          ...(i === 0 ? [{ method: 'h3' as const, name, state: 'waiting' as const }] : [])
+          ...(i === 0 ? (['h2-hidden', 'h3'] as const).map((method) => ({ method, name, state: 'waiting' as const })) : [])
         ])
       }
       const emit = () => {

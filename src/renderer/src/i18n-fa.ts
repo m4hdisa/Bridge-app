@@ -304,6 +304,8 @@ export const fa: Record<string, string> = {
   'MASQUE over HTTP/3': 'MASQUE روی HTTP/3',
   'MASQUE over HTTP/2': 'MASQUE روی HTTP/2',
   'HTTP/2 + fragment': 'HTTP/2 + fragment',
+  'HTTP/2, hidden name': 'HTTP/2 با اسم پنهان',
+  "Hides the server name from the firewall, so it doesn't depend on a clean one.": 'اسم سرور را از فیلترینگ پنهان می‌کند، پس به اسم تمیز وابسته نیست.',
   'HTTP/2 over IPv6': 'HTTP/2 روی IPv6',
   WireGuard: 'WireGuard',
   'Exits outside Iran: a second WARP hop is opened from inside the first, so Cloudflare gives a foreign address. Much slower than the others, upload most of all.':
@@ -511,6 +513,10 @@ export const fa: Record<string, string> = {
   'Your internet': 'اینترنت شما',
   'WARP address': 'آدرس WARP',
   'HTTP/3 (UDP)': 'HTTP/3 (UDP)',
+  'Hidden server name': 'اسم سرور پنهان',
+  'Gets through: no clean name is needed here': 'رد می‌شود: اینجا به اسم تمیز نیازی نیست',
+  "Doesn't get through here": 'اینجا رد نمی‌شود',
+  'No name got through, but a hidden server name works on this network, and Free WARP connects with it.': 'هیچ اسمی رد نشد، ولی اسم سرور پنهان روی این اینترنت کار می‌کند و WARP رایگان با همان وصل می‌شود.',
   Waiting: 'در انتظار',
   'Not tested': 'تست نشد',
   'Works ({ms} ms)': 'کار می‌کند ({ms} میلی‌ثانیه)',
@@ -571,6 +577,8 @@ export const fa: Record<string, string> = {
   'Free WARP races every way again': 'WARP رایگان دوباره همه‌ی راه‌ها را امتحان می‌کند',
   'No way into WARP carried traffic for half a minute on this network. Run the SNI finder for other clean names, or try Firefox VPN.':
     'روی این شبکه هیچ راهی به WARP نیم دقیقه ترافیک را رد نکرد. با یابنده‌ی SNI اسم‌های تمیز دیگری پیدا کنید، یا Firefox VPN را امتحان کنید.',
+  'Connecting the way that worked last time on this network': 'اتصال با راهی که دفعه‌ی قبل روی این اینترنت کار کرد',
+  "Last time's way didn't answer; looking for another": 'راه دفعه‌ی قبل جواب نداد؛ در حال پیدا کردن راه دیگر',
   'Connecting the fastest way the speed finder found': 'اتصال با سریع‌ترین راهی که یابنده پیدا کرد',
   "The fastest way didn't answer; looking for another": 'سریع‌ترین راه جواب نداد؛ دنبال راه دیگری می‌گردیم',
   'Follow Bridge on Telegram': 'Bridge را در تلگرام دنبال کنید',

@@ -3,7 +3,7 @@
 // server, sends real HTTPS and UDP traffic through the local proxy, checks cancelling a
 // start, reconnecting with the saved WARP account and creating the account through one of
 // the user's own servers, then stops. Needs internet access.
-// Usage: tsx scripts/warptest.ts [--offline]
+// Usage: tsx scripts/warptest.ts [--offline | --spare]   (--spare: of the live part, only the hidden name and the spare tunnel)
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,8 +15,9 @@ import { Core } from '../src/main/core'
 import { parseLink } from '../src/main/parser'
 import { DEFAULT_SETTINGS } from '../src/main/store'
 import { parseSniList, SNI_LIST_EVERY_MS, SNI_LIST_MAX, SNI_LIST_URLS, SniList } from '../src/main/snilist'
-import { orderSniWays, sniVerdict, type SniWay, markFailedSnis, nameCutTunnel, sniFinderNames, SNI_FINDER_POOL, WARP_EARLY_DEATH_MS, cleanMasqueSnis, GOOL_RETRY_MS, markSnis, SNI_CUT_FORGET_MS, isHostName, isWarpConfig, MASQUE_SNIS, WARP_SNI_CANDIDATES, masqueSni, nextMasqueSni, WARP_STALLED, newWarpConfig, newWarpServer, parseWarpLine, parseWarpShareLink, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpMethods, warpReady, warpServerFromLink, warpShareLink } from '../src/main/warp'
-import { warpFullSpeedRegion } from '../src/shared/types'
+import { orderSniWays, sniVerdict, type SniWay, markFailedSnis, nameCutTunnel, sniFinderNames, SNI_FINDER_POOL, WARP_EARLY_DEATH_MS, cleanMasqueSnis, GOOL_RETRY_MS, markSnis, SNI_CUT_FORGET_MS, isHostName, isWarpConfig, MASQUE_SNIS, WARP_SNI_CANDIDATES, masqueSni, nextMasqueSni, WARP_STALLED, newWarpConfig, newWarpServer, parseWarpLine, parseWarpShareLink, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpMethods, warpReady, warpServerFromLink, warpShareLink, fastWay, forgetWay, knownWay, rememberWay, spareMethods, takeGateway, WARP_GATEWAYS, type WarpState } from '../src/main/warp'
+import { currentNetwork, networkCode } from '../src/main/hello'
+import { warpFullSpeedRegion, type WarpMethod } from '../src/shared/types'
 
 const root = join(__dirname, '..')
 let failed = 0
@@ -103,11 +104,41 @@ function deadTunnelChecks() {
   }
 }
 
+/** Hidden name, a gateway for each tunnel, what is remembered per network, and the spare's way. */
+function hiddenAndSpareChecks() {
+  console.log('Hidden name, gateways, networks and the spare tunnel')
+  const args = warpArgs('h2-hidden', 1234, 'C:\\data\\aether.toml', '162.159.199.40:443', false, false, undefined, 'chatgpt.com', undefined, 4321).join(' ')
+  check(args.includes('--masque --h2') && args.includes('--upstream socks5://127.0.0.1:4321') && args.includes('--masque-sni chatgpt.com'), `a hidden name goes through the relay: ${args}`)
+  check(!warpArgs('h2', 1234, 'C:\\data\\aether.toml').includes('--upstream'), 'the other ways do not')
+  check(WARP_GATEWAYS.length === 292 && new Set(WARP_GATEWAYS).size === 292 && !WARP_GATEWAYS.some((g) => /\.(1|2)$/.test(g)), `${WARP_GATEWAYS.length} gateways, without the ones Aether's scan starts with`)
+  const used = new Map<string, number>()
+  const got = Array.from({ length: 292 }, () => takeGateway(used))
+  check(new Set(got).size === 292 && got.every((g) => g.endsWith(':443')), 'no two tunnels get the same gateway')
+  check(WARP_GATEWAYS.includes(takeGateway(used).replace(':443', '')), 'once all were used, they are given out again')
+  check(networkCode({ mac: 'aa:bb', adapter: 'Wi-Fi' }) === networkCode({ mac: 'aa:bb', adapter: 'Ethernet' }) && networkCode({ mac: 'aa:bb' }) !== networkCode({ mac: 'aa:cc' }) && networkCode({}) === undefined && !networkCode({ mac: 'aa:bb' })!.includes('aa'), 'a network is known by its router, and only a code of it is kept')
+  const way = (method: WarpMethod, name = 'chatgpt.com', at = Date.now()) => ({ method, name, peer: '162.159.199.40:443', at })
+  const auto = warpMethods({ method: 'auto' })
+  const home = rememberWay({}, 'home', way('h2'))
+  check(knownWay(home, 'home', auto)?.method === 'h2' && !knownWay(home, 'work', auto) && !knownWay(home, undefined, auto), 'the way that worked is used on that network only')
+  check(!knownWay(home, 'home', ['h3']), 'and not when another method is chosen')
+  const cut = { 'chatgpt.com': Date.now() - 60_000 }
+  check(!knownWay({ ...home, sniCut: cut }, 'home', auto) && !!knownWay({ ...rememberWay({}, 'home', way('h2-hidden')), sniCut: cut }, 'home', auto), 'nor after its name was cut, unless the name is hidden')
+  check(!knownWay({ ...home, sni: 'my.example.com', sniChosen: true }, 'home', auto), "the user's own name wins over the remembered one")
+  let many: WarpState = {}
+  for (let i = 0; i < 20; i++) many = rememberWay(many, `n${i}`, way('h2', 'chatgpt.com', i))
+  check(Object.keys(many.networks!).length === 12 && !!many.networks!.n19 && !many.networks!.n0, 'the oldest networks are forgotten')
+  check(!forgetWay(home, 'home').networks!.home, 'a way that failed is forgotten')
+  const fast = { method: 'h2' as const, name: MASQUE_SNIS[0], peer: '162.159.199.40:443', mbps: 50, at: 1, net: 'home' }
+  check(!!fastWay({ fast }, 'home') && !fastWay({ fast }, 'work') && !!fastWay({ fast: { ...fast, net: undefined } }, 'work'), "the speed finder's way is for the network it was measured on")
+  check(spareMethods('h2', auto).join() === 'h2-hidden,h2' && spareMethods('h2-hidden', auto).join() === 'h2-hidden' && spareMethods('h3', ['h3']).join() === 'h3', 'the spare hides its name first; a method the user chose is kept')
+}
+
 function offline() {
+  hiddenAndSpareChecks()
   console.log('Command lines and logs')
-  check(warpMethods({ method: 'auto' }).join(',') === 'h3,h2,h2-fragment,h2-ipv6', `Auto fastest races ${warpMethods({ method: 'auto' }).join(', ')}`)
-  check(warpMethods({ method: 'auto-foreign' }).join(',') === 'gool,mim-h2,h3,h2,h2-fragment,h2-ipv6', `Auto exit outside Iran races ${warpMethods({ method: 'auto-foreign' }).join(', ')}`)
-  check(WARP_FIND_METHODS.join(',') === 'gool,mim-h2,h3,h2,h2-fragment,h2-ipv6', `Find configs starts with ${WARP_FIND_METHODS.join(', ')}`)
+  check(warpMethods({ method: 'auto' }).join(',') === 'h3,h2,h2-fragment,h2-hidden,h2-ipv6', `Auto fastest races ${warpMethods({ method: 'auto' }).join(', ')}`)
+  check(warpMethods({ method: 'auto-foreign' }).join(',') === 'gool,mim-h2,h3,h2,h2-fragment,h2-hidden,h2-ipv6', `Auto exit outside Iran races ${warpMethods({ method: 'auto-foreign' }).join(', ')}`)
+  check(WARP_FIND_METHODS.join(',') === 'gool,mim-h2,h3,h2,h2-fragment,h2-hidden,h2-ipv6', `Find configs starts with ${WARP_FIND_METHODS.join(', ')}`)
   check(warpMethods({ method: 'wireguard' }).join(',') === 'wireguard', 'a chosen method runs alone')
   const mim = warpArgs('mim-h2', 1234, 'C:\\data\\aether.toml').join(' ')
   check(mim.includes('--mim --h2') && mim.includes('--exit-loc !IR') && mim.includes('--scan verified'), `MASQUE in MASQUE refuses an Iranian exit and keeps its hops apart: ${mim}`)
@@ -464,13 +495,119 @@ async function viaOwnServer() {
   rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }
 
+function processes(image: string): number {
+  return execFileSync('tasklist', ['/FI', `IMAGENAME eq ${image}`, '/NH']).toString().toLowerCase().split('\n').filter((l) => l.startsWith(image)).length
+}
+
+/** The hidden name, the spare tunnel and the way remembered for a network, with real tunnels. */
+async function liveSpare() {
+  const dataDir = mkdtempSync(join(tmpdir(), 'bridge-warptest-spare-'))
+  const core = new Core({
+    singBox: join(root, 'resources', 'core', 'sing-box.exe'),
+    aether: join(root, 'resources', 'aether', 'aether.exe'),
+    hello: join(root, 'resources', 'hello', 'bridge-hello.exe'),
+    psiphon: join(root, 'resources', 'aether', 'pt', 'psiphon-tunnel-core.exe'),
+    rulesDir: join(root, 'resources', 'rules'),
+    dataDir,
+    manageSystemProxy: false
+  })
+  const inside = core as unknown as { wonWarp?: { child: { pid: number }; method: string }; spareWarp?: { method: string; peer: string } }
+  const port = 20000 + Math.floor(Math.random() * 20000)
+  const settings = { ...DEFAULT_SETTINGS, mode: 'proxy-only' as const, mixedPort: port }
+  const warp = newWarpServer()
+  const until = async (what: () => boolean, s: number) => {
+    const t = Date.now()
+    while (!what() && Date.now() - t < s * 1000) await new Promise((r) => setTimeout(r, 200))
+    return what() ? (Date.now() - t) / 1000 : undefined
+  }
+  const said = (re: RegExp, from = 0) => core.logs.slice(from).some((l) => re.test(l.text))
+  const works = async () => /warp=(on|plus)/.test(await curlTrace(port))
+  const kill = (pid: number) => execFileSync('taskkill', ['/PID', String(pid), '/F'], { stdio: 'ignore' })
+  const relayOf = (pid: number) => {
+    // The relay the tunnel's aether.exe was told to use, by the port on its command line.
+    const ps = (c: string) => execFileSync('powershell', ['-NoProfile', '-Command', c]).toString().trim()
+    const relayPort = ps(`(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`).match(/--upstream socks5:\/\/127\.0\.0\.1:(\d+)/)?.[1]
+    return relayPort ? Number(ps(`(Get-NetTCPConnection -State Listen -LocalPort ${relayPort}).OwningProcess`)) : undefined
+  }
+  const [aethers, relays] = [processes('aether.exe'), processes('bridge-hello.exe')]
+  try {
+    console.log('A spare tunnel, and the way that works')
+    await core.start(warp, settings, [])
+    check(core.status.state === 'running' && (await works()), `connected with ${inside.wonWarp?.method}`)
+    const ready = await until(() => !!inside.spareWarp, 60)
+    check(ready !== undefined && inside.spareWarp?.method === 'h2-hidden', `a spare with a hidden name is ready after ${ready?.toFixed(0)} s, via ${inside.spareWarp?.peer}`)
+    check((await until(() => said(/keeps working here/), 75)) !== undefined, 'after a minute the way is remembered')
+    check(!!inside.spareWarp && processes('aether.exe') === aethers + 2 && processes('bridge-hello.exe') === relays + 1, 'both tunnels are still up')
+
+    const startedAt = core.status.startedAt
+    kill(inside.wonWarp!.child.pid)
+    const moved = await until(() => inside.wonWarp?.method === 'h2-hidden', 20)
+    check(moved !== undefined && core.status.state === 'running' && core.status.startedAt === startedAt && (await works()), `the tunnel's program killed: apps are on the spare after ${moved?.toFixed(1)} s, without reconnecting`)
+
+    const again = await until(() => !!inside.spareWarp, 60)
+    check(again !== undefined, `a new spare after ${again?.toFixed(0)} s`)
+    await new Promise((r) => setTimeout(r, 3000))
+    const mark = core.logs.length
+    const first = inside.wonWarp!
+    const relay = relayOf(first.child.pid)
+    if (relay) kill(relay)
+    const cut = await until(() => inside.wonWarp !== first, 30)
+    check(!!relay && cut !== undefined && core.status.startedAt === startedAt && (await works()), `the tunnel cut on the way: apps are on the spare after ${cut?.toFixed(1)} s (${core.logs.slice(mark).find((l) => /so apps move to the spare/.test(l.text))?.text})`)
+    await core.stop()
+    check((await until(() => processes('aether.exe') === aethers && processes('bridge-hello.exe') === relays, 10)) !== undefined, 'nothing is left running')
+
+    console.log('Connecting again on the same network')
+    const stateFile = join(dataDir, 'warp', WARP_STATE_FILE)
+    const read = () => JSON.parse(readFileSync(stateFile, 'utf8')) as WarpState
+    const [net] = Object.keys(read().networks ?? {})
+    const hidden = { method: 'h2-hidden' as const, name: 'www.chess.com', peer: '162.159.199.40:443', style: 1 as const, at: Date.now() }
+    const reconnect = async (way: object) => {
+      writeFileSync(stateFile, JSON.stringify({ ...read(), networks: { [(await currentNetwork(join(root, 'resources', 'hello', 'bridge-hello.exe')))!]: way } }))
+      const m = core.logs.length
+      const t = Date.now()
+      await core.start(warp, settings, [])
+      const s = ((Date.now() - t) / 1000).toFixed(1)
+      const ok = core.status.state === 'running' && (await works())
+      const result = { ok, s, m, method: inside.wonWarp?.method }
+      await core.stop()
+      return result
+    }
+    const a = await reconnect(hidden)
+    check(a.ok && a.method === 'h2-hidden' && said(/the way that last worked on this network/, a.m) && !said(/looking for a way through/, a.m), `the remembered way connects alone in ${a.s} s`)
+    const b = await reconnect({ ...hidden, peer: '162.159.199.1:443' })
+    check(b.ok && said(/racing every way/, b.m), `one that stopped working gives way to the race (${b.s} s, ${b.method})${net ? '' : ' [nothing was remembered before]'}`)
+
+    console.log('Hidden name alone, and the network test')
+    const m = core.logs.length
+    await core.start({ ...warp, warp: { method: 'h2-hidden', peer: '162.159.199.41:443' } }, settings, [])
+    check(inside.wonWarp?.method === 'h2-hidden' && (await works()) && said(/server name hidden/, m), 'connected with a hidden name')
+    await core.stop()
+    const foreign = core.logs.length
+    await core.start({ ...warp, warp: { method: 'h2-hidden', peer: '162.159.199.42:443' } }, { ...settings, warpPsiphon: 'auto' }, [])
+    check((await works()) === false && core.status.state === 'running' && said(/Psiphon/, foreign), `Psiphon inside a hidden-name tunnel: ${core.logs.slice(foreign).filter((l) => /Free WARP/.test(l.text)).pop()?.text}`)
+    await core.stop()
+    const d = await core.diagnoseWarp(undefined, () => undefined)
+    check(d.checks.find((c) => c.id === 'hidden')?.state === 'ok' && !d.error, `network test: ${d.checks.map((c) => `${c.id} ${c.state}`).join(', ')}; ${d.names.map((n) => `${n.name} ${n.state}`).join(', ')}`)
+    const peers = core.logs.slice(m).flatMap((l) => l.text.match(/using cloudflare edge (\S+):\d+/)?.[1] ?? [])
+    check(new Set(peers).size >= peers.length - 2, `its tunnels used ${new Set(peers).size} gateways for ${peers.length} tries`)
+    check((await until(() => processes('aether.exe') === aethers && processes('bridge-hello.exe') === relays, 10)) !== undefined, 'nothing is left running')
+  } finally {
+    await core.stop()
+    if (failed) console.log(core.logs.map((l) => `    ${new Date(l.time).toISOString().slice(11, 23)} ${l.text}`).filter((l) => /Free WARP|WARP core|VPN server/.test(l)).join('\n'))
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
+  }
+}
+
 async function main() {
   offline()
   await sniListChecks()
   deadTunnelChecks()
   if (!process.argv.includes('--offline')) {
-    await live()
-    await viaOwnServer()
+    if (!process.argv.includes('--spare')) {
+      await live()
+      await viaOwnServer()
+    }
+    await liveSpare()
   }
   console.log(failed ? `\n${failed} FAILED` : '\nAll passed')
   process.exit(failed ? 1 : 0)
