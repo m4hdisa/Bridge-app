@@ -567,6 +567,7 @@ function watchHealth(s: CoreStatus): void {
 // When Cloudflare's WARP service is blocked, Free WARP creates its account through one of the
 // user's own servers: the one with the best ping, or else the first one.
 // A public config never gets to see the account being created.
+core.hasFirefox = () => store.state.servers.some(isFirefox)
 core.warpHelper = () => lowestLatency(ownServers()) ?? ownServers().find((s) => !isWarp(s) && !isFirefox(s))
 // A saved WARP config's gateway stopped answering and the scan found another: keep the new one.
 core.onWarpPeer = (id, peer, method) => {

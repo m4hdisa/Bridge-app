@@ -3,7 +3,8 @@ import * as React from 'react'
 import { AppWindow, Globe, Zap } from 'lucide-react'
 import * as Flags from 'country-flag-icons/react/3x2'
 import { BRIDGE_HOLE_R, BRIDGE_HOLES, BRIDGE_RECTS, LOGO_COLOR, LOGO_TILE } from '../../../shared/logo'
-import { warpFullSpeedRegion, type AppRoute } from '../../../shared/types'
+import { WARP_FIREFOX, warpFullSpeedRegion, type AppRoute } from '../../../shared/types'
+import { Emoji } from './Emoji'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
@@ -100,7 +101,10 @@ export function Flag({ code, className }: { code?: string; className?: string })
 /** RoundFlag's stand-in "code" for Fastest: a lightning bolt instead of a flag. */
 export const FASTEST = 'fastest'
 
-/** A country's flag cut to a circle; a globe without a country, a lightning bolt for Fastest. */
+/** RoundFlag's stand-in "code" for WARP through Firefox VPN: its fox. */
+export const FOX = 'fox'
+
+/** A country's flag cut to a circle; a globe without a country, a lightning bolt for Fastest, a fox for Firefox VPN. */
 export function RoundFlag({ code, className }: { code?: string; className?: string }) {
   if (code === FASTEST) {
     return (
@@ -109,6 +113,7 @@ export function RoundFlag({ code, className }: { code?: string; className?: stri
       </span>
     )
   }
+  if (code === FOX) return <Emoji name="fox" className={cn('size-3.5 shrink-0', className)} />
   const Svg = flagSvg(code)
   return (
     <span className={cn('relative inline-flex size-3.5 shrink-0 items-center justify-center overflow-hidden rounded-full', Svg && 'shadow-[0_0_0_1px] shadow-white/15', className)}>
@@ -120,15 +125,15 @@ export function RoundFlag({ code, className }: { code?: string; className?: stri
 /**
  * Free WARP's location for a Settings.warpPsiphon value, as RoundFlag shows it: '' is Fastest,
  * 'IR' Iran (both WARP alone), 'auto' any country (a globe), 'fast:DE' Germany at full speed (WARP
- * alone too), anything else a country through Psiphon.
+ * alone too), 'firefox' a fox, anything else a country through Psiphon.
  */
 export function warpLocation(setting: string): string | undefined {
-  return !setting ? FASTEST : setting === 'auto' ? undefined : (warpFullSpeedRegion(setting) ?? setting)
+  return !setting ? FASTEST : setting === WARP_FIREFOX ? FOX : setting === 'auto' ? undefined : (warpFullSpeedRegion(setting) ?? setting)
 }
 
 /** Whether this Settings.warpPsiphon value leaves through Psiphon. */
 export function warpUsesPsiphon(setting: string): boolean {
-  return !!setting && setting !== 'IR' && !warpFullSpeedRegion(setting)
+  return !!setting && setting !== 'IR' && setting !== WARP_FIREFOX && !warpFullSpeedRegion(setting)
 }
 
 /** A country's name in the app's language. */

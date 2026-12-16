@@ -12,17 +12,17 @@ import { networkInterfaces } from 'node:os'
 import { DnsRelay } from './dnsrelay'
 import { DOH_SERVERS, pickDirectDns, ServerResolver } from './resolve'
 import { buildXrayConfig, needsRelay, xrayServer, xrayWithServerIp, type XrayOutbound } from './xray'
-import { cleanMasqueSnis, fastestTry, fastWay, markSnis, sniRecentlyCut, SNI_RESERVE, SNI_SEARCH_EVERY_MS, GOOL_RETRY_MS, isHostName, isWarp, masqueSni, masqueSniOrder, SPEED_FIND_AGAIN, SPEED_FIND_HOLD_MS, SPEED_FIND_MEASURE, speedFindTries, SNI_FINDER_ENOUGH, SNI_FINDER_NAME_MS, SNI_FINDER_PARALLEL, SNI_FINDER_MS, sniFinderNames, markFailedSnis, nameCutTunnel, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_ADDRESS6, MASQUE_SNIS, orderSniWays, sniVerdict, type SniTally, type SniWay, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, type WarpHandoff, warpRegisterArgs, warpShareLink, type WarpState, forgetWay, knownWay, rememberWay, SPARE_AFTER_FAILING_MS, WARP_EARLY_DEATH_MS, WARP_TEST_HIDDEN_MS, SPARE_AFTER_MS, SPARE_CHECK_MS, SPARE_CONNECT_MS, SPARE_FIRST_CHECK_MS, SPARE_WAIT_MAX_MS, spareMethods, takeGateway, takesGateway, WARP_OWN_GATEWAY_MS, WARP_WAY_MS, WARP_WAY_PROVEN_MS } from './warp'
+import { WARP_CUTS_TO_FIREFOX, WARP_CUTS_WINDOW_MS, WARP_FIREFOX_AFTER_MS, WARP_FIREFOX_CONNECT_MS, WARP_FIREFOX_COUNTRY, WARP_FIREFOX_PEERS, WARP_FIREFOX_REST_MS, WARP_FIREFOX_TUNNEL_MS, WARP_LEAVE_FIREFOX_MS, cleanMasqueSnis, fastestTry, fastWay, markSnis, sniRecentlyCut, SNI_RESERVE, SNI_SEARCH_EVERY_MS, GOOL_RETRY_MS, isHostName, isWarp, masqueSni, masqueSniOrder, SPEED_FIND_AGAIN, SPEED_FIND_HOLD_MS, SPEED_FIND_MEASURE, speedFindTries, SNI_FINDER_ENOUGH, SNI_FINDER_NAME_MS, SNI_FINDER_PARALLEL, SNI_FINDER_MS, sniFinderNames, markFailedSnis, nameCutTunnel, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_ADDRESS6, MASQUE_SNIS, orderSniWays, sniVerdict, type SniTally, type SniWay, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, type WarpHandoff, warpRegisterArgs, warpShareLink, type WarpState, forgetWay, knownWay, rememberWay, SPARE_AFTER_FAILING_MS, WARP_EARLY_DEATH_MS, WARP_TEST_HIDDEN_MS, SPARE_AFTER_MS, SPARE_CHECK_MS, SPARE_CONNECT_MS, SPARE_FIRST_CHECK_MS, SPARE_WAIT_MAX_MS, spareMethods, takeGateway, takesGateway, WARP_OWN_GATEWAY_MS, WARP_WAY_MS, WARP_WAY_PROVEN_MS } from './warp'
 import { currentNetwork, startHelloRelay, type HelloRelay, type HelloStyle } from './hello'
 import { clearSystemProxy, flushDns, freePort, hasInternetIpv6, internetIpv6, networkInfo, setHostRoutes, setSystemProxy } from './system'
 import { handoffCandidates } from './handoff'
 import { findPathMtu, MTU_TARGETS } from './mtu'
-import { FirefoxVpn, isFirefox } from './firefox'
+import { FIREFOX_SIGN_IN, FirefoxVpn, isFirefox } from './firefox'
 import { adapterDialer, directPing, measure, quickDown, quickExit, quickPing, quickSpeed, runPath, socksDialer, tcpPing, tlsScreen } from './speedtest'
 import { isPrivateAddress, middleOf, PUBLIC_KEEP, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MAX, PUBLIC_MEASURE_MS, PUBLIC_SAMPLE_BYTES, PUBLIC_SAMPLE_MAX, PUBLIC_SAMPLE_MS, PUBLIC_SAMPLE_WORKERS, rankPublic, spreadOut } from './publicconfigs'
 import { getWarpAccount, isWarpKey, putWarpLicense, WarpApiError, warpCredentials, type WarpAccountInfo, type WarpCredentials } from './warpplus'
-import { HEALTH_INTERVAL_MS, usesTun, warpFullSpeedRegion } from '../shared/types'
-import type { AppRoute, AppRule, AppTraffic, CoreStatus, FirefoxInfo, HealthCheck, LogLine, MtuResult, ServerProfile, Settings, SpeedPath, SpeedResult, SpeedTestResult, TrafficStats, WarpCheck, WarpDiagnosis, WarpSpeedFind, WarpSpeedTry, WarpFound, WarpMethod, WarpNameResult, WarpNames } from '../shared/types'
+import { HEALTH_INTERVAL_MS, usesTun, WARP_FIREFOX, warpFullSpeedRegion } from '../shared/types'
+import type { AppRoute, AppRule, AppTraffic, CoreStatus, FirefoxInfo, HealthCheck, LogLine, MtuResult, ServerProfile, Settings, SpeedPath, SpeedResult, SpeedTestResult, TrafficStats, WarpCheck, WarpDiagnosis, WarpFirefox, WarpSpeedFind, WarpSpeedTry, WarpFound, WarpMethod, WarpNameResult, WarpNames } from '../shared/types'
 
 export interface CorePaths {
   singBox: string
@@ -197,8 +197,15 @@ interface WarpLaunch {
   account?: WarpAccount
   sni?: string
   style?: HelloStyle
+  /** Through Firefox VPN, on its local SOCKS `port` (see raceWarpFirefox). */
+  firefox?: { use: WarpFirefox; port: number }
   /** True once the tunnel is no longer wanted: nothing new is started for it. */
   halt?: () => boolean
+}
+
+/** For the log: how a tunnel uses Firefox VPN. */
+function firefoxNote(w: { firefox?: WarpFirefox }): string {
+  return w.firefox === 'start' ? ', started through Firefox VPN' : w.firefox ? ', all of it through Firefox VPN' : ''
 }
 
 interface WarpWinner {
@@ -218,6 +225,8 @@ interface WarpWinner {
   name: string
   /** How the name is hidden, for h2-hidden. */
   style?: HelloStyle
+  /** It went through Firefox VPN. */
+  firefox?: WarpFirefox
   account: WarpAccount
   /** Since when apps use it; a spare has none. */
   inUseAt?: number
@@ -338,6 +347,8 @@ export class Core extends EventEmitter {
   sniList?: { names: () => string[]; refresh: () => Promise<boolean> }
   /** Called when a saved WARP config's gateway stopped answering and the scan found another. */
   onWarpPeer?: (serverId: string, peer: string, method: WarpMethod) => void
+  /** Whether the user has added Firefox VPN, which Free WARP may then use (see raceWithFirefox). */
+  hasFirefox?: () => boolean
   /** True while "Find configs" runs; connecting waits for it. */
   private scanningWarp = false
   private dnsRelay?: DnsRelay
@@ -599,7 +610,7 @@ export class Core extends EventEmitter {
     const hidden = method === 'h2-hidden'
     const style = hidden ? (opts.style ?? this.helloStyle) : undefined
     // Only a name the firewall can read can be what it cut a tunnel for.
-    const sni = method === 'wireguard' || hidden ? undefined : name
+    const sni = method === 'wireguard' || hidden || opts.firefox ? undefined : name
     const relay: HelloRelay | undefined = hidden ? await startHelloRelay(this.paths.hello, style!) : undefined
     if (opts.halt?.()) {
       relay?.stop()
@@ -612,8 +623,9 @@ export class Core extends EventEmitter {
       let gateway: string | undefined
       let refused = 0
       let stalls: number[] = []
-      const handoff = opts.fresh || method !== 'h3' ? undefined : this.handoff
-      const child = this.spawnAether(warpArgs(method, port, account.config, opts.peer, opts.fresh, account.verify, psiphon, name, handoff, relay?.port), `warp ${method}`, (text) => {
+      const abroad = opts.fresh || method !== 'h3' ? undefined : this.handoff
+      const handoff = opts.firefox?.use === 'start' ? { proxyPort: opts.firefox.port } : abroad
+      const child = this.spawnAether(warpArgs(method, port, account.config, opts.peer, opts.fresh, account.verify, psiphon, name, handoff, opts.firefox?.use === 'all' ? opts.firefox.port : relay?.port), `warp ${method}`, (text) => {
         if (won) {
           // Only Gool checks its exit before serving; the others print it just after.
           won.exit ??= warpExitCountry(text)
@@ -655,11 +667,12 @@ export class Core extends EventEmitter {
             sni,
             name,
             style,
+            firefox: opts.firefox?.use,
             account,
             // With Psiphon inside, or a handshake made abroad, the tunnel can't simply be restarted.
-            swappable: !opts.fresh && !psiphon && !handoff,
+            swappable: !opts.fresh && !psiphon && !abroad,
             wonAt: Date.now(),
-            indirect: !!psiphon || !!handoff
+            indirect: !!psiphon || !!abroad
           })
         )
       })
@@ -723,9 +736,13 @@ export class Core extends EventEmitter {
     }
   }
 
-  private async startWarpHelper(): Promise<{ port: number; child: ChildProcess } | undefined> {
+  private async startWarpHelper(cancelled: () => boolean): Promise<{ port: number; child?: ChildProcess } | undefined> {
     const server = this.warpHelper?.()
-    if (!server) return undefined
+    if (!server) {
+      const port = await this.firefoxForWarp(cancelled)
+      if (port) this.log("Free WARP: using Firefox VPN to reach Cloudflare's WARP service")
+      return port ? { port } : undefined
+    }
     try {
       const { port, child } = await this.launchLocalProxy(server, 'warp-helper')
       // Tracked with the aether processes, so a cancelled connect stops it too.
@@ -799,21 +816,29 @@ export class Core extends EventEmitter {
       if (done()) return this.log('Free WARP: account created')
     }
     for (const t of WARP_REGISTER_TRIES) {
-      const helper = t.via ? await this.startWarpHelper() : undefined
+      const cancelled = () => {
+        try {
+          checkCancelled()
+          return false
+        } catch {
+          return true
+        }
+      }
+      const helper = t.via ? await this.startWarpHelper(cancelled) : undefined
       checkCancelled()
       if (t.via && !helper) continue
       this.log(`Free WARP: creating the account ${t.label}`)
       await this.runAether(warpRegisterArgs(config, t.args, helper?.port), t.timeoutMs)
-      if (helper) {
+      if (helper?.child) {
         this.warpChildren.delete(helper.child)
         await killProcess(helper.child)
-      }
+      } else if (helper && this.status.state !== 'starting') this.leaveFirefoxIfUnused()
       checkCancelled()
       if (done()) return this.log('Free WARP: account created')
     }
     // Only for the user's own account: a link shared with a friend or a WARP+ account must be new.
     if (dir === this.warpDir && (await this.useStarterAccount(dir))) return
-    const via = this.warpHelper?.() ? '' : ' Adding one of your own servers lets Bridge create it through that server.'
+    const via = this.warpHelper?.() ? '' : ' Adding one of your own servers, or Firefox VPN, lets Bridge create it through that.'
     throw new Error(`Free WARP: could not create a WARP account, because Cloudflare's WARP service is blocked on this network right now (see Logs).${via}`)
   }
 
@@ -845,6 +870,7 @@ export class Core extends EventEmitter {
     const choice = this.settings?.warpPsiphon
     const fullSpeed = warpFullSpeedRegion(choice)
     if (fullSpeed) return this.viaWarpFullSpeed(server, gen, fullSpeed)
+    if (choice === WARP_FIREFOX) return this.viaWarpAlone(server, gen, true)
     if (!choice || choice === 'IR') return this.viaWarpAlone(server, gen)
     const bin = this.paths.psiphon
     if (!bin || !existsSync(bin)) throw new Error('Psiphon (psiphon-tunnel-core.exe) not found; reinstall Bridge')
@@ -917,7 +943,153 @@ export class Core extends EventEmitter {
   /** Set while connecting with a full-speed exit abroad: the HTTP/3 attempt then carries it. */
   private handoff?: WarpHandoff
 
-  private async viaWarpAlone(server: ServerProfile, gen: number): Promise<ServerProfile> {
+  /** Firefox VPN's local SOCKS port while Free WARP uses it, or is connecting it. */
+  private warpFirefox?: Promise<number | undefined>
+  private firefoxFailedAt = 0
+  /** When tunnels were cut soon after connecting (see blameWarpWay), without Firefox VPN's help. */
+  private earlyCuts: number[] = []
+  /** When one that only started through Firefox VPN was: the next runs inside it. */
+  private startCutAt = 0
+  /** This connection has moved from inside Firefox VPN to a way without it once. */
+  private leftFirefox = false
+
+  private get firefoxUsable(): boolean {
+    return this.firefox.installed && !!this.hasFirefox?.() && Date.now() - this.firefoxFailedAt >= WARP_FIREFOX_REST_MS
+  }
+
+  /** True while tunnels keep being cut right after they connect: connecting alone proves nothing then. */
+  private get keepsBeingCut(): boolean {
+    return this.earlyCuts.filter((t) => Date.now() - t < WARP_CUTS_WINDOW_MS).length >= WARP_CUTS_TO_FIREFOX
+  }
+
+  /**
+   * Connects Firefox VPN for Free WARP and returns its local SOCKS port, or undefined when the user
+   * doesn't have it, isn't signed in, or it doesn't connect. Kept on until leaveFirefox.
+   */
+  private async firefoxForWarp(cancelled: () => boolean): Promise<number | undefined> {
+    const open = this.warpFirefox
+    if (open) {
+      const port = await open
+      if (port !== undefined && (await quickPing(port, 6000)) !== undefined) return port
+      if (this.warpFirefox === open) this.warpFirefox = undefined
+      if (cancelled()) return undefined
+    }
+    if (!this.firefoxUsable) return undefined
+    const run = this.connectFirefoxForWarp(cancelled)
+    this.warpFirefox = run
+    const port = await run
+    if (port === undefined && this.warpFirefox === run) this.leaveFirefox()
+    return port
+  }
+
+  private async connectFirefoxForWarp(cancelled: () => boolean): Promise<number | undefined> {
+    for (const country of [WARP_FIREFOX_COUNTRY, undefined]) {
+      try {
+        this.log(`Free WARP: connecting Firefox VPN${country ? ` in ${country}` : ' in the recommended location'} to go through it`)
+        const port = await this.firefox.connect(country, async (p) => (await quickPing(p, 6000)) !== undefined, cancelled, WARP_FIREFOX_CONNECT_MS)
+        this.log(`Free WARP: Firefox VPN is connected (local SOCKS ${port})`)
+        return port
+      } catch (e) {
+        if (cancelled()) return undefined
+        const why = e instanceof Error ? e.message : String(e)
+        this.log(`Free WARP: can't go through Firefox VPN: ${why}`, 'warn')
+        if (why === FIREFOX_SIGN_IN) break
+      }
+    }
+    this.firefoxFailedAt = Date.now()
+    return undefined
+  }
+
+  /** Turns Firefox VPN off once no WARP tunnel needs it. */
+  private leaveFirefox(): void {
+    if (!this.warpFirefox) return
+    this.warpFirefox = undefined
+    void this.firefox.disconnect()
+  }
+
+  private leaveFirefoxIfUnused(): void {
+    if (!this.wonWarp?.firefox && !this.spareWarp?.firefox && this.warpSlots?.spare === undefined) this.leaveFirefox()
+  }
+
+  /** One way through Firefox VPN after the other, on a fixed local port. */
+  private async launchWarpFirefox(port: number, uses: WarpFirefox[], opts: WarpLaunch): Promise<WarpWinner> {
+    const halted = () => !!opts.halt?.()
+    const proxy = await this.firefoxForWarp(halted)
+    if (halted()) throw new Cancelled()
+    if (!proxy) throw new Error('Firefox VPN did not connect')
+    let last: unknown
+    for (const use of uses) {
+      for (const peer of use === 'start' ? WARP_FIREFOX_PEERS : [takeGateway(this.gatewaysUsed), takeGateway(this.gatewaysUsed)]) {
+        try {
+          return await this.launchWarp(use === 'start' ? 'h3' : 'h2', port, { ...opts, peer, timeoutMs: WARP_FIREFOX_TUNNEL_MS, firefox: { use, port: proxy } })
+        } catch (e) {
+          if (halted()) throw e
+          last = e
+        }
+      }
+    }
+    throw last
+  }
+
+  /**
+   * WARP through Firefox VPN, so the firewall never sees WARP's handshake or its server name. A tunnel
+   * that only starts there (HTTP/3) is as fast as plain WARP and uses hardly any of the Mozilla
+   * account's monthly data, so it gets the first word; where UDP is blocked the whole tunnel runs inside.
+   */
+  private async raceWarpFirefox(account: WarpAccount, halt: () => boolean): Promise<WarpWinner> {
+    const uses: WarpFirefox[] = Date.now() - this.startCutAt < WARP_CUTS_WINDOW_MS ? ['all'] : ['start', 'all']
+    // Each tunnel would start a Psiphon of its own, and those share one folder.
+    if (this.psiphonChain || uses.length === 1) return this.launchWarpFirefox(await freePort(), uses, { account, halt })
+    if (!(await this.firefoxForWarp(halt))) throw new Error('Firefox VPN did not connect')
+    let done = false
+    const opts = { account, halt: () => done || halt() }
+    const proxy = (await this.warpFirefox)!
+    const starts = WARP_FIREFOX_PEERS.map(async (peer) => this.launchWarp('h3', await freePort(), { ...opts, peer, timeoutMs: WARP_FIREFOX_TUNNEL_MS, firefox: { use: 'start', port: proxy } }))
+    const inside = freePort().then((port) => this.launchWarpFirefox(port, ['all'], opts))
+    inside.catch(() => undefined)
+    try {
+      return await Promise.any(starts).catch((e: AggregateError) => {
+        if (!halt()) this.log(`Free WARP: starting through Firefox VPN didn't work here (${e.errors.map((x) => (x instanceof Error ? x.message : x)).join('; ')}), so the whole tunnel goes through it`)
+        return inside
+      })
+    } finally {
+      done = true
+    }
+  }
+
+  /**
+   * Runs `race`, and after a while WARP through Firefox VPN beside it, for a network where nothing else
+   * gets through; at once when the race fails. The first that connects wins.
+   */
+  private async raceWithFirefox(race: (halt: () => boolean) => Promise<WarpWinner>, account: WarpAccount, gen: number): Promise<WarpWinner> {
+    const stopped = () => this.status.state !== 'starting' || gen !== this.startGen
+    if (!this.firefoxUsable || this.handoff) return race(stopped)
+    let done = false
+    const halt = () => done || stopped()
+    const direct = race(halt)
+    const backup = (async () => {
+      let timer: NodeJS.Timeout | undefined
+      await Promise.race([direct.then(() => undefined, () => undefined), new Promise((r) => (timer = setTimeout(r, WARP_FIREFOX_AFTER_MS)))])
+      clearTimeout(timer)
+      if (halt()) throw new Cancelled()
+      this.log('Free WARP: no way through yet, so Bridge also tries WARP through Firefox VPN')
+      this.progress('Trying WARP through Firefox VPN')
+      return this.raceWarpFirefox(account, halt)
+    })()
+    direct.then(() => (done = true), () => undefined)
+    try {
+      return await Promise.any([direct, backup])
+    } catch (e) {
+      this.checkCancelled(gen)
+      // The race's own error names every way it tried, and the window looks for how it starts.
+      throw (e as AggregateError).errors[0]
+    } finally {
+      done = true
+    }
+  }
+
+  /** `viaFirefox`: go through Firefox VPN without trying the other ways first. */
+  private async viaWarpAlone(server: ServerProfile, gen: number, viaFirefox = false): Promise<ServerProfile> {
     const exe = this.paths.aether
     if (!exe || !existsSync(exe)) throw new Error('WARP core (aether.exe) not found; reinstall Bridge')
     mkdirSync(this.warpDir, { recursive: true })
@@ -929,7 +1101,25 @@ export class Core extends EventEmitter {
     const methods = warpMethods(server.warp)
     const peer = server.warp?.peer
     let winner: WarpWinner | undefined
-    if (peer && methods.length === 1) {
+    const throughFirefox = async (why: string): Promise<WarpWinner | undefined> => {
+      this.log(`Free WARP: ${why}`)
+      this.progress('Connecting WARP through Firefox VPN')
+      const w = await this.raceWarpFirefox(account, () => this.status.state !== 'starting' || gen !== this.startGen).catch((e) => {
+        this.checkCancelled(gen)
+        this.log(`Free WARP: no way through Firefox VPN now (${e instanceof Error ? e.message : e}), so Bridge tries the other ways`, 'warn')
+        this.progress('Firefox VPN didn\'t work; looking for another way')
+        this.firefoxFailedAt = Date.now()
+        return undefined
+      })
+      this.checkCancelled(gen)
+      return w
+    }
+    if (viaFirefox) {
+      // Chosen by hand, so it is tried again at once after a failure.
+      this.firefoxFailedAt = 0
+      winner = await throughFirefox('going through Firefox VPN, as chosen under Location')
+    } else if (this.firefoxUsable && !this.handoff && this.keepsBeingCut) winner = await throughFirefox('tunnels keep being cut soon after they connect here, so Bridge goes through Firefox VPN')
+    if (!winner && peer && methods.length === 1) {
       this.log(`Free WARP: connecting with ${warpLabel(methods[0])} on the saved gateway ${peer}`)
       this.progress('Connecting to the saved WARP config')
       winner = await this.launchWarp(methods[0], await freePort(), { peer, timeoutMs: WARP_PEER_MS, account }).catch((e) => {
@@ -963,7 +1153,12 @@ export class Core extends EventEmitter {
     }
     // Then the way that last kept working on this internet connection.
     const known = own && !winner ? knownWay(this.readWarpState(), net, methods) : undefined
-    if (known && !(fast && fast.peer === known.peer)) {
+    if (known?.firefox) {
+      if (this.firefoxUsable) {
+        winner = await throughFirefox('connecting through Firefox VPN, the way that last worked on this network')
+        if (!winner) this.writeWarpState(forgetWay(this.readWarpState(), net))
+      }
+    } else if (known && !(fast && fast.peer === known.peer)) {
       this.log(`Free WARP: connecting the way that last worked on this network, ${warpLabel(known.method)}${known.method === 'h2-hidden' ? '' : ` with ${known.name}`} via ${known.peer}`)
       this.progress('Connecting the way that worked last time on this network')
       winner = await this.launchWarp(known.method, await freePort(), { peer: known.peer, timeoutMs: WARP_WAY_MS, account, sni: known.name, style: known.style, halt }).catch((e) => {
@@ -977,8 +1172,8 @@ export class Core extends EventEmitter {
     }
     // What worked on the sender's network may not work on this one, so a received config may
     // change its method too.
-    if (!winner) winner = await this.raceWarpMethods(shared && !this.handoff ? warpMethods({ method: 'auto' }) : methods, gen, account)
-    if (peer && winner.peer && winner.peer !== peer) this.onWarpPeer?.(server.id, winner.peer, winner.method)
+    if (!winner) winner = await this.raceWithFirefox((halt) => this.raceWarpMethods(shared && !this.handoff ? warpMethods({ method: 'auto' }) : methods, gen, account, halt), account, gen)
+    if (peer && !winner.firefox && winner.peer && winner.peer !== peer) this.onWarpPeer?.(server.id, winner.peer, winner.method)
     // Stop the attempts that lost the race.
     const won = winner
     const losers = [...this.warpChildren].filter((c) => c !== won.child)
@@ -988,7 +1183,8 @@ export class Core extends EventEmitter {
     this.watchWarp(won)
     won.inUseAt = Date.now()
     this.wonWarp = won
-    this.log(`Free WARP connected with ${warpLabel(won.method)}${won.exit ? `, exit ${won.exit}` : ''}${won.peer ? ` via ${won.peer}` : ''}${won.method === 'h2-hidden' ? ', server name hidden' : won.sni ? `, server name ${won.sni}` : ''} (local SOCKS ${won.port})`)
+    this.leaveFirefoxIfUnused()
+    this.log(`Free WARP connected with ${warpLabel(won.method)}${won.exit ? `, exit ${won.exit}` : ''}${won.peer ? ` via ${won.peer}` : ''}${won.firefox ? (won.firefox === 'start' ? ', started through Firefox VPN' : ', all of it through Firefox VPN') : won.method === 'h2-hidden' ? ', server name hidden' : won.sni ? `, server name ${won.sni}` : ''} (local SOCKS ${won.port})`)
     if (won.exit === 'IR') {
       this.log(
         'Free WARP: Cloudflare registers this exit address in Iran. Filtering is still bypassed (the traffic leaves abroad), but sites that block Iranian users may refuse. If one does, choose another country under Location on the Free WARP card.',
@@ -1069,11 +1265,12 @@ export class Core extends EventEmitter {
     this.swappingWarp = true
     const gen = this.startGen
     const to = slots.ports.findIndex((_, i) => i !== slots.active && i !== slots.spare)
-    const where = old.method === 'h2-hidden' ? 'another gateway' : `the server name ${name}`
+    const where = old.method === 'h2-hidden' || old.firefox ? 'another gateway' : `the server name ${name}`
     const halt = () => this.status.state !== 'running' || gen !== this.startGen || this.wonWarp !== old
     try {
       this.log(`Free WARP: moving to ${where} without disconnecting`)
-      const w = await this.launchWarpApart(old.method, slots.ports[to], { sni: name, account: old.account, timeoutMs: SPARE_CONNECT_MS, halt })
+      const opts = { sni: name, account: old.account, timeoutMs: SPARE_CONNECT_MS, halt }
+      const w = old.firefox ? await this.launchWarpFirefox(slots.ports[to], old.firefox === 'start' ? ['start', 'all'] : ['all'], opts) : await this.launchWarpApart(old.method, slots.ports[to], opts)
       if (halt()) {
         this.warpChildren.delete(w.child)
         await killProcess(w.child)
@@ -1102,7 +1299,10 @@ export class Core extends EventEmitter {
     this.failingSince = undefined
     this.warpChildren.delete(old.child)
     await killProcess(old.child)
-    this.log(`Free WARP: now on ${warpLabel(w.method)}${w.sni ? ` with ${w.sni}` : ''}${w.peer ? ` via ${w.peer}` : ''} (local SOCKS ${w.port}); the VPN stayed connected`)
+    this.log(`Free WARP: now on ${warpLabel(w.method)}${w.sni ? ` with ${w.sni}` : ''}${w.peer ? ` via ${w.peer}` : ''}${firefoxNote(w)} (local SOCKS ${w.port}); the VPN stayed connected`)
+    // Through Firefox VPN the exit is in another country, so it is looked up again.
+    if (w.firefox !== old.firefox) this.setStatus({ ...this.status, warpFirefox: w.firefox, exit: undefined, switchedAt: Date.now() })
+    this.leaveFirefoxIfUnused()
     void this.checkHealth()
     if (!this.spareWarp) this.planSpare(SPARE_AFTER_MS)
   }
@@ -1143,6 +1343,7 @@ export class Core extends EventEmitter {
     void killProcess(spare.child)
     if (this.status.state !== 'running') return
     if (blame) this.blameWarpWay(spare)
+    this.leaveFirefoxIfUnused()
     this.log(`Free WARP: the spare tunnel is gone (${why}); Bridge opens another in a while`)
     this.planSpareLater()
   }
@@ -1161,6 +1362,11 @@ export class Core extends EventEmitter {
       if (up !== undefined) {
         this.spareFails = 0
         void this.keepSniReserve()
+        // Inside Firefox VPN everything counts against the account's monthly data.
+        if (won.firefox === 'all' && spare.firefox !== 'all' && !this.leftFirefox && this.settings?.warpPsiphon !== WARP_FIREFOX && Date.now() - spare.wonAt >= WARP_LEAVE_FIREFOX_MS) {
+          this.leftFirefox = await this.moveToSpare('a way that needs less of Firefox VPN has kept working', false)
+          if (this.leftFirefox) return
+        }
       }
       return this.planSpare(SPARE_CHECK_MS)
     }
@@ -1172,13 +1378,23 @@ export class Core extends EventEmitter {
     slots.spare = slot
     const halt = () => this.status.state !== 'running' || gen !== this.startGen || !this.wonWarp
     const state = this.readWarpState()
-    const ways = spareMethods(won.method, warpMethods(this.warpOptions))
+    const ways: (WarpMethod | WarpFirefox)[] = spareMethods(won.firefox ? 'h2' : won.method, warpMethods(this.warpOptions))
     // Either way of hiding the name was cut here: the other method first from now on.
     if (this.spareFails >= 2) ways.reverse()
-    for (const method of ways) {
+    // Firefox VPN where nothing else connects, and first where tunnels keep being cut. Not the same
+    // way through it as the tunnel in use, so one cut doesn't take both.
+    if (this.firefoxUsable || this.warpFirefox) {
+      const through = (['start', 'all'] as const).filter((use) => use !== won.firefox && !(use === 'start' && Date.now() - this.startCutAt < WARP_CUTS_WINDOW_MS))
+      if (this.keepsBeingCut || this.leftFirefox) ways.unshift(...through)
+      else ways.push(...through)
+    }
+    for (const way of ways) {
+      const use = way === 'start' || way === 'all' ? way : undefined
+      const method = use ? 'h2' : (way as WarpMethod)
       // The other clean name, so a name the firewall learns doesn't take both.
       const name = method === 'h2-hidden' || state.sniChosen || !won.sni ? won.name : nextMasqueSni(won.sni, state)
-      const w = await this.launchWarpApart(method, slots.ports[slot], { sni: name, account: won.account, timeoutMs: SPARE_CONNECT_MS, halt }).catch((e) => {
+      const opts = { sni: name, account: won.account, timeoutMs: SPARE_CONNECT_MS, halt }
+      const w = await (use ? this.launchWarpFirefox(slots.ports[slot], [use], opts) : this.launchWarpApart(method, slots.ports[slot], opts)).catch((e) => {
         if (!halt()) this.log(`Free WARP: no spare tunnel yet: ${e instanceof Error ? e.message : e}`)
         return undefined
       })
@@ -1192,10 +1408,11 @@ export class Core extends EventEmitter {
       if (!w) continue
       this.spareWarp = w
       this.watchWarp(w)
-      this.log(`Free WARP: a spare tunnel is ready (${warpLabel(w.method)}${w.sni ? ` with ${w.sni}` : ''}${w.peer ? ` via ${w.peer}` : ''}); if this one is cut, apps move to it at once`)
+      this.log(`Free WARP: a spare tunnel is ready (${warpLabel(w.method)}${w.sni ? ` with ${w.sni}` : ''}${w.peer ? ` via ${w.peer}` : ''}${firefoxNote(w)}); if this one is cut, apps move to it at once`)
       return this.planSpare(SPARE_FIRST_CHECK_MS)
     }
     slots.spare = undefined
+    this.leaveFirefoxIfUnused()
     this.planSpareLater()
     void this.keepSniReserve()
   }
@@ -1244,6 +1461,8 @@ export class Core extends EventEmitter {
     if (nameCutTunnel(won)) this.switchMasqueSni(won.sni!)
     if (won.method === 'h2-hidden' && Date.now() - won.wonAt < WARP_EARLY_DEATH_MS) this.writeWarpState({ ...this.readWarpState(), helloStyle: won.style === 0 ? 1 : 0 })
     if (Date.now() - won.wonAt >= WARP_EARLY_DEATH_MS) return
+    if (won.firefox === 'start') this.startCutAt = Date.now()
+    if (!won.firefox) this.earlyCuts = [...this.earlyCuts.filter((t) => Date.now() - t < WARP_CUTS_WINDOW_MS), Date.now()]
     // Where a tunnel with this way was remembered, another is raced for next time.
     const state = this.readWarpState()
     const net = Object.entries(state.networks ?? {}).find(([, way]) => way.method === won.method && way.peer === won.peer)?.[0]
@@ -1253,14 +1472,16 @@ export class Core extends EventEmitter {
   /** Once the tunnel in use has lasted, its way is the first to try next time on this network. */
   private async rememberWarpWay(): Promise<void> {
     const won = this.wonWarp
+    // Firefox VPN chosen by hand says nothing about what else works here.
+    if (won?.firefox && this.settings?.warpPsiphon === WARP_FIREFOX) return
     if (!won?.inUseAt || won.remembered || won.indirect || won.account.verify || !won.peer || prefersForeignExit(won.method) || Date.now() - won.inUseAt < WARP_WAY_PROVEN_MS) return
     won.remembered = true
     // Asked again: the computer may have changed networks since it connected.
     const net = await currentNetwork(this.paths.hello)
     if (!net || this.wonWarp !== won) return
     const state = this.readWarpState()
-    this.writeWarpState({ ...rememberWay(state, net, { method: won.method, peer: won.peer, name: won.name, style: won.style, at: Date.now() }), ...(won.style !== undefined ? { helloStyle: won.style } : {}) })
-    this.log(`Free WARP: ${warpLabel(won.method)} via ${won.peer} keeps working here, so Bridge starts with it next time on this network`)
+    this.writeWarpState({ ...rememberWay(state, net, { method: won.method, peer: won.peer, name: won.name, style: won.style, firefox: won.firefox, at: Date.now() }), ...(won.style !== undefined ? { helloStyle: won.style } : {}) })
+    this.log(`Free WARP: ${warpLabel(won.method)} via ${won.peer}${firefoxNote(won)} keeps working here, so Bridge starts with it next time on this network`)
   }
 
   /** When the background name search last ran. */
@@ -1302,7 +1523,7 @@ export class Core extends EventEmitter {
   }
 
   /** Races `methods` (each on its own port) and returns the winner; see raceWarp. */
-  private async raceWarpMethods(methods: WarpMethod[], gen: number, account = this.ownWarpAccount): Promise<WarpWinner> {
+  private async raceWarpMethods(methods: WarpMethod[], gen: number, account = this.ownWarpAccount, halt = () => this.status.state !== 'starting' || gen !== this.startGen): Promise<WarpWinner> {
     this.log(`Free WARP: looking for a way through (${methods.map(warpLabel).join(', ')})`)
     this.progress(this.handoff ? `Starting Psiphon in ${this.handoff.region} for the handshake (up to three minutes)` : methods.length > 1 ? `Finding a way through your network (trying ${methods.length} at once)` : `Connecting with ${warpLabel(methods[0])}`)
     const attempts = await Promise.all(methods.map(async (method) => ({ method, port: await freePort() })))
@@ -1314,7 +1535,7 @@ export class Core extends EventEmitter {
     if (prefer && !wait) this.log(`Free WARP: ${foreign ? 'Gool' : 'HTTP/3'} didn't get through recently, so Bridge takes the first way that works (it gets waited for again after ${GOOL_RETRY_MS / 3_600_000} h)`)
     let winner: WarpWinner
     try {
-      winner = await this.raceWarp(attempts, wait ? prefer : undefined, account, () => this.status.state !== 'starting' || gen !== this.startGen)
+      winner = await this.raceWarp(attempts, wait ? prefer : undefined, account, halt)
     } catch (e) {
       this.checkCancelled(gen)
       const reasons = e instanceof AggregateError ? e.errors.map((x) => (x instanceof Error ? x.message : String(x))) : [String(e)]
@@ -2353,7 +2574,7 @@ export class Core extends EventEmitter {
           // xray.exe's traffic (a safety net; it is bound to the real adapter) and aether.exe's
           // (which can't be bound on Windows, so it does reach TUN) must not loop back into the VPN.
           // bridge-hello.exe finds its own way past TUN (see dial in native/hello). aether.exe always: the network test and SNI finder run it while connected to any server.
-          bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...[this.paths.aether, this.paths.hello].flatMap((p) => p ?? [])],
+          bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...[this.paths.aether, this.paths.hello, ...(usesWarp ? [this.paths.fox] : [])].flatMap((p) => p ?? [])],
           defaultInterface,
           otherInterface: tun ? net.otherInterface : undefined,
           probePort,
@@ -2441,7 +2662,8 @@ export class Core extends EventEmitter {
         startedAt: Date.now(),
         otherTunnels: net.otherTunnels.length ? net.otherTunnels : undefined,
         proxyPort: settings.mixedPort,
-        warp: usesWarp || undefined
+        warp: usesWarp || undefined,
+        warpFirefox: usesWarp ? this.wonWarp?.firefox : undefined
       })
       this.log(`Connected in ${((Date.now() - began) / 1000).toFixed(1)} s (${steps.join(', ')})`)
       void this.checkHealth()
@@ -2706,9 +2928,10 @@ export class Core extends EventEmitter {
       this.warpChildren.delete(spare.child)
       void killProcess(spare.child)
     }
+    this.leaveFirefox()
     this.log(`Switched to ${server.name} without reconnecting (${check.latency} ms)`)
     // The servers kept ready are never Free WARP.
-    this.setStatus({ ...this.status, serverId: server.id, health: undefined, exit: undefined, switchedAt: Date.now(), warp: undefined })
+    this.setStatus({ ...this.status, serverId: server.id, health: undefined, exit: undefined, switchedAt: Date.now(), warp: undefined, warpFirefox: undefined })
     void this.checkHealth()
     return true
   }
@@ -2727,6 +2950,8 @@ export class Core extends EventEmitter {
   }
 
   private async cleanup(): Promise<void> {
+    this.warpFirefox = undefined
+    this.leftFirefox = false
     void this.firefox.disconnect()
     this.dnsRelay?.stop()
     this.dnsRelay = undefined

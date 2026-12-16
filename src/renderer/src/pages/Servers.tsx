@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { Check, ChevronDown, ChevronRight, ClipboardPaste, Cloud, Copy, Ellipsis, FileText, Globe, KeyRound, Link2, LoaderCircle, Plus, RefreshCw, Repeat, Share2, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
-import { PSIPHON_REGIONS, WARP_FULL_SPEED, WARP_FULL_SPEED_REGIONS, WARP_METHODS, warpFullSpeedRegion, type AppState, type FirefoxAccount, type FirefoxInfo, type FirefoxSignIn, type ImportResult, type ServerProfile, type Subscription } from '../../../shared/types'
+import { PSIPHON_REGIONS, WARP_FIREFOX, WARP_FULL_SPEED, WARP_FULL_SPEED_REGIONS, WARP_METHODS, warpFullSpeedRegion, type AppState, type FirefoxAccount, type FirefoxInfo, type FirefoxSignIn, type ImportResult, type ServerProfile, type Subscription } from '../../../shared/types'
 import { api, type PageProps } from '../App'
 import { ago, bytes } from '../format'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
-import { CloudflareMark, countryName, EmptyState, FASTEST, Flag, LatencyPill, PageHeader, RoundFlag, warpLocation, warpUsesPsiphon } from '@/components/common'
+import { CloudflareMark, countryName, EmptyState, FASTEST, Flag, FOX, LatencyPill, PageHeader, RoundFlag, warpLocation, warpUsesPsiphon } from '@/components/common'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -237,6 +237,7 @@ export function Servers({ state, status, run }: PageProps) {
             configs={warpConfigs}
             plus={!!state.warpPlus}
             psiphon={state.settings.warpPsiphon}
+            firefox={!!firefox}
             selectedId={state.settings.autoServer ? undefined : state.selectedServerId}
             connected={status.state !== 'stopped'}
             run={run}
@@ -692,6 +693,7 @@ function WarpCard({
   configs,
   plus,
   psiphon,
+  firefox,
   selectedId,
   connected,
   run
@@ -700,6 +702,8 @@ function WarpCard({
   configs: ServerProfile[]
   plus: boolean
   psiphon: string
+  /** Firefox VPN has been added, so WARP can go through it. */
+  firefox: boolean
   selectedId?: string
   connected: boolean
   run: PageProps['run']
@@ -729,7 +733,8 @@ function WarpCard({
   const groups = [
     [
       { value: '', code: FASTEST, name: t('Fastest'), note: t('Whatever works now') },
-      { value: 'auto', code: undefined, name: t('Any country'), note: t('through Psiphon') }
+      { value: 'auto', code: undefined, name: t('Any country'), note: t('through Psiphon') },
+      ...(firefox || psiphon === WARP_FIREFOX ? [{ value: WARP_FIREFOX, code: FOX, name: t('Firefox VPN'), note: t('WARP through Firefox VPN') }] : [])
     ],
     [
       { value: 'IR', code: 'IR', name: countryName('IR'), note: t('WARP only') },
@@ -737,11 +742,13 @@ function WarpCard({
       ...PSIPHON_REGIONS.map((code) => ({ value: code, code, name: countryName(code), note: t('through Psiphon') }))
     ]
   ]
-  const hint = warpFullSpeedRegion(psiphon)
+  const hint = psiphon === WARP_FIREFOX
+    ? `${t("WARP's connection starts inside Firefox VPN, where filtering can't see it, and then runs on your own internet at full speed. Where UDP is blocked, all of it goes through Firefox VPN: slower, and it uses your Mozilla account's monthly data. Needs a signed-in Mozilla account.")} ${t("If it doesn't get through on your network at the time, Bridge connects with Fastest instead.")}`
+    : warpFullSpeedRegion(psiphon)
     ? `${t('Only the start of the connection goes through Psiphon in this country; then the tunnel moves to your own internet, so it runs at full speed while the exit stays there. Needs UDP (HTTP/3), and connecting can take up to three minutes.')} ${t("If it doesn't get through on your network at the time, Bridge connects with Fastest instead.")}`
     : warpUsesPsiphon(psiphon)
     ? `${t('WARP from Iran usually exits in Iran, even with two hops. Psiphon, carried inside WARP, leaves from another country, so sites that refuse Iranian users open. It is slower, connecting takes up to a minute and a half longer, and calls and games that use UDP may not work. The traffic passes through the Psiphon network.')} ${t("If Psiphon doesn't connect on your network at the time, Bridge connects with Fastest instead.")}`
-    : t('Tries every fast way at once and keeps the fastest that works. The exit is usually registered in Iran: filtering is bypassed, but sites that block Iranian users may refuse.')
+    : t('Tries every fast way at once and keeps the fastest that works. The exit is usually registered in Iran: filtering is bypassed, but sites that block Iranian users may refuse.') + (firefox ? ` ${t('When no way gets through, Bridge tries WARP through Firefox VPN by itself.')}` : '')
   return (
     <Card className={cn(selected && 'border-brand/50', folded && foldedCard)}>
       <CardHeader className={cn(folded && foldedHeader)}>
@@ -813,11 +820,11 @@ function WarpCard({
         </CardAction>
       </CardHeader>
       {!folded && (
-      <CardContent className="flex flex-col gap-1.5">
+      <CardContent className="@container flex flex-col gap-1.5">
         <div className="text-sm font-medium">{t('Location')}</div>
         <div role="radiogroup" aria-label={t('Location')} className="flex flex-col">
           {groups.map((group, g) => (
-            <div key={g} className={cn('grid gap-1', g === 0 ? 'mb-3 grid-cols-2 border-b pb-3' : 'grid-cols-[repeat(auto-fill,minmax(11rem,1fr))]')}>
+            <div key={g} className={cn('grid gap-1', g === 0 ? cn('mb-3 border-b pb-3', group.length > 2 ? 'grid-cols-2 @min-[34rem]:grid-cols-3' : 'grid-cols-2') : 'grid-cols-[repeat(auto-fill,minmax(11rem,1fr))]')}>
               {group.map((l) => {
                 // Only the server in use shows its location as picked, so Free WARP and Firefox VPN never look picked together.
                 const on = inUse && psiphon === l.value

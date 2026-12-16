@@ -1,8 +1,8 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { AppWindow, ArrowRight, ArrowDown, ArrowUp, Copy, Globe, MonitorCog, Plug, Plus, Power, RefreshCw, ShieldAlert, ShieldCheck, Split, TriangleAlert, Wifi, X, Zap } from 'lucide-react'
-import { AUTO_SERVER, HEALTH_INTERVAL_MS, usesTun, type AppRule, type ConnectionMode, type CoreStatus, type HealthCheck, type ServerProfile } from '../../../shared/types'
+import { AUTO_SERVER, HEALTH_INTERVAL_MS, usesTun, type AppRule, type ConnectionMode, type CoreStatus, type HealthCheck, type ServerProfile, type WarpFirefox } from '../../../shared/types'
 import { api, connectionSummary, type PageProps } from '../App'
-import { ago, duration, speed } from '../format'
+import { ago, bytes, duration, speed } from '../format'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
 import { ConnectButton } from '@/components/ConnectButton'
@@ -210,7 +210,7 @@ export function Home({ state, status, stats, run, go }: PageProps) {
           </div>
         </section>
 
-        {status.state === 'stopped' && status.error && <ConnectError error={status.error} onRetry={() => run(() => api.connect())} onLogs={() => go('logs')} onNames={() => go('tools')} />}
+        {status.state === 'stopped' && status.error && <ConnectError error={status.error} firefox={state.servers.some((s) => s.firefox)} onRetry={() => run(() => api.connect())} onLogs={() => go('logs')} onNames={() => go('tools')} />}
 
         {running && status.otherTunnels?.length ? (
           <OtherTunnelsAlert
@@ -269,6 +269,7 @@ function ConnectionPanel({ status, viaWarp, warpCode, down, up }: { status: Core
           </>
         )}
       </div>
+      {status.warpFirefox && <FirefoxLine use={status.warpFirefox} />}
       <div className="grid grid-cols-2 border-t">
         <div className="flex items-center gap-2 px-3.5 py-2.5">
           <ArrowDown className="text-brand size-4" />
@@ -289,8 +290,40 @@ function ConnectionPanel({ status, viaWarp, warpCode, down, up }: { status: Core
   )
 }
 
+/** WARP goes through Firefox VPN; with all of it inside, also what is left of the Mozilla account's monthly data. */
+function FirefoxLine({ use }: { use: WarpFirefox }) {
+  const [left, setLeft] = useState<string>()
+  useEffect(() => {
+    if (use !== 'all') return
+    let gone = false
+    const load = () =>
+      api.firefoxInfo().then(
+        ({ accounts }) => {
+          const a = accounts.find((x) => x.active) ?? accounts[0]
+          if (!gone && a) setLeft(a.unlimited || a.remainingBytes === undefined ? undefined : a.limitBytes ? `${bytes(a.remainingBytes)} / ${bytes(a.limitBytes)}` : bytes(a.remainingBytes))
+        },
+        () => undefined
+      )
+    void load()
+    const timer = setInterval(load, 30_000)
+    return () => {
+      gone = true
+      clearInterval(timer)
+    }
+  }, [use])
+  return (
+    <div className="flex items-center gap-2.5 border-t px-3.5 py-2.5">
+      <Emoji name="fox" className="size-5 shrink-0" />
+      <div className="min-w-0 flex-1 text-xs leading-snug">
+        <div className="font-medium">{use === 'all' ? t('All of it through Firefox VPN') : t('Started through Firefox VPN')}</div>
+        <div className="text-muted-foreground">{use === 'start' ? t("Runs on your own internet; hardly uses your Mozilla account's data") : left ? t('Monthly data left: {left}', { left }) : t("Uses your Mozilla account's monthly data")}</div>
+      </div>
+    </div>
+  )
+}
+
 /** Why the last connect failed, until the next try. */
-function ConnectError({ error, onRetry, onLogs, onNames }: { error: string; onRetry: () => void; onLogs: () => void; onNames: () => void }) {
+function ConnectError({ error, firefox, onRetry, onLogs, onNames }: { error: string; firefox: boolean; onRetry: () => void; onLogs: () => void; onNames: () => void }) {
   // No way through for Free WARP: Bridge runs the SNI finder by itself (see warpFailed in index.ts).
   const noWay = error.startsWith('Free WARP could not connect on this network.')
   return (
@@ -300,6 +333,7 @@ function ConnectError({ error, onRetry, onLogs, onNames }: { error: string; onRe
       <AlertDescription>
         <p className="line-clamp-3">{t(error)}</p>
         {noWay && <p className="mt-1">{t('Bridge is now looking for server names that get through on your network, and connects again when it finds one.')}</p>}
+        {noWay && !firefox && <p className="mt-1">{t('With Firefox VPN added and signed in (Servers page), Bridge can also take WARP through it.')}</p>}
         <div className="mt-2 flex flex-wrap gap-2">
           <Button size="sm" onClick={onRetry}>
             {t('Try again')}

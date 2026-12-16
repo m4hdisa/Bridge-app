@@ -13,6 +13,8 @@ export const FIREFOX_LINK = 'firefox://vpn'
 const START_MS = 20_000
 /** How long a connect may take: the first one may sign in again and pick a server. */
 export const FIREFOX_CONNECT_MS = 60_000
+/** What connecting says when no Mozilla account is ready to be used. */
+export const FIREFOX_SIGN_IN = 'Sign in to Firefox VPN first: Servers page, the Firefox VPN card'
 /** Opening the Firefox VPN card measures the locations by itself at most this often. */
 const PING_AGAIN_MS = 10 * 60 * 1000
 
@@ -268,12 +270,13 @@ export class FirefoxVpn {
    * Turns the proxy on (in `country`, or the recommended one) and returns its local SOCKS port once
    * a request gets through it; `ping` makes that request.
    */
-  async connect(country: string | undefined, ping: (port: number) => Promise<boolean>, cancelled: () => boolean): Promise<number> {
+  async connect(country: string | undefined, ping: (port: number) => Promise<boolean>, cancelled: () => boolean, timeoutMs = FIREFOX_CONNECT_MS): Promise<number> {
     const { accounts } = await this.info()
-    if (!accounts.some((a) => a.status === 'ready' || a.active)) throw new Error('Sign in to Firefox VPN first: Servers page, the Firefox VPN card')
+    if (!accounts.some((a) => a.status === 'ready' || a.active)) throw new Error(FIREFOX_SIGN_IN)
     await this.api('POST', '/api/location', { country: country ?? '' })
+    if (cancelled()) throw new Error('Cancelled')
     await this.api('POST', '/api/power', { on: true })
-    const deadline = Date.now() + FIREFOX_CONNECT_MS
+    const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
       if (cancelled()) throw new Error('Cancelled')
       const s = await this.api<{ proxy?: { listen?: string }; connect_failure?: Json | string | null; state?: { message?: string } }>('GET', '/api/status')

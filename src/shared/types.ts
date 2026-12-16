@@ -237,6 +237,19 @@ export const PSIPHON_REGIONS = ['DE', 'NL', 'GB', 'FR', 'SE', 'FI', 'CH', 'AT', 
 export const WARP_FULL_SPEED = 'fast:'
 export const WARP_FULL_SPEED_REGIONS = ['DE']
 
+/**
+ * Settings.warpPsiphon's value for WARP always through Firefox VPN. Without it Free WARP does that by
+ * itself where no other way gets through (see raceWithFirefox in core.ts).
+ */
+export const WARP_FIREFOX = 'firefox'
+
+/**
+ * How a WARP tunnel uses Firefox VPN. start: only its handshake goes through it, then the tunnel runs
+ * on the user's own line at full speed (HTTP/3, needs UDP). all: the whole tunnel runs inside it, so
+ * everything counts against the Mozilla account's monthly data.
+ */
+export type WarpFirefox = 'start' | 'all'
+
 /** The country of a full-speed exit (see WARP_FULL_SPEED), or undefined for any other setting. */
 export function warpFullSpeedRegion(setting: string | undefined): string | undefined {
   const region = setting?.startsWith(WARP_FULL_SPEED) ? setting.slice(WARP_FULL_SPEED.length) : undefined
@@ -352,7 +365,8 @@ export interface Settings {
   /**
    * Free WARP leaves through Psiphon, carried inside the WARP tunnel, for an exit outside Iran:
    * '' is off, 'auto' lets Psiphon pick the country, or a country code such as 'DE'.
-   * 'fast:DE' is Germany at full speed, WARP alone (see WARP_FULL_SPEED).
+   * 'fast:DE' is Germany at full speed, WARP alone (see WARP_FULL_SPEED). 'firefox' is WARP started
+   * through Firefox VPN (see WARP_FIREFOX).
    */
   warpPsiphon: string
   /** Which defaults the saved settings have been moved to (see Store.load). */
@@ -428,6 +442,8 @@ export interface CoreStatus {
   exit?: ExitLocation
   /** Connected through Free WARP (or one of its saved configs). */
   warp?: boolean
+  /** The WARP tunnel in use was started through Firefox VPN, or runs inside it. */
+  warpFirefox?: WarpFirefox
 }
 
 export interface ExitLocation {

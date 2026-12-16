@@ -506,6 +506,8 @@ export function createMockBridge(): BridgeApi {
         startedAt: now,
         proxyPort: 2080,
         warp: state.servers.find((s) => s.id === state.selectedServerId)?.engine === 'aether' || undefined,
+        // Through Firefox VPN: localStorage "bridge.mockFirefox" = all shows it with all the traffic inside.
+        warpFirefox: state.servers.find((s) => s.id === state.selectedServerId)?.engine === 'aether' && state.settings.warpPsiphon === 'firefox' ? (localStorage.getItem('bridge.mockFirefox') === 'all' ? 'all' : 'start') : undefined,
         otherTunnels: ['EZConnect (Wintun Userspace Tunnel)'],
         health: { server: { ok: true, latency: 412, checkedAt: now }, internet: { ok: true, latency: 96, checkedAt: now } }
       })

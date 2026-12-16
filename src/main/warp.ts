@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import { deflateRawSync, inflateRawSync } from 'node:zlib'
 import type { HelloStyle } from './hello'
-import { WARP_METHODS, type ServerProfile, type WarpFastWay, type WarpFound, type WarpMethod, type WarpOptions, type WarpSpeedTry } from '../shared/types'
+import { WARP_METHODS, type ServerProfile, type WarpFastWay, type WarpFirefox, type WarpFound, type WarpMethod, type WarpOptions, type WarpSpeedTry } from '../shared/types'
 
 /** Name of the identity file Aether keeps beside `--config` (its WARP account); keep it, or Cloudflare rate-limits new sign-ups. */
 export const WARP_IDENTITY_FILE = 'aether-masque.toml'
@@ -460,7 +460,7 @@ const METHOD_ARGS: Record<WarpMethod, string[]> = {
  * never waits for input. `configFile` is Aether's base identity path; its WARP account
  * files are kept beside it.
  */
-export function warpArgs(method: WarpMethod, port: number, configFile: string, peer?: string, fresh = false, verifyGateway = false, psiphon?: PsiphonChain, sni = MASQUE_SNIS[0], handoff?: WarpHandoff, relayPort?: number): string[] {
+export function warpArgs(method: WarpMethod, port: number, configFile: string, peer?: string, fresh = false, verifyGateway = false, psiphon?: PsiphonChain, sni = MASQUE_SNIS[0], handoff?: WarpHandoff | WarpProxyStart, upstreamPort?: number): string[] {
   // The handshake moves to this line by QUIC connection migration, so only HTTP/3 over IPv4 can.
   const via = handoff && method === 'h3' ? handoff : undefined
   return [
@@ -490,8 +490,10 @@ export function warpArgs(method: WarpMethod, port: number, configFile: string, p
     ...(psiphon ? ['--psiphon', '--psiphon-bin', psiphon.bin, '--psiphon-bind', `127.0.0.1:${psiphon.port}`, ...(psiphon.region ? ['--psiphon-region', psiphon.region] : [])] : []),
     // Full speed abroad: only the handshake goes through Psiphon in `region`; Aether then refuses
     // an exit anywhere else by itself (its --exit-loc follows the region).
-    ...(via && !psiphon ? ['--handshake-via', via.region, '--psiphon-bin', via.bin] : []),
-    ...(relayPort ? ['--upstream', `socks5://127.0.0.1:${relayPort}`] : [])
+    ...(via && 'region' in via && !psiphon ? ['--handshake-via', via.region, '--psiphon-bin', via.bin] : []),
+    // The same through a proxy that already runs here (Firefox VPN), and the whole tunnel through one.
+    ...(via && 'proxyPort' in via ? ['--handshake-via', `socks5://127.0.0.1:${via.proxyPort}`] : []),
+    ...(upstreamPort ? ['--upstream', `socks5://127.0.0.1:${upstreamPort}`] : [])
   ]
 }
 
@@ -500,6 +502,33 @@ export interface WarpHandoff {
   bin: string
   region: string
 }
+
+/** A handshake through the local SOCKS proxy on this port (see WARP_FIREFOX in shared/types). */
+export interface WarpProxyStart {
+  proxyPort: number
+}
+
+/**
+ * WARP through Firefox VPN. Mozilla's proxies carry TCP to ports 80, 443, 8080 and 8443 only, which the
+ * gateways below and WARP_GATEWAYS answer on. Aether's scan is left out: it asks the gateways over the
+ * user's own line with the server name readable, which is just what Firefox VPN is there to hide.
+ */
+export const WARP_FIREFOX_PEERS = ['162.159.198.2:443', '162.159.198.1:8443', '162.159.198.2:500']
+/** The location its handshake leaves from: Iran's lines reach Cloudflare in Frankfurt, and both have to land on one node. */
+export const WARP_FIREFOX_COUNTRY = 'DE'
+/** How long Firefox VPN may take to connect for this, and one tunnel through it. */
+export const WARP_FIREFOX_CONNECT_MS = 40_000
+export const WARP_FIREFOX_TUNNEL_MS = 15_000
+/** How long the other ways have before Firefox VPN joins in, and how long it is left alone after it failed. */
+export const WARP_FIREFOX_AFTER_MS = 15_000
+export const WARP_FIREFOX_REST_MS = 5 * 60 * 1000
+/** This many tunnels cut soon after connecting, in this time, and Firefox VPN goes first. */
+export const WARP_CUTS_TO_FIREFOX = 2
+export const WARP_CUTS_WINDOW_MS = 10 * 60 * 1000
+/** A way without Firefox VPN that has stayed up this long beside a tunnel inside it takes over, to save its data. */
+export const WARP_LEAVE_FIREFOX_MS = 2 * 60 * 1000
+/** How long a way through Firefox VPN is remembered for a network, so the others get another chance. */
+const FIREFOX_WAY_MS: Record<WarpFirefox, number> = { start: 24 * 60 * 60 * 1000, all: 6 * 60 * 60 * 1000 }
 
 export interface PsiphonChain {
   bin: string
@@ -547,6 +576,8 @@ export interface WarpWay {
   /** The server name in its ClientHello. */
   name: string
   style?: HelloStyle
+  /** It went through Firefox VPN. */
+  firefox?: WarpFirefox
   at: number
 }
 
@@ -559,7 +590,9 @@ const WARP_NETWORKS_MAX = 12
 /** The way that last worked on this network, if it is one of `methods` and its name wasn't cut since. */
 export function knownWay(state: WarpState, net: string | undefined, methods: WarpMethod[], now = Date.now()): WarpWay | undefined {
   const way = net ? state.networks?.[net] : undefined
-  if (!way?.peer || !way.name || !methods.includes(way.method)) return undefined
+  if (!way?.peer || !way.name) return undefined
+  if (way.firefox) return now - way.at < FIREFOX_WAY_MS[way.firefox] ? way : undefined
+  if (!methods.includes(way.method)) return undefined
   // The firewall can't read a hidden name, so it doesn't matter there.
   if (way.method === 'h2-hidden') return way
   if (sniRecentlyCut(state, way.name, now)) return undefined
