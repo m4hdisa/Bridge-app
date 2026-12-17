@@ -5,11 +5,12 @@
 // Opera, VeePN and VPN Gate run in bridge-free.exe (native/free). Tor is the Tor Project's own tor.exe with its
 // lyrebird.exe for bridges. All are separate programs; none is made, sponsored or endorsed by the
 // companies and the project behind those networks.
-import { spawn, type ChildProcess } from 'node:child_process'
+import { type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { PlacesKind, ServerProfile } from '../shared/types'
 import { WAY_NAMES, type FreeKind, type Hop, type Relay } from '../shared/ways'
+import { exeName, spawnEngine, WINDOWS } from './platform'
 import { quickPing } from './speedtest'
 import { freePort } from './system'
 
@@ -119,7 +120,7 @@ export function torrc(o: { port: number; data: string; geoip: string; country?: 
     ...(o.country && /^[a-z]{2}$/i.test(o.country) ? [`ExitNodes {${o.country.toLowerCase()}}`, 'StrictNodes 1'] : []),
     // Tunnels that carry it may let only the web's ports out.
     ...(o.through ? [`Socks5Proxy 127.0.0.1:${o.through}`, 'ReachableAddresses *:443,*:80,*:8443,*:8080'] : []),
-    ...(o.bridges?.length ? ['UseBridges 1', 'ClientTransportPlugin obfs4,webtunnel,meek_lite,snowflake exec lyrebird.exe', ...o.bridges.map((b) => `Bridge ${b}`)] : []),
+    ...(o.bridges?.length ? ['UseBridges 1', 'ClientTransportPlugin obfs4,webtunnel,meek_lite,snowflake exec ' + (WINDOWS ? 'lyrebird.exe' : './lyrebird'), ...o.bridges.map((b) => `Bridge ${b}`)] : []),
     ''
   ].join('\n')
 }
@@ -141,7 +142,8 @@ export class FreeWays {
   }
 
   private run(exe: string, args: string[], onLine: (line: string) => void, cwd?: string): ChildProcess {
-    const child = spawn(exe, args, { windowsHide: true, cwd })
+    // Tor on Linux brings its own libraries, beside it.
+    const child = spawnEngine(exe, args, { cwd, ...(exe === this.torExe && !WINDOWS ? { env: { ...process.env, LD_LIBRARY_PATH: dirname(exe) } } : {}) })
     this.track(child)
     for (const stream of [child.stdout, child.stderr]) {
       let rest = ''
@@ -331,7 +333,7 @@ export class FreeWays {
     writeFileSync(file, lines.join('\n'))
     const found: { line: string; ms: number }[] = []
     await new Promise<void>((resolve) => {
-      const child = this.runFree(['bridges', '--lyrebird', join(dirname(this.torExe!), 'lyrebird.exe'), '--file', file, '--dir', this.torDir, '--want', String(TOR_BRIDGES_WANTED)], 'tor', (e) => e.type === 'bridge' && e.text && found.push({ line: e.text, ms: e.ms ?? 0 }))
+      const child = this.runFree(['bridges', '--lyrebird', join(dirname(this.torExe!), exeName('lyrebird')), '--file', file, '--dir', this.torDir, '--want', String(TOR_BRIDGES_WANTED)], 'tor', (e) => e.type === 'bridge' && e.text && found.push({ line: e.text, ms: e.ms ?? 0 }))
       child.once('close', () => resolve())
     })
     this.saveTorState({ answered: found.map((f) => f.line) })

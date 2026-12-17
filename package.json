@@ -5,6 +5,8 @@
   "description": "Windows VPN client (VLESS / VMess / Trojan / Shadowsocks / Hysteria2 / TUIC) with per-app routing",
   "main": "./out/main/index.js",
   "private": true,
+  "homepage": "https://github.com/m4hdisa/Bridge-app",
+  "desktopName": "bridge-vpn.desktop",
   "license": "GPL-3.0-or-later",
   "author": "m4hdisa",
   "scripts": {
@@ -17,7 +19,8 @@
     "selftest": "tsx scripts/selftest.ts",
     "bundle-collector": "esbuild scripts/collect-configs.ts --bundle --platform=node --target=node22 --format=cjs --outfile=out/collect.cjs",
     "bundle-warp-accounts": "esbuild scripts/warp-accounts.ts --bundle --platform=node --target=node22 --format=cjs --outfile=out/warp-accounts.cjs",
-    "dist": "node scripts/check-resources.mjs && npm run build && electron-builder --win --x64 --publish never && node scripts/build-setup.mjs"
+    "dist": "node scripts/check-resources.mjs && npm run build && electron-builder --win --x64 --publish never && node scripts/build-setup.mjs",
+    "dist:linux": "tsx scripts/build-linux.ts"
   },
   "devDependencies": {
     "@phosphor-icons/react": "^2.1.7",

@@ -3,10 +3,11 @@
 // bridge-fox.exe, otherwise unmodified, runs it as a separate program, drives it through its local
 // control API (core/doc/DASHBOARD.md), and points sing-box at the SOCKS5 port it opens. The user signs in with their own Mozilla account; Arman keeps
 // the account in Bridge's own folder for it. Not made, owned, sponsored or endorsed by Mozilla.
-import { spawn, type ChildProcess } from 'node:child_process'
+import { type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { FirefoxAccount, FirefoxInfo, FirefoxLocation, FirefoxSignIn, ServerProfile } from '../shared/types'
+import { spawnEngine } from './platform'
 
 export const FIREFOX_LINK = 'firefox://vpn'
 /** How long the core gets to open its control API after it starts. */
@@ -74,7 +75,7 @@ export class FirefoxVpn {
     const before = existsSync(tokenFile) ? statSync(tokenFile).mtimeMs : 0
     this.token = ''
     // "-app": the core lives as long as its stdin stays open, so it ends with Bridge.
-    const child = spawn(this.exe!, ['-app', '-data-dir', this.dataDir], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    const child = spawnEngine(this.exe!, ['-app', '-data-dir', this.dataDir], { stdio: ['pipe', 'pipe', 'pipe'] })
     this.child = child
     let failure = ''
     const onLine = (line: string) => {

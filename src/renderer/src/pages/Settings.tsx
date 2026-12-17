@@ -243,6 +243,7 @@ function updateText(u: UpdateStatus): string {
     case 'latest':
       return t('You have the latest version (checked {when}).', { when: u.checkedAt ? ago(u.checkedAt) : t('just now') })
     case 'available':
+      if (api.platform === 'linux' && !u.update!.installerUrl) return t('Bridge {version} is available. Download it from its page and install it over this one; your servers and settings stay.', { version: u.update!.version })
       return t('Bridge {version} is available. Installing closes Bridge for a moment and opens it again; your servers and settings stay.', { version: u.update!.version })
     case 'downloading':
       return t('Downloading Bridge {version}… {pct}%', { version: u.update!.version, pct: Math.round((u.progress ?? 0) * 100) })

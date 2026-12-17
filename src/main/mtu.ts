@@ -1,7 +1,8 @@
-// Finds the largest packet this network carries without splitting it, with Windows' ping and its
+// Finds the largest packet this network carries without splitting it, with the system's ping and its
 // "don't fragment" flag. Plain internet is 1500; PPPoE lines (most ADSL and VDSL) are usually 1492.
 import { execFile } from 'node:child_process'
 import type { MtuResult } from '../shared/types'
+import { LINUX } from './platform'
 
 /** An IPv4 header plus an ICMP header: ping's -l size doesn't count them. */
 const HEADERS = 28
@@ -25,6 +26,12 @@ export const windowsPing: Ping = (host, payload, source) =>
     execFile('ping', args, { windowsHide: true, timeout: 5000 }, (_e, stdout) => resolve(/TTL=/i.test(String(stdout))))
   })
 
+export const linuxPing: Ping = (host, payload, source) =>
+  new Promise((resolve) => {
+    const args = ['-n', '-c', '1', '-W', '2', '-M', 'do', '-s', String(payload), ...(source ? ['-I', source] : []), host]
+    execFile('ping', args, { timeout: 5000 }, (_e, stdout) => resolve(/ttl=/i.test(String(stdout))))
+  })
+
 /** A lost ping must not read as "too big": a size only fails after two tries. */
 async function fits(ping: Ping, host: string, payload: number, source?: string): Promise<boolean> {
   return (await ping(host, payload, source)) || ping(host, payload, source)
@@ -35,7 +42,7 @@ export function recommendMtu(pathMtu: number): number | undefined {
   return pathMtu >= 1500 ? undefined : Math.max(MIN_ADAPTER_MTU, pathMtu - VPN_HEADERS)
 }
 
-export async function findPathMtu(targets: string[], source?: string, ping: Ping = windowsPing): Promise<MtuResult> {
+export async function findPathMtu(targets: string[], source?: string, ping: Ping = LINUX ? linuxPing : windowsPing): Promise<MtuResult> {
   let target: string | undefined
   for (const t of targets) {
     if (await fits(ping, t, SMALL_PAYLOAD, source)) {

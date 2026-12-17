@@ -530,7 +530,7 @@ export interface UpdateStatus {
   /** This build's version. */
   current: string
   checkedAt?: number
-  update?: { version: string; title: string; notes: string; pageUrl: string; installerUrl?: string; size?: number }
+  update?: { version: string; title: string; notes: string; pageUrl: string; installerUrl?: string; size?: number; sha256?: string }
   /** Download progress, 0 to 1. */
   progress?: number
   error?: string
@@ -578,6 +578,10 @@ export interface MtuResult {
 }
 
 export interface BridgeApi {
+  /** Which system this is: the window names its settings the way that system does. */
+  platform: 'win32' | 'linux'
+  /** Whether Bridge can set this system's proxy. Always on Windows; on Linux it depends on the desktop. */
+  systemProxySupported(): Promise<boolean>
   getState(): Promise<AppState>
   getStatus(): Promise<CoreStatus>
   getLogs(): Promise<LogLine[]>
@@ -687,7 +691,9 @@ export interface BridgeApi {
   /** Finds the largest packet this network carries. */
   findMtu(): Promise<MtuResult>
 
+  /** Whether Bridge may make its VPN adapter: administrator rights on Windows, the permission given once on Linux. */
   isAdmin(): Promise<boolean>
+  /** Gets that right: restarts Bridge as administrator on Windows, asks for the password on Linux. */
   relaunchAsAdmin(): Promise<void>
   /** Whether the Per-App driver is installed, so Per-App leaves other apps alone. */
   perAppDriver(): Promise<boolean>

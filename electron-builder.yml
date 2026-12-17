@@ -24,8 +24,6 @@ extraResources:
     to: fox
   - from: resources/rules
     to: rules
-  - from: resources/perapp
-    to: perapp
   - from: resources/hello
     to: hello
   - from: resources/free
@@ -40,6 +38,9 @@ extraResources:
 win:
   target:
     - nsis
+  extraResources:
+    - from: resources/perapp
+      to: perapp
   icon: resources/icon.png
   # Starts without admin; the app asks to restart as admin only for TUN / Per-App modes.
   requestedExecutionLevel: asInvoker
@@ -54,3 +55,37 @@ nsis:
   # What updates download (latest.yml points here); people install with "Bridge Setup <version>.exe",
   # Bridge's own window around this installer (scripts/build-setup.mjs).
   artifactName: Bridge-Update-${version}.${ext}
+# scripts/build-linux.ts builds both Linux files: this deb, and an AppImage from the same folder.
+linux:
+  target:
+    - deb
+  icon: resources/icon.png
+  # Not "bridge": that is a command of iproute2.
+  executableName: bridge-vpn
+  category: Network
+  synopsis: Free VPN client with per-app routing
+  description: VPN client (VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WARP, Psiphon, Tor) that can carry only the apps you pick
+  maintainer: m4hdisa <74063220+m4hdisa@users.noreply.github.com>
+  extraResources:
+    - from: resources/tun
+      to: tun
+deb:
+  packageName: bridge-vpn
+  artifactName: Bridge-${version}-linux-amd64.${ext}
+  afterInstall: dist/linux/after-install.tpl
+  # electron-builder's own list, and what the VPN adapter needs: pkexec (a part of policykit-1 on older systems) and ip.
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+    - libasound2
+    - pkexec | policykit-1
+    - iproute2
+  fpm:
+    - dist/linux/app.bridge.client.policy=/usr/share/polkit-1/actions/app.bridge.client.policy

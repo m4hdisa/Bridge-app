@@ -5,3 +5,16 @@ export function isNewer(a: string, b: string): boolean {
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]
   return false
 }
+
+/**
+ * What an update downloads on this system. On Linux only an AppImage can replace itself (`appImage`);
+ * whoever installed the deb is sent to the release page. `none`: the release has nothing for Linux.
+ */
+export function pickAsset<T extends { name: string }>(assets: T[], linux: boolean, appImage: boolean): { asset?: T; none?: boolean } {
+  if (linux) {
+    const forLinux = assets.filter((a) => /\.(appimage|deb)$/i.test(a.name))
+    return { asset: appImage ? forLinux.find((a) => /\.appimage$/i.test(a.name)) : undefined, none: !forLinux.length }
+  }
+  // Bridge Setup installs silently too (/S); releases before 0.6.11 also had Bridge-Update-<version>.exe.
+  return { asset: assets.find((a) => /^Bridge[ .]Setup.*\.exe$/i.test(a.name)) ?? assets.find((a) => /\.exe$/i.test(a.name)) }
+}

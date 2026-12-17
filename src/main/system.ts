@@ -1,9 +1,15 @@
-// Windows integration: admin check, relaunch elevated, system proxy, running processes.
+// System integration: admin check, relaunch elevated, system proxy, running processes. What follows is
+// Windows' way; on Linux each goes to linux.ts, linuxproxy.ts or linuxapps.ts. What Bridge may do with
+// the VPN adapter there is in tunhelper.ts.
 import { execFile } from 'node:child_process'
 import { createServer } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { promisify } from 'node:util'
 import type { RunningProcess } from '../shared/types'
+import { linuxFlushDns, linuxNetworkInfo, linuxStopLeftovers } from './linux'
+import { linuxApps } from './linuxapps'
+import { clearLinuxProxy, setLinuxProxy } from './linuxproxy'
+import { LINUX } from './platform'
 
 const exec = promisify(execFile)
 
@@ -40,6 +46,7 @@ export async function relaunchAsAdmin(exe: string, args: string[]): Promise<void
  * how many it ended (it can't see elevated ones when Bridge itself isn't elevated).
  */
 export async function stopLeftoverEngines(paths: string[]): Promise<number> {
+  if (LINUX) return linuxStopLeftovers(paths)
   const list = paths.map(psQuote).join(',')
   const { stdout } = await powershell(
     `$p = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (@(${list}) -contains $_.Path) }); ` +
@@ -81,6 +88,7 @@ export function proxyCleanupCommand(port: number, settingsPath = INTERNET_SETTIN
 }
 
 export async function setSystemProxy(port: number): Promise<void> {
+  if (LINUX) return setLinuxProxy(port)
   const private172 = Array.from({ length: 16 }, (_, i) => `172.${16 + i}.*`).join(';')
   const bypass = `localhost;127.*;10.*;${private172};192.168.*;<local>`
   await powershell(`
@@ -93,6 +101,7 @@ ${REFRESH}`)
 
 /** Turns the system proxy off, but only if it still points at our local port. */
 export async function clearSystemProxy(port: number): Promise<void> {
+  if (LINUX) return clearLinuxProxy(port)
   await powershell(`
 Remove-ItemProperty -Path '${RUN_ONCE}' -Name ${PROXY_CLEANUP_VALUE} -ErrorAction SilentlyContinue
 $s = Get-ItemProperty -Path '${INTERNET_SETTINGS}'
@@ -144,6 +153,7 @@ export interface NetworkInfo {
  * its DNS, and which other tunnels (WARP, game boosters, other VPNs) are active.
  */
 export async function networkInfo(): Promise<NetworkInfo> {
+  if (LINUX) return linuxNetworkInfo()
   try {
     const { stdout } = await powershell(`
 $phys = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up')
@@ -196,13 +206,15 @@ export async function setHostRoutes(ips: string[], interfaceAlias: string, add: 
   )
 }
 
-/** Clears Windows' DNS cache, so apps don't keep fake IPs after disconnecting. */
+/** Clears the system's DNS cache, so apps don't keep fake IPs after disconnecting. */
 export async function flushDns(): Promise<void> {
+  if (LINUX) return linuxFlushDns()
   await exec('ipconfig', ['/flushdns'], { windowsHide: true }).catch(() => undefined)
 }
 
-/** Running processes that have a readable exe path, one entry per exe. */
-export async function listProcesses(): Promise<RunningProcess[]> {
+/** Running processes that have a readable exe path, one entry per exe. `own`: Bridge's own programs. On Linux also the installed apps. */
+export async function listProcesses(own: (path: string) => boolean = () => false): Promise<RunningProcess[]> {
+  if (LINUX) return linuxApps(own)
   const { stdout } = await powershell(
     'Get-Process | Where-Object { $_.Path } | Select-Object ProcessName, Path | Sort-Object Path -Unique | ConvertTo-Json -Compress'
   )

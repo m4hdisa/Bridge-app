@@ -12,6 +12,8 @@ function subscribe<T>(channel: string) {
 }
 
 const api: BridgeApi = {
+  platform: process.platform === 'linux' ? 'linux' : 'win32',
+  systemProxySupported: invoke('systemProxySupported'),
   getState: invoke('getState'),
   getStatus: invoke('getStatus'),
   getLogs: invoke('getLogs'),

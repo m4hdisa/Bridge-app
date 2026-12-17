@@ -8,7 +8,14 @@ import { describeLink, extractLinks, parseLink } from '../src/main/parser'
 import { buildConfig, buildTestConfig, serverTag } from '../src/main/config'
 import { appSlots, buildPerAppConfig, perAppName } from '../src/main/perapp'
 import { usageFromNames } from '../src/main/subscription'
-import { isNewer } from '../src/shared/version'
+import { isNewer, pickAsset } from '../src/shared/version'
+import { processPathRegex } from '../src/main/config'
+import { discordPipe } from '../src/main/discord'
+import { parseDefaultRoutes, parseDnsServers, withoutMount } from '../src/main/linux'
+import { execWords, parseMenuEntry } from '../src/main/linuxapps'
+import { cleanupScript, proxyDesktop, restoreCommands, setCommands } from '../src/main/linuxproxy'
+import { exeName, fileName, WINDOWS } from '../src/main/platform'
+import { policy } from '../src/main/tunhelper'
 import { normalizeSite, siteDomains } from '../src/shared/sites'
 import { handoffCandidates, isPublicIPv4 } from '../src/main/handoff'
 import { answerAddresses } from '../src/main/dnsrelay'
@@ -23,7 +30,7 @@ import type { DirectDns } from '../src/main/resolve'
 import type { AppRule, ConnectionMode, ServerProfile, Settings } from '../src/shared/types'
 
 const root = join(__dirname, '..')
-const singBox = join(root, 'resources', 'core', 'sing-box.exe')
+const singBox = join(root, 'resources', 'core', exeName('sing-box'))
 const rulesDir = join(root, 'resources', 'rules')
 
 const vmessJson = {
@@ -531,6 +538,38 @@ console.log('MTU finder')
     const rc = torrc({ port: 9050, data: 'C:\\a b\\tor', geoip: 'C:\\a b\\geoip', country: 'DE', through: 1080 })
     same('Tor: the country, the outer tunnel, and paths with spaces', [/ExitNodes \{de\}/i.test(rc), rc.includes('Socks5Proxy 127.0.0.1:1080'), rc.includes('"C:/a b/tor"')], [true, true, true])
 
+    console.log('\nLinux:')
+    // sing-box reads these as Go regular expressions; (?i) is the i flag here.
+    const matches = (rule: string, path: string) => new RegExp(processPathRegex(rule).replace('(?i)', ''), 'i').test(path)
+    same('a program, and not another beside it', [matches('/usr/bin/curl', '/usr/bin/curl'), matches('/usr/bin/curl', '/usr/bin/curl2'), matches('/usr/bin/curl', '/opt/usr/bin/curl')], [true, false, false])
+    same('still itself after an update replaced it', matches('/usr/lib/firefox/firefox', '/usr/lib/firefox/firefox (deleted)'), true)
+    same('a new version folder', matches('/home/me/.config/discord/0.0.71/Discord', '/home/me/.config/discord/0.0.102/Discord'), true)
+    same('a snap after a refresh', [matches('/snap/firefox/4848/usr/lib/firefox/firefox', '/snap/firefox/5012/usr/lib/firefox/firefox'), matches('/snap/firefox/4848/usr/lib/firefox/firefox', '/snap/chromium/5012/usr/lib/firefox/firefox')], [true, false])
+    same('an AppImage in its next folder', [matches('/tmp/.mount_TelegrAbCd12/usr/bin/tg', '/tmp/.mount_TelegrZz99Yy/usr/bin/tg'), matches('/tmp/.mount_TelegrAbCd12/usr/bin/tg', '/tmp/.mount_OtherrZz99Yy/usr/bin/tg')], [true, false])
+    same('an AppImage picked as a file', matches('/home/me/Telegram.AppImage', '/tmp/.mount_TelegrZz99Yy/usr/bin/tg'), true)
+    same('engines of an AppImage that crashed', withoutMount('/tmp/.mount_BridgeAbCd12/app/xray') === withoutMount('/tmp/.mount_BridgeXyZ987/app/xray'), true)
+    same('file names of both systems', [fileName('/opt/a/b'), fileName('C:\\a\\b.exe')], ['b', 'b.exe'])
+    same(
+      'default routes, best first',
+      parseDefaultRoutes('Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\nwlp2s0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\neth0\t00000000\t0100000A\t0003\t0\t0\t100\t00000000\t0\t0\t0\neth0\t0000000A\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\n'),
+      [{ adapter: 'eth0', gateway: '10.0.0.1', metric: 100 }, { adapter: 'wlp2s0', gateway: '192.168.1.1', metric: 600 }]
+    )
+    same('DNS servers', [parseDnsServers('# 9.9.9.9\nnameserver 192.168.1.1\nnameserver fe80::1\n'), parseDnsServers('Link 2 (eth0): 10.0.0.1 1.1.1.1\n')], [['192.168.1.1'], ['10.0.0.1', '1.1.1.1']])
+    same('a menu entry', parseMenuEntry('[Desktop Entry]\nType=Application\nName=Google Chrome\nName[fa]=x\nExec=/usr/bin/google-chrome-stable %U\nIcon=google-chrome\n[Desktop Action new]\nName=New\nExec=x\n'), { name: 'Google Chrome', icon: 'google-chrome', exec: '/usr/bin/google-chrome-stable', bundle: undefined })
+    same('a snap and a hidden entry', [parseMenuEntry('[Desktop Entry]\nName=Firefox\nExec=env A=1 /snap/bin/firefox %u\n')?.bundle, parseMenuEntry('[Desktop Entry]\nName=X\nExec=x\nNoDisplay=true\n')], ['snap:firefox', undefined])
+    same('a command with spaces', execWords('"/opt/My App/app" --x "a \\" b"'), ['/opt/My App/app', '--x', 'a " b'])
+    same('desktops with a proxy setting', ['ubuntu:GNOME', 'X-Cinnamon', 'KDE', 'XFCE'].map((d) => proxyDesktop({ XDG_CURRENT_DESKTOP: d })), ['gnome', 'gnome', 'kde', undefined])
+    for (const desktop of ['gnome', 'kde'] as const) {
+      const set = setCommands(desktop, 2080)
+      const before = { desktop, values: set.map(() => "'none'") }
+      same(`${desktop}: the proxy is set, and put back by command and at the next sign-in`, [set.some((c) => c.join(' ').includes('2080')), restoreCommands(before).length > 0, cleanupScript(before, 2080, ['/tmp/x']).includes('2080')], [true, true, true])
+    }
+    same('Discord as a Flatpak', discordPipe(0, 'linux', { XDG_RUNTIME_DIR: '/run/user/1000' }).includes('/run/user/1000/app/com.discordapp.Discord/discord-ipc-0'), true)
+    const assets = ['Bridge-1.0.0-linux-x86_64.AppImage', 'Bridge-1.0.0-linux-amd64.deb', 'Bridge.Setup.1.0.0.exe'].map((name) => ({ name }))
+    same('updates', [pickAsset(assets, true, true).asset?.name, pickAsset(assets, true, false), pickAsset(assets.slice(2), true, true).none, pickAsset(assets, false, false).asset?.name], [assets[0].name, { asset: undefined, none: false }, true, assets[2].name])
+    same('the permission is for bridge-tun alone', policy('a.b', '/x/bridge-tun').includes('exec.path">/x/bridge-tun<'), true)
+
+    if (!WINDOWS) return
     console.log('\nProxy left on after a shutdown (on a scratch registry key, not the real proxy setting):')
     const longest = proxyCleanupCommand(65535)
     if (longest.length <= 260) ok(`fits Windows' RunOnce limit (${longest.length} of 260 characters)`)

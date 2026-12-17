@@ -7,23 +7,24 @@ import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 const root = join(import.meta.dirname, '..')
+const linux = (process.env.BRIDGE_TARGET || process.platform) === 'linux'
+const exe = (name) => (linux ? name : `${name}.exe`)
 const needed = [
-  'core/sing-box.exe',
-  'xray/xray.exe',
-  'aether/aether.exe',
-  'aether/pt/psiphon-tunnel-core.exe',
-  'tor/tor.exe',
-  'tor/lyrebird.exe',
+  exe('core/sing-box'),
+  exe('xray/xray'),
+  exe('aether/aether'),
+  exe('aether/pt/psiphon-tunnel-core'),
+  exe('tor/tor'),
+  exe('tor/lyrebird'),
   'tor/pt_config.json',
   'tor/geoip',
-  'fox/bridge-fox.exe',
+  exe('fox/bridge-fox'),
   'fox/LICENSE',
-  'perapp/bridge-perapp.exe',
-  'perapp/install-driver.ps1',
-  'perapp/WindowsPacketFilter-3.6.2.1-x64.msi.bin',
-  'perapp/WindowsPacketFilter-EULA.rtf',
-  'hello/bridge-hello.exe',
-  'free/bridge-free.exe',
+  ...(linux
+    ? ['tun/bridge-tun']
+    : ['perapp/bridge-perapp.exe', 'perapp/install-driver.ps1', 'perapp/WindowsPacketFilter-3.6.2.1-x64.msi.bin', 'perapp/WindowsPacketFilter-EULA.rtf']),
+  exe('hello/bridge-hello'),
+  exe('free/bridge-free'),
   'rules/geoip-ir.srs',
   'rules/geosite-ir.srs',
   'icon.png',
@@ -34,7 +35,7 @@ const missing = needed.filter((f) => {
   return !existsSync(p) || statSync(p).size === 0
 })
 if (missing.length) {
-  console.error(`Missing from resources/: ${missing.join(', ')}. Run: GO=<path to go.exe> npm run fetch-core`)
+  console.error(`Missing from resources/: ${missing.join(', ')}. Run: GO=<path to Go's go program> npm run fetch-core`)
   process.exit(1)
 }
 console.log(`resources/: all ${needed.length} files Bridge needs are there`)

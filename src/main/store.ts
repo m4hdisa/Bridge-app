@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { AppState, Settings } from '../shared/types'
+import { LINUX } from './platform'
 import { isWarp, isWarpConfig } from './warp'
 import { newWayServer } from './ways'
 
@@ -13,7 +14,8 @@ export const DEFAULT_SETTINGS: Settings = {
   testUrl: 'https://www.gstatic.com/generate_204',
   strictRoute: true,
   dnsMode: 'fakeip',
-  tunStack: 'mixed',
+  // Linux firewalls (ufw, firewalld) block what the other two stacks send to the computer itself.
+  tunStack: LINUX ? 'gvisor' : 'mixed',
   tunMtu: 0,
   logLevel: 'info',
   autoPing: true,

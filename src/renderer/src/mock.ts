@@ -55,6 +55,8 @@ export function createMockBridge(): BridgeApi {
   let speedTest: SpeedTestStatus = { running: false }
   let speedAborted = false
   let perAppDriver = false
+  const linux = new URLSearchParams(location.search).has('linux')
+  let admin = !linux
   const speedListeners = new Set<Listener<SpeedTestStatus>>()
   const diagListeners = new Set<Listener<WarpDiagnosis>>()
   let diagStopped = false
@@ -692,8 +694,13 @@ export function createMockBridge(): BridgeApi {
       await wait(1500)
       return { pathMtu: 1492, target: '1.1.1.1', recommended: 1412 }
     },
-    isAdmin: async () => true,
-    relaunchAsAdmin: async () => undefined,
+    // ?linux shows the window as it is on Linux, before the permission is given.
+    platform: linux ? 'linux' : 'win32',
+    systemProxySupported: async () => true,
+    isAdmin: async () => admin,
+    relaunchAsAdmin: async () => {
+      admin = true
+    },
     perAppDriver: async () => perAppDriver,
     installPerAppDriver: async () => {
       await wait(2500)

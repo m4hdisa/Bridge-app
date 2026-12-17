@@ -373,7 +373,7 @@ function UpdateCard({ update, run, collapsed }: { update: UpdateStatus; run: Pag
       </div>
       {update.state === 'available' ? (
         <Button size="sm" className="mt-2.5 w-full" onClick={() => run(() => api.installUpdate())}>
-          {t('Install and restart')}
+          {u.installerUrl || api.platform !== 'linux' ? t('Install and restart') : t('Open the download page')}
         </Button>
       ) : (
         <>

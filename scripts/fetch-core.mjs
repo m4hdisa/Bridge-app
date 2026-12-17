@@ -3,12 +3,19 @@
 // Usage: node scripts/fetch-core.mjs [sing-box version] [xray version] [aether version]
 // FETCH_ONLY=aether (or a comma list of core, xray, aether, tor, arman, perapp, hello, free, rules) fetches just
 // those; Bridge's own helpers need Go, so updating one core this way leaves them alone.
+// It fetches for the system it runs on; BRIDGE_TARGET=linux or win32 fetches for the other one. On
+// Linux "perapp" is not there (Per-App needs no driver), and "tun" is (native/tun, see src/main/tunhelper.ts).
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+const LINUX = (process.env.BRIDGE_TARGET || process.platform) === 'linux'
+const exe = (name) => (LINUX ? name : `${name}.exe`)
+const EOL = LINUX ? '\n' : '\r\n'
+const SEP = LINUX ? '/' : '\\'
 
 const SING_BOX_VERSION = process.argv[2] || '1.14.4'
 // Xray runs only the configs sing-box can't (xhttp, VLESS Encryption, ...).
@@ -19,11 +26,11 @@ const AETHER_VERSION = process.argv[4] || '2.5.0'
 // Its Windows release has no core-only download, so the core is taken from the app's zip, pinned
 // to this hash (from the release's SHA256SUMS.txt).
 const ARMAN_VERSION = '1.0.22'
-const ARMAN_SHA256 = '68ee3c2d7783f2af675c54da715a75e356c255436042b4223c2610a919fc32bb'
+const ARMAN_SHA256 = LINUX ? 'ddf4baa31a8edb11e0bd571cc8d20a71df7ec7cf8937b0cdde0334bf00e44a48' : '68ee3c2d7783f2af675c54da715a75e356c255436042b4223c2610a919fc32bb'
 // Tor is the Tor Project's own Windows build (tor.exe, its lyrebird for bridges, and the bridges it
 // ships with), pinned to the hash in that release's sha256sums-signed-build.txt.
 const TOR_VERSION = '16.0.4'
-const TOR_SHA256 = 'a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9'
+const TOR_SHA256 = LINUX ? 'a5ac5838df392c793e98170ff86b4de01d85e9ac11a6471e5c8b6b60c83fc6c7' : 'a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const coreDir = join(root, 'resources', 'core')
 const xrayDir = join(root, 'resources', 'xray')
@@ -31,6 +38,16 @@ const aetherDir = join(root, 'resources', 'aether')
 // Shipped as bridge-fox.exe: Arman's arman-vpn-core.exe, renamed, otherwise unmodified.
 const foxDir = join(root, 'resources', 'fox')
 const rulesDir = join(root, 'resources', 'rules')
+
+/** Programs need their right to run, and everything must be readable: the deb's files belong to root. */
+const program = (file) => LINUX && chmodSync(file, 0o755)
+const readable = (file) => LINUX && chmodSync(file, 0o644)
+
+/** Unpacks a .zip or .tar.gz. GNU tar reads no .zip. */
+function unpack(file, dir) {
+  if (LINUX && file.endsWith('.zip')) execFileSync('unzip', ['-q', file, '-d', dir])
+  else execFileSync(TAR, ['-xf', file, '-C', dir])
+}
 
 // Windows' own bsdtar reads .zip; a GNU tar earlier in PATH (Git Bash) does not.
 const SYSTEM_TAR = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
@@ -48,44 +65,49 @@ async function download(url) {
 }
 
 async function fetchCore() {
-  const name = `sing-box-${SING_BOX_VERSION}-windows-amd64`
-  const url = `https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VERSION}/${name}.zip`
+  const name = `sing-box-${SING_BOX_VERSION}-${LINUX ? 'linux' : 'windows'}-amd64`
+  const archive = LINUX ? 'tar.gz' : 'zip'
+  const url = `https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VERSION}/${name}.${archive}`
   console.log(`Downloading ${url}`)
   const zip = await download(url)
   const work = join(tmpdir(), `bridge-core-${Date.now()}`)
   mkdirSync(work, { recursive: true })
-  const zipPath = join(work, 'core.zip')
+  const zipPath = join(work, `core.${archive}`)
   writeFileSync(zipPath, zip)
-  execFileSync(TAR, ['-xf', zipPath, '-C', work])
+  unpack(zipPath, work)
   const extracted = join(work, name)
   rmSync(coreDir, { recursive: true, force: true })
   mkdirSync(coreDir, { recursive: true })
-  // libcronet.dll (9 MB) is only for NaiveProxy outbounds, which Bridge doesn't import; sing-box
+  // libcronet (9 MB) is only for NaiveProxy outbounds, which Bridge doesn't import; sing-box
   // runs every other protocol without it.
-  for (const file of readdirSync(extracted)) if (file.toLowerCase() !== 'libcronet.dll') cpSync(join(extracted, file), join(coreDir, file))
+  for (const file of readdirSync(extracted)) if (!/^libcronet\.(dll|so)$/i.test(file)) cpSync(join(extracted, file), join(coreDir, file))
+  program(join(coreDir, exe('sing-box')))
   rmSync(work, { recursive: true, force: true })
   console.log(`sing-box ${SING_BOX_VERSION} -> ${coreDir}`)
 }
 
 async function fetchXray() {
-  const url = `https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/Xray-windows-64.zip`
+  const url = `https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/Xray-${LINUX ? 'linux' : 'windows'}-64.zip`
   console.log(`Downloading ${url}`)
   const zip = await download(url)
   const work = join(tmpdir(), `bridge-xray-${Date.now()}`)
   mkdirSync(work, { recursive: true })
   const zipPath = join(work, 'xray.zip')
   writeFileSync(zipPath, zip)
-  execFileSync(TAR, ['-xf', zipPath, '-C', work])
+  unpack(zipPath, work)
   rmSync(xrayDir, { recursive: true, force: true })
   mkdirSync(xrayDir, { recursive: true })
   // Only the engine itself; Bridge does its routing in sing-box, so no geo data files.
-  for (const file of ['xray.exe', 'LICENSE']) cpSync(join(work, file), join(xrayDir, file))
+  for (const file of [exe('xray'), 'LICENSE']) cpSync(join(work, file), join(xrayDir, file))
+  program(join(xrayDir, exe('xray')))
   rmSync(work, { recursive: true, force: true })
   console.log(`Xray ${XRAY_VERSION} -> ${xrayDir}`)
 }
 
 async function fetchAether() {
-  const url = `https://github.com/CluvexStudio/Aether/releases/download/v${AETHER_VERSION}/aether-windows-x86_64.zip`
+  // The musl build needs nothing from the system, so it runs on every distribution.
+  const archive = LINUX ? 'aether-linux-x86_64-musl.tar.gz' : 'aether-windows-x86_64.zip'
+  const url = `https://github.com/CluvexStudio/Aether/releases/download/v${AETHER_VERSION}/${archive}`
   console.log(`Downloading ${url}`)
   const zip = await download(url)
   const expected = (await download(`${url}.sha256`)).toString().trim().split(/\s+/)[0].toLowerCase()
@@ -93,16 +115,18 @@ async function fetchAether() {
   if (actual !== expected) throw new Error(`Aether checksum mismatch: got ${actual}, release says ${expected}`)
   const work = join(tmpdir(), `bridge-aether-${Date.now()}`)
   mkdirSync(work, { recursive: true })
-  const zipPath = join(work, 'aether.zip')
+  const zipPath = join(work, archive)
   writeFileSync(zipPath, zip)
-  execFileSync(TAR, ['-xf', zipPath, '-C', work])
+  unpack(zipPath, work)
   rmSync(aetherDir, { recursive: true, force: true })
   mkdirSync(aetherDir, { recursive: true })
   // The WARP engine, the Psiphon client it chains into for an exit outside Iran, and their
-  // licenses. The Tor helper in pt\ is not used: Tor is the Tor Project's own program (see fetchTor).
-  cpSync(join(work, 'aether.exe'), join(aetherDir, 'aether.exe'))
+  // licenses. The Tor helper in pt is not used: Tor is the Tor Project's own program (see fetchTor).
+  cpSync(join(work, exe('aether')), join(aetherDir, exe('aether')))
   mkdirSync(join(aetherDir, 'pt'), { recursive: true })
-  cpSync(join(work, 'pt', 'psiphon-tunnel-core.exe'), join(aetherDir, 'pt', 'psiphon-tunnel-core.exe'))
+  cpSync(join(work, 'pt', exe('psiphon-tunnel-core')), join(aetherDir, 'pt', exe('psiphon-tunnel-core')))
+  program(join(aetherDir, exe('aether')))
+  program(join(aetherDir, 'pt', exe('psiphon-tunnel-core')))
   cpSync(join(work, 'LICENSES', 'psiphon-tunnel-core-LICENSE.txt'), join(aetherDir, 'pt', 'psiphon-tunnel-core-LICENSE.txt'))
   cpSync(join(work, 'LICENSES', 'psiphon-tunnel-core-THIRD-PARTY-NOTICES.txt'), join(aetherDir, 'pt', 'psiphon-tunnel-core-THIRD-PARTY-NOTICES.txt'))
   cpSync(join(work, 'LICENSES', 'aether-LICENSE.txt'), join(aetherDir, 'LICENSE'))
@@ -114,11 +138,11 @@ async function fetchAether() {
       `Aether ${AETHER_VERSION} by CluvexStudio, licensed under AGPL-3.0 (see LICENSE).`,
       `Source code: https://github.com/CluvexStudio/Aether/tree/v${AETHER_VERSION}`,
       'Project channel: https://t.me/CluvexStudio',
-      'Bridge runs this aether.exe unmodified, as a separate program, for its free WARP server.',
-      'pt\\psiphon-tunnel-core.exe comes unmodified from the same Aether release: Psiphon, GPL-3.0 (see pt\\psiphon-tunnel-core-LICENSE.txt),',
+      `Bridge runs this ${exe('aether')} unmodified, as a separate program, for its free WARP server.`,
+      `pt${SEP}${exe('psiphon-tunnel-core')} comes unmodified from the same Aether release: Psiphon, GPL-3.0 (see pt${SEP}psiphon-tunnel-core-LICENSE.txt),`,
       'source code: https://github.com/Psiphon-Labs/psiphon-tunnel-core',
       ''
-    ].join('\r\n')
+    ].join(EOL)
   )
   rmSync(work, { recursive: true, force: true })
   console.log(`Aether ${AETHER_VERSION} -> ${aetherDir}`)
@@ -127,7 +151,7 @@ async function fetchAether() {
 const torDir = join(root, 'resources', 'tor')
 
 async function fetchTor() {
-  const file = `tor-expert-bundle-windows-x86_64-${TOR_VERSION}.tar.gz`
+  const file = `tor-expert-bundle-${LINUX ? 'linux' : 'windows'}-x86_64-${TOR_VERSION}.tar.gz`
   // Old releases move to the archive.
   const urls = [`https://dist.torproject.org/torbrowser/${TOR_VERSION}/${file}`, `https://archive.torproject.org/tor-package-archive/torbrowser/${TOR_VERSION}/${file}`]
   console.log(`Downloading ${urls[0]}`)
@@ -141,21 +165,26 @@ async function fetchTor() {
   execFileSync(TAR, ['-xzf', path, '-C', work])
   rmSync(torDir, { recursive: true, force: true })
   mkdirSync(join(torDir, 'licenses'), { recursive: true })
-  cpSync(join(work, 'tor', 'tor.exe'), join(torDir, 'tor.exe'))
-  for (const f of ['lyrebird.exe', 'pt_config.json']) cpSync(join(work, 'tor', 'pluggable_transports', f), join(torDir, f))
+  // On Linux tor brings its own libraries (see FreeWays.run in src/main/ways.ts).
+  for (const f of LINUX ? ['tor', ...readdirSync(join(work, 'tor')).filter((x) => /\.so(\.|$)/.test(x))] : ['tor.exe']) cpSync(join(work, 'tor', f), join(torDir, f))
+  for (const f of [exe('lyrebird'), 'pt_config.json']) cpSync(join(work, 'tor', 'pluggable_transports', f), join(torDir, f))
   // For choosing the exit's country. The IPv6 one (17 MB) isn't worth its size.
   cpSync(join(work, 'data', 'geoip'), join(torDir, 'geoip'))
-  for (const f of ['tor.txt', 'lyrebird.txt', 'libevent.txt', 'openssl.txt', 'zlib.txt']) cpSync(join(work, 'docs', f), join(torDir, 'licenses', f))
+  for (const f of ['tor.txt', 'lyrebird.txt', 'libevent.txt', 'openssl.txt', ...(LINUX ? [] : ['zlib.txt'])]) {
+    cpSync(join(work, 'docs', f), join(torDir, 'licenses', f))
+    readable(join(torDir, 'licenses', f))
+  }
+  for (const f of readdirSync(torDir)) if (f !== 'licenses') (f === 'geoip' || f.endsWith('.json') ? readable : program)(join(torDir, f))
   writeFileSync(
     join(torDir, 'SOURCE.txt'),
     [
-      `tor.exe, lyrebird.exe, pt_config.json and geoip come unmodified from the Tor Project's Tor Expert Bundle ${TOR_VERSION} for Windows.`,
-      'Their licenses are in licenses\\. Source code: https://gitlab.torproject.org/tpo/core/tor and',
+      `${exe('tor')}, ${LINUX ? 'its libraries (lib*), ' : ''}${exe('lyrebird')}, pt_config.json and geoip come unmodified from the Tor Project's Tor Expert Bundle ${TOR_VERSION} for ${LINUX ? 'Linux' : 'Windows'}.`,
+      `Their licenses are in licenses${SEP}. Source code: https://gitlab.torproject.org/tpo/core/tor and`,
       'https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird',
       'Bridge runs them as separate programs. "Tor" is a trademark of The Tor Project, Inc.; Bridge is made independently',
       'of the Tor Project and is not sponsored or endorsed by it.',
       ''
-    ].join('\r\n')
+    ].join(EOL)
   )
   rmSync(work, { recursive: true, force: true })
   console.log(`Tor (bundle ${TOR_VERSION}) -> ${torDir}`)
@@ -180,9 +209,19 @@ function goTool() {
   try {
     execFileSync(go, ['version'], { stdio: 'ignore' })
   } catch {
-    throw new Error('Building bridge-perapp.exe, bridge-hello.exe and bridge-free.exe needs Go 1.26 or newer (https://go.dev/dl/); put it on PATH or set GO to its go.exe')
+    throw new Error("Building Bridge's own helpers (native/) needs Go 1.26 or newer (https://go.dev/dl/); put it on PATH or set GO to its go program")
   }
   return go
+}
+
+/** Builds native/<name> for the target system. */
+function goBuild(name, out) {
+  execFileSync(goTool(), ['build', '-trimpath', '-ldflags', '-s -w -buildid=', '-o', out, '.'], {
+    cwd: join(root, 'native', name),
+    env: { ...process.env, GOOS: LINUX ? 'linux' : 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' },
+    stdio: 'inherit'
+  })
+  program(out)
 }
 
 async function fetchPerApp() {
@@ -195,11 +234,7 @@ async function fetchPerApp() {
   writeFileSync(join(perAppDir, DRIVER_MSI.file), bytes)
   cpSync(join(root, 'scripts', 'install-driver.ps1'), join(perAppDir, 'install-driver.ps1'))
   console.log('Building bridge-perapp.exe')
-  execFileSync(goTool(), ['build', '-trimpath', '-ldflags', '-s -w -buildid=', '-o', join(perAppDir, 'bridge-perapp.exe'), '.'], {
-    cwd: join(root, 'native', 'perapp'),
-    env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' },
-    stdio: 'inherit'
-  })
+  goBuild('perapp', join(perAppDir, 'bridge-perapp.exe'))
   // Windows Packet Filter's EULA must go with every copy: take it from the MSI itself.
   const eula = execFileSync(
     'powershell.exe',
@@ -230,7 +265,7 @@ async function fetchPerApp() {
       "  (\".bin\" is only added to the name so Bridge's build leaves it untouched), included in this free product",
       '  as its EULA allows (WindowsPacketFilter-EULA.rtf). https://www.ntkernel.com/windows-packet-filter/',
       ''
-    ].join('\r\n')
+    ].join(EOL)
   )
   console.log(`Per-App files -> ${perAppDir}`)
 }
@@ -241,15 +276,11 @@ const helloDir = join(root, 'resources', 'hello')
 function buildHello() {
   rmSync(helloDir, { recursive: true, force: true })
   mkdirSync(helloDir, { recursive: true })
-  console.log('Building bridge-hello.exe')
-  execFileSync(goTool(), ['build', '-trimpath', '-ldflags', '-s -w -buildid=', '-o', join(helloDir, 'bridge-hello.exe'), '.'], {
-    cwd: join(root, 'native', 'hello'),
-    env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' },
-    stdio: 'inherit'
-  })
+  console.log(`Building ${exe('bridge-hello')}`)
+  goBuild('hello', join(helloDir, exe('bridge-hello')))
   writeFileSync(
     join(helloDir, 'SOURCE.txt'),
-    ['bridge-hello.exe: part of Bridge (GPL-3.0-or-later), source in native/hello. Built on golang.org/x/sys', '  (BSD-3-Clause, Copyright 2009 The Go Authors).', ''].join('\r\n')
+    [exe('bridge-hello') + ': part of Bridge (GPL-3.0-or-later), source in native/hello. Built on golang.org/x/sys', '  (BSD-3-Clause, Copyright 2009 The Go Authors).', ''].join(EOL)
   )
   console.log(`Hidden-name helper -> ${helloDir}`)
 }
@@ -261,19 +292,17 @@ const freeDir = join(root, 'resources', 'free')
 function buildFree() {
   rmSync(freeDir, { recursive: true, force: true })
   mkdirSync(freeDir, { recursive: true })
-  console.log('Building bridge-free.exe')
-  execFileSync(goTool(), ['build', '-trimpath', '-ldflags', '-s -w -buildid=', '-o', join(freeDir, 'bridge-free.exe'), '.'], {
-    cwd: join(root, 'native', 'free'),
-    env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' },
-    stdio: 'inherit'
-  })
+  console.log(`Building ${exe('bridge-free')}`)
+  goBuild('free', join(freeDir, exe('bridge-free')))
   // gVisor's own copy of the Apache License, from the module the build just used.
   const gvisor = execFileSync(goTool(), ['list', '-m', '-f', '{{.Dir}}', 'gvisor.dev/gvisor'], { cwd: join(root, 'native', 'free'), encoding: 'utf8' }).trim()
   cpSync(join(gvisor, 'LICENSE'), join(freeDir, 'LICENSE-Apache-2.0.txt'))
+  // Go keeps its modules read-only, and the next run of this script replaces this folder.
+  readable(join(freeDir, 'LICENSE-Apache-2.0.txt'))
   writeFileSync(
     join(freeDir, 'SOURCE.txt'),
     [
-      'bridge-free.exe: part of Bridge (GPL-3.0-or-later), source in native/free.',
+      exe('bridge-free') + ': part of Bridge (GPL-3.0-or-later), source in native/free.',
       "How Opera's and VeePN's services are spoken to follows opera-proxy (github.com/Snawoot/opera-proxy and",
       '  github.com/Alexey71/opera-proxy, MIT) and VPeeN (github.com/SirBNL/VPeeN, MIT).',
       "VPN Gate's servers are found through the list it publishes for clients of one's own (vpngate.net),",
@@ -283,40 +312,53 @@ function buildFree() {
       '  (BSD-3-Clause, Copyright The Go Authors).',
       'Not made, owned, sponsored or endorsed by Opera, VeePN, the VPN Gate project or the Tor Project.',
       ''
-    ].join('\r\n')
+    ].join(EOL)
   )
   console.log(`Free networks helper -> ${freeDir}`)
 }
 
+// The VPN adapter on Linux (see src/main/tunhelper.ts): Bridge's own bridge-tun, built here from native/tun.
+const tunDir = join(root, 'resources', 'tun')
+
+function buildTun() {
+  rmSync(tunDir, { recursive: true, force: true })
+  mkdirSync(tunDir, { recursive: true })
+  console.log('Building bridge-tun')
+  goBuild('tun', join(tunDir, 'bridge-tun'))
+  writeFileSync(join(tunDir, 'SOURCE.txt'), 'bridge-tun: part of Bridge (GPL-3.0-or-later), source in native/tun.\n')
+  console.log(`VPN adapter helper -> ${tunDir}`)
+}
+
 async function fetchArman() {
   const base = `https://github.com/armanlife/arman-vpn-client/releases/download/v${ARMAN_VERSION}`
-  const url = `${base}/Arman-VPN-${ARMAN_VERSION}-Windows-x64.zip`
+  const url = LINUX ? `${base}/arman-vpn-core-${ARMAN_VERSION}-linux-amd64.tar.gz` : `${base}/Arman-VPN-${ARMAN_VERSION}-Windows-x64.zip`
   console.log(`Downloading ${url}`)
   const zip = await download(url)
   const actual = createHash('sha256').update(zip).digest('hex')
-  if (actual !== ARMAN_SHA256) throw new Error(`Arman VPN zip: checksum mismatch, got ${actual}, expected ${ARMAN_SHA256}`)
+  if (actual !== ARMAN_SHA256) throw new Error(`Arman VPN download: checksum mismatch, got ${actual}, expected ${ARMAN_SHA256}`)
   const work = join(tmpdir(), `bridge-arman-${Date.now()}`)
   mkdirSync(work, { recursive: true })
-  const zipPath = join(work, 'arman.zip')
+  const zipPath = join(work, LINUX ? 'arman.tar.gz' : 'arman.zip')
   writeFileSync(zipPath, zip)
-  execFileSync(TAR, ['-xf', zipPath, '-C', work])
+  unpack(zipPath, work)
   rmSync(foxDir, { recursive: true, force: true })
   mkdirSync(foxDir, { recursive: true })
-  cpSync(join(work, 'Arman VPN', 'core', 'arman-vpn-core.exe'), join(foxDir, 'bridge-fox.exe'))
+  cpSync(LINUX ? join(work, 'arman-vpn-core-linux-amd64', 'arman-vpn-core') : join(work, 'Arman VPN', 'core', 'arman-vpn-core.exe'), join(foxDir, exe('bridge-fox')))
+  program(join(foxDir, exe('bridge-fox')))
   writeFileSync(join(foxDir, 'LICENSE'), await download(`https://raw.githubusercontent.com/armanlife/arman-vpn-client/v${ARMAN_VERSION}/LICENSE`))
   writeFileSync(
     join(foxDir, 'SOURCE.txt'),
     [
-      `bridge-fox.exe is arman-vpn-core.exe from Arman VPN ${ARMAN_VERSION}, renamed and otherwise unmodified,`,
+      `${exe('bridge-fox')} is ${exe('arman-vpn-core')} from Arman VPN ${ARMAN_VERSION}, renamed and otherwise unmodified,`,
       'licensed under GPL-3.0 (see LICENSE).',
       `Source code: https://github.com/armanlife/arman-vpn-client/tree/v${ARMAN_VERSION}`,
       '',
       'Bridge runs this program unmodified, as a separate program, for its Firefox VPN way in.',
       'It is not made, owned, sponsored or endorsed by Mozilla.'
-    ].join('\r\n')
+    ].join(EOL)
   )
   rmSync(work, { recursive: true, force: true })
-  console.log(`Arman VPN core ${ARMAN_VERSION} -> ${join(foxDir, 'bridge-fox.exe')}`)
+  console.log(`Arman VPN core ${ARMAN_VERSION} -> ${join(foxDir, exe('bridge-fox'))}`)
 }
 
 async function fetchRules() {
@@ -335,16 +377,20 @@ if (wanted('xray')) await fetchXray()
 if (wanted('aether')) await fetchAether()
 if (wanted('tor')) await fetchTor()
 if (wanted('arman')) await fetchArman()
-if (wanted('perapp')) await fetchPerApp()
+if (wanted('perapp') && !LINUX) await fetchPerApp()
+if (wanted('tun') && LINUX) buildTun()
 if (wanted('hello')) buildHello()
 if (wanted('free')) buildFree()
 if (wanted('rules')) await fetchRules()
-if (!existsSync(join(coreDir, 'sing-box.exe'))) throw new Error('sing-box.exe missing after extraction')
-if (!existsSync(join(xrayDir, 'xray.exe'))) throw new Error('xray.exe missing after extraction')
-if (!existsSync(join(aetherDir, 'aether.exe'))) throw new Error('aether.exe missing after extraction')
-if (!existsSync(join(aetherDir, 'pt', 'psiphon-tunnel-core.exe'))) throw new Error('psiphon-tunnel-core.exe missing after extraction')
-for (const f of ['tor.exe', 'lyrebird.exe', 'pt_config.json', 'geoip']) if (!existsSync(join(torDir, f))) throw new Error(`${f} missing after extraction`)
-if (!existsSync(join(freeDir, 'bridge-free.exe'))) throw new Error('bridge-free.exe missing after the build')
-if (!existsSync(join(foxDir, 'bridge-fox.exe'))) throw new Error('bridge-fox.exe missing after extraction')
-if (!existsSync(join(perAppDir, 'bridge-perapp.exe'))) throw new Error('bridge-perapp.exe missing after the build')
-if (!existsSync(join(helloDir, 'bridge-hello.exe'))) throw new Error('bridge-hello.exe missing after the build')
+for (const p of [
+  join(coreDir, exe('sing-box')),
+  join(xrayDir, exe('xray')),
+  join(aetherDir, exe('aether')),
+  join(aetherDir, 'pt', exe('psiphon-tunnel-core')),
+  ...[exe('tor'), exe('lyrebird'), 'pt_config.json', 'geoip'].map((f) => join(torDir, f)),
+  join(freeDir, exe('bridge-free')),
+  join(foxDir, exe('bridge-fox')),
+  LINUX ? join(tunDir, 'bridge-tun') : join(perAppDir, 'bridge-perapp.exe'),
+  join(helloDir, exe('bridge-hello'))
+])
+  if (!existsSync(p)) throw new Error(`${p} is missing`)

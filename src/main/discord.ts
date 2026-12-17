@@ -1,6 +1,6 @@
 // Discord activity ("Rich Presence"): shows Bridge's connection status on the user's Discord
 // profile. Talks to the Discord desktop app on this PC over its local named pipe
-// (\\?\pipe\discord-ipc-N), so nothing goes over the internet. The protocol is small: each
+// (\\?\pipe\discord-ipc-N; a socket on Linux), so nothing goes over the internet. The protocol is small: each
 // message is an opcode and a length (both little-endian int32) followed by JSON.
 import { randomUUID } from 'node:crypto'
 import { connect, type Socket } from 'node:net'
@@ -56,8 +56,12 @@ export function decodeFrames(buf: Buffer): { frames: { op: number; data: any }[]
   return { frames, rest: buf }
 }
 
-export function discordPipe(n: number): string {
-  return process.platform === 'win32' ? `\\\\?\\pipe\\discord-ipc-${n}` : `${process.env.XDG_RUNTIME_DIR || process.env.TMPDIR || '/tmp'}/discord-ipc-${n}`
+/** Where Discord may listen. On Linux that depends on how it was installed: normally, as a snap or as a Flatpak. */
+export function discordPipe(n: number, platform = process.platform, env = process.env): string[] {
+  if (platform === 'win32') return [`\\\\?\\pipe\\discord-ipc-${n}`]
+  const runtime = env.XDG_RUNTIME_DIR
+  const inRuntime = ['', 'app/com.discordapp.Discord/', 'snap.discord/', '.flatpak/com.discordapp.Discord/xdg-run/', '.flatpak/dev.vencord.Vesktop/xdg-run/']
+  return [...(runtime ? inRuntime.map((sub) => `${runtime}/${sub}`) : []), `${env.TMPDIR || '/tmp'}/`].map((dir) => `${dir}discord-ipc-${n}`)
 }
 
 /**
@@ -79,7 +83,7 @@ export class DiscordPresence {
   constructor(
     private log: (text: string, level?: 'info' | 'warn') => void,
     private clientId = DISCORD_CLIENT_ID,
-    private pipe = discordPipe
+    private pipe: (n: number) => string | string[] = discordPipe
   ) {}
 
   setEnabled(on: boolean): void {
@@ -115,7 +119,7 @@ export class DiscordPresence {
     this.connecting = true
     let socket: Socket | undefined
     // Discord takes the first free pipe of discord-ipc-0..9 (more than one when Canary / PTB run too).
-    for (let n = 0; n < 10 && !socket; n++) socket = await this.open(this.pipe(n))
+    for (let n = 0; n < 10 && !socket; n++) for (const path of [this.pipe(n)].flat()) socket ??= await this.open(path)
     this.connecting = false
     if (!this.enabled) {
       socket?.destroy()

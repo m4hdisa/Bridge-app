@@ -9,6 +9,14 @@
   font-weight: 100 900;
   font-display: swap;
 }
+/* For Persian where the app has no Yekan Bakh and the system no Segoe UI: the Linux builds. SIL OFL 1.1, see assets/fonts/Vazirmatn-OFL.txt. */
+@font-face {
+  font-family: 'Vazirmatn';
+  src: url('./assets/fonts/Vazirmatn-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+200C-200E, U+FB50-FDFF, U+FE70-FEFC;
+}
 @font-face {
   font-family: 'Geist Mono';
   src: url('./assets/fonts/GeistMono-Variable.woff2') format('woff2');
@@ -69,8 +77,8 @@
 
 @theme inline {
   /* Latin in Geist, Persian in Yekan Bakh (Geist has no Persian letters, so they fall through to it),
-     Segoe UI when Yekan Bakh isn't installed with the app. */
-  --font-sans: 'Geist', 'Yekan Bakh', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+     Segoe UI when Yekan Bakh isn't installed with the app, and Vazirmatn on Linux. */
+  --font-sans: 'Geist', 'Yekan Bakh', 'Segoe UI Variable Text', 'Segoe UI', 'Vazirmatn', system-ui, sans-serif;
   --font-mono: 'Geist Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
 
   --radius-sm: calc(var(--radius) - 4px);

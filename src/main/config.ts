@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { normalizeOutbound } from './parser'
+import { LINUX } from './platform'
 import type { DirectDns } from './resolve'
 import { SITE_FAKE_RANGE } from '../shared/sites'
 import { usesTun, type AppAction, type AppRule, type ServerProfile, type Settings } from '../shared/types'
@@ -100,9 +101,10 @@ type Json = Record<string, unknown>
 
 /**
  * Source ports the speed test uses to go through the VPN adapter like an app would. They are
- * below Windows' range for normal outgoing connections (49152 and up), so no app gets them.
+ * below the system's range for normal outgoing connections (49152 and up on Windows, 32768 and up
+ * on Linux), so no app gets them.
  */
-export const SPEED_TEST_PORTS = { first: 45800, last: 45899 }
+export const SPEED_TEST_PORTS = LINUX ? { first: 28800, last: 28899 } : { first: 45800, last: 45899 }
 const DEFAULT_TUN_MTU = 9000
 
 const APP_ACTIONS: AppAction[] = ['block', 'direct', 'other', 'proxy']
@@ -136,10 +138,33 @@ const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
  * plain version folders ("\120.0.6099.110\"). The exe name itself must still match exactly.
  */
 export function processPathRegex(path: string): string {
+  if (path.startsWith('/')) return linuxPathRegex(path)
   const parts = path.split('\\')
   const exe = escapeRegex(parts.pop() || '')
   const dirs = parts.map((dir) => dir.split(/\d+(?:\.\d+)+/).map(escapeRegex).join('[0-9.]+'))
   return '(?i)^' + [...dirs, exe].join('\\\\') + '$'
+}
+
+/** How an AppImage's folder is named while it runs: ".mount_", up to 6 letters of its name, 6 random ones. */
+const MOUNT = /^\.mount_(.{0,6})[^/]{6}$/
+
+/**
+ * The same for a Linux program. A snap's folder has its revision, and an AppImage runs from a new
+ * folder each time. An AppImage picked as a file stands for the programs it runs. A program
+ * replaced by an update while it runs has " (deleted)" after its path.
+ */
+function linuxPathRegex(path: string): string {
+  const version = (part: string) => part.split(/\d+(?:\.\d+)+/).map(escapeRegex).join('[0-9.]+')
+  const parts = path.split('/')
+  const exe = parts.pop() || ''
+  const dirs = parts.map((dir, i) => {
+    const mount = dir.match(MOUNT)
+    if (mount) return `\\.mount_${escapeRegex(mount[1])}[^/]{6}`
+    return parts[1] === 'snap' && i === 3 ? '[^/]+' : version(dir)
+  })
+  const self = [...dirs, escapeRegex(exe)].join('/')
+  const inside = /\.appimage$/i.test(exe) ? `|/.*\\.mount_${escapeRegex(exe.slice(0, 6))}[^/]{6}/.+` : ''
+  return `(?i)^(${self}${inside})( \\(deleted\\))?$`
 }
 
 function appRule(rules: AppRule[], action: AppAction): string[] {

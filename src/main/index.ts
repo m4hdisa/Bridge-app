@@ -10,7 +10,12 @@ import { choosePublicCandidates, fetchPublicLinks, PUBLIC_KEEP, publicKey } from
 import { installPerAppDriver, perAppDriverReady, removeOldProxiFyre, restoreDns } from './perapp'
 import { Store } from './store'
 import { fetchSubscription, SubscriptionAnswer, type SubscriptionResult } from './subscription'
+import { hasTray } from './linux'
+import { pickedProgram } from './linuxapps'
+import { systemProxySupported } from './linuxproxy'
+import { exeName, fileName, LINUX } from './platform'
 import { clearSystemProxy, flushDns, isAdmin, listProcesses, relaunchAsAdmin, stopLeftoverEngines } from './system'
+import { TunHelper } from './tunhelper'
 import { checkForUpdate, downloadInstaller, runInstaller } from './updater'
 import { isWarp, isWarpConfig, newWarpConfig, newWarpServer } from './warp'
 import { isFirefox, newFirefoxServer } from './firefox'
@@ -20,22 +25,28 @@ import { normalizeSite } from '../shared/sites'
 import { AUTO_SERVER, PSIPHON_REGIONS, usesTun } from '../shared/types'
 import type { AppRule, AppState, CoreStatus, Engine, ImportResult, LogLine, PlacesKind, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, Subscription, UpdateStatus, WarpOptions } from '../shared/types'
 
-if (!app.requestSingleInstanceLock()) app.quit()
+const firstInstance = app.requestSingleInstanceLock()
+if (!firstInstance) app.quit()
 
 const resourcesDir = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources')
 const dataDir = app.getPath('userData')
 const store = new Store(join(dataDir, 'state.json'))
 const perAppHelper = join(resourcesDir, 'perapp', 'bridge-perapp.exe')
-const helloHelper = join(resourcesDir, 'hello', 'bridge-hello.exe')
-const freeHelper = join(resourcesDir, 'free', 'bridge-free.exe')
-const torExe = join(resourcesDir, 'tor', 'tor.exe')
+const helloHelper = join(resourcesDir, 'hello', exeName('bridge-hello'))
+const freeHelper = join(resourcesDir, 'free', exeName('bridge-free'))
+const torExe = join(resourcesDir, 'tor', exeName('tor'))
+const singBox = join(resourcesDir, 'core', exeName('sing-box'))
+/** Linux's way to the VPN adapter (see tunhelper.ts). */
+const tunHelper = LINUX ? new TunHelper(join(resourcesDir, 'tun', 'bridge-tun'), singBox, dataDir) : undefined
+const mayUseTun = async () => (tunHelper ? !!(await tunHelper.ready()) : isAdmin())
 const core = new Core({
-  singBox: join(resourcesDir, 'core', 'sing-box.exe'),
-  xray: join(resourcesDir, 'xray', 'xray.exe'),
-  aether: join(resourcesDir, 'aether', 'aether.exe'),
-  psiphon: join(resourcesDir, 'aether', 'pt', 'psiphon-tunnel-core.exe'),
-  perApp: perAppHelper,
-  fox: join(resourcesDir, 'fox', 'bridge-fox.exe'),
+  singBox,
+  xray: join(resourcesDir, 'xray', exeName('xray')),
+  aether: join(resourcesDir, 'aether', exeName('aether')),
+  psiphon: join(resourcesDir, 'aether', 'pt', exeName('psiphon-tunnel-core')),
+  perApp: LINUX ? undefined : perAppHelper,
+  tunHelper: tunHelper && (() => tunHelper.ready()),
+  fox: join(resourcesDir, 'fox', exeName('bridge-fox')),
   hello: helloHelper,
   free: freeHelper,
   tor: torExe,
@@ -667,7 +678,7 @@ async function installUpdate(): Promise<void> {
     file = await downloadInstaller(u.installerUrl, (p) => {
       // One message per percent is plenty for a progress bar.
       if (p - shown >= 0.01) setUpdate({ ...update, progress: (shown = p) })
-    })
+    }, u.sha256)
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     setUpdate({ ...update, state: 'error', error: `Update download failed: ${msg}` })
@@ -685,7 +696,9 @@ async function installUpdate(): Promise<void> {
 
 async function connect(): Promise<void> {
   const { settings, appRules } = store.state
-  if (usesTun(settings.mode) && !(await isAdmin())) {
+  // On Linux connecting asks for the permission itself, once.
+  if (usesTun(settings.mode) && tunHelper) await tunHelper.setup()
+  else if (usesTun(settings.mode) && !(await isAdmin())) {
     throw new Error('VPN (TUN) and Per-App modes need administrator rights. Use "Restart as admin".')
   }
   if (settings.autoServer) await pickBestServer()
@@ -732,6 +745,8 @@ async function connectToPicked(): Promise<void> {
 
 const iconCache = new Map<string, string>()
 async function withIcon(p: RunningProcess): Promise<RunningProcess> {
+  // Linux programs hold no icon of their own; linuxapps.ts has the menu's.
+  if (LINUX) return p
   if (!iconCache.has(p.path)) {
     try {
       iconCache.set(p.path, (await app.getFileIcon(p.path, { size: 'normal' })).toDataURL())
@@ -1068,12 +1083,12 @@ handle('setVpnSites', async (sites: string[]) => {
   pushState()
   await core.setSites(clean)
 })
-handle('listProcesses', async () => Promise.all((await listProcesses()).map(withIcon)))
+handle('listProcesses', async () => Promise.all((await listProcesses((path) => path === process.execPath || path.startsWith(`${resourcesDir}/`))).map(withIcon)))
 handle('pickExe', async () => {
-  const r = await dialog.showOpenDialog(win!, { title: 'Choose an app', filters: [{ name: 'Programs', extensions: ['exe'] }], properties: ['openFile'] })
+  const r = await dialog.showOpenDialog(win!, { title: 'Choose an app', ...(LINUX ? {} : { filters: [{ name: 'Programs', extensions: ['exe'] }] }), properties: ['openFile'] })
   if (r.canceled || !r.filePaths[0]) return undefined
   const path = r.filePaths[0]
-  return withIcon({ name: path.split('\\').pop()!, path })
+  return LINUX ? pickedProgram(path) : withIcon({ name: fileName(path), path })
 })
 
 handle('getUpdate', () => update)
@@ -1102,14 +1117,16 @@ handle('runSpeedTest', async () => {
 })
 handle('stopSpeedTest', () => speedAbort?.abort())
 handle('findMtu', () => core.findMtu(store.state.servers.find((s) => s.id === (core.status.serverId ?? store.state.selectedServerId))))
-handle('isAdmin', () => isAdmin())
-handle('perAppDriver', () => perAppDriverReady(perAppHelper))
+handle('isAdmin', () => mayUseTun())
+handle('systemProxySupported', () => !LINUX || systemProxySupported())
+handle('perAppDriver', () => LINUX || perAppDriverReady(perAppHelper))
 let installingDriver: Promise<boolean> | undefined
 handle('installPerAppDriver', () => {
   installingDriver ??= installPerAppDriver(join(resourcesDir, 'perapp', 'install-driver.ps1'), perAppHelper, (text, level) => core.log(text, level)).finally(() => (installingDriver = undefined))
   return installingDriver
 })
 handle('relaunchAsAdmin', async () => {
+  if (tunHelper) return tunHelper.setup()
   await core.stop()
   await relaunchAsAdmin(process.execPath, process.argv.slice(1))
   quitting = true
@@ -1140,7 +1157,8 @@ function createWindow(): void {
   win.on('close', (e) => {
     if (!quitting) {
       e.preventDefault()
-      win?.hide()
+      if (LINUX) void closeToTray()
+      else win?.hide()
     }
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -1151,17 +1169,34 @@ function createWindow(): void {
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
+/** Without a tray icon a hidden window could not be opened again: then Bridge stays in view while connected, and ends otherwise. */
+async function closeToTray(): Promise<void> {
+  if (await hasTray()) win?.hide()
+  else if (core.status.state !== 'stopped') win?.minimize()
+  else {
+    quitting = true
+    app.quit()
+  }
+}
+
 function showWindow(): void {
   if (!win) return createWindow()
+  if (win.isMinimized()) win.restore()
   win.show()
   win.focus()
 }
+
+/** What the tray shows. Linux desktops close an open menu when it is set again, so it is set only when it changed. */
+let trayNow = ''
 
 function updateTray(): void {
   if (!tray) return
   const running = core.status.state === 'running'
   const server = store.state.servers.find((s) => s.id === store.state.selectedServerId)
   const fa = store.state.settings.language === 'fa'
+  const next = JSON.stringify([core.status.state, server?.name, fa])
+  if (LINUX && next === trayNow) return
+  trayNow = next
   tray.setToolTip(running ? (fa ? `Bridge: وصل (${server?.name ?? ''})` : `Bridge: connected (${server?.name ?? ''})`) : fa ? 'Bridge: قطع' : 'Bridge: disconnected')
   tray.setContextMenu(
     Menu.buildFromTemplate([
@@ -1181,22 +1216,23 @@ function updateTray(): void {
 app.on('second-instance', showWindow)
 
 app.whenReady().then(async () => {
+  if (!firstInstance) return
   // If a previous run crashed while connected, undo what it left behind: its engines (a sing-box
   // left in a TUN mode would keep slowing every app), the system proxy setting, and fake IPs in
-  // Windows' DNS cache.
-  const engines = [join(resourcesDir, 'core', 'sing-box.exe'), join(resourcesDir, 'xray', 'xray.exe'), join(resourcesDir, 'aether', 'aether.exe'), join(resourcesDir, 'aether', 'pt', 'psiphon-tunnel-core.exe'), perAppHelper, helloHelper, freeHelper, torExe, join(resourcesDir, 'tor', 'lyrebird.exe')]
+  // the system's DNS cache.
+  const engines = [singBox, join(resourcesDir, 'xray', exeName('xray')), join(resourcesDir, 'aether', exeName('aether')), join(resourcesDir, 'aether', 'pt', exeName('psiphon-tunnel-core')), perAppHelper, helloHelper, freeHelper, torExe, join(resourcesDir, 'tor', exeName('lyrebird')), ...(LINUX ? [join(resourcesDir, 'fox', 'bridge-fox')] : [])]
   const leftover = await stopLeftoverEngines(engines).catch(() => 0)
   if (leftover) core.log(`Stopped ${leftover} engine program(s) a previous run of Bridge left running`, 'warn')
   await clearSystemProxy(store.state.settings.mixedPort).catch(() => undefined)
   // and Per-App's DNS rule (its watchdog normally removes it); this needs admin rights. The ProxiFyre
   // older versions installed goes too, in the background.
-  if (await isAdmin()) {
+  if (!LINUX && (await isAdmin())) {
     if (await restoreDns().catch(() => false)) core.log('Removed the DNS rule a previous run left behind')
     void removeOldProxiFyre((text, level) => core.log(text, level)).catch(() => undefined)
   }
   await flushDns()
   createWindow()
-  tray = new Tray(nativeImage.createFromPath(iconPath()).resize({ width: 16, height: 16 }))
+  tray = new Tray(nativeImage.createFromPath(iconPath()).resize(LINUX ? { width: 32, height: 32 } : { width: 16, height: 16 }))
   tray.on('click', showWindow)
   updateTray()
   discord.setEnabled(store.state.settings.showInDiscord)

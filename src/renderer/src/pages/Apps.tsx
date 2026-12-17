@@ -31,9 +31,11 @@ const ACTIONS: { id: AppAction; label: string; icon: typeof Shield; tip: string;
   { id: 'block', label: 'Block', icon: Ban, tip: 'No network at all', on: 'data-[state=on]:bg-destructive data-[state=on]:text-white' }
 ]
 
+const LINUX = window.bridge.platform === 'linux'
+
 const MODE_HELP: Record<string, { title: string; text: string } | undefined> = {
   tun: { title: 'Full VPN mode', text: 'Every app uses the VPN, except the ones set to Direct, Other VPN or Block here.' },
-  'system-proxy': { title: 'System Proxy mode', text: 'Rules apply to apps that use the Windows proxy. Switch to Per-App on the Dashboard for full per-app control.' },
+  'system-proxy': { title: 'System Proxy mode', text: LINUX ? "Rules apply to apps that use your desktop's proxy. Switch to Per-App on the Dashboard for full per-app control." : 'Rules apply to apps that use the Windows proxy. Switch to Per-App on the Dashboard for full per-app control.' },
   'proxy-only': { title: 'Proxy only mode', text: 'Rules apply to apps you point at Bridge’s local proxy. Switch to Per-App for full per-app control.' }
 }
 
@@ -70,7 +72,7 @@ export function Apps({ state, run }: PageProps) {
               }
             >
               <FolderOpen />
-              {t('Browse .exe')}
+              {LINUX ? t('Browse files') : t('Browse .exe')}
             </Button>
             <Button onClick={() => setPickerOpen(true)}>
               <Plus />
@@ -90,7 +92,7 @@ export function Apps({ state, run }: PageProps) {
           </Alert>
         )}
 
-        {mode === 'per-app' && <DriverCard run={run} />}
+        {mode === 'per-app' && !LINUX && <DriverCard run={run} />}
 
         <Card className="gap-4 py-4">
           <CardContent className="flex flex-col gap-3">
@@ -361,8 +363,8 @@ function AppPicker({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>{t('Add a running app')}</DialogTitle>
-          <DialogDescription>{t('Start the app first if it isn\'t listed, or use “Browse .exe”.')}</DialogDescription>
+          <DialogTitle>{LINUX ? t('Add an app') : t('Add a running app')}</DialogTitle>
+          <DialogDescription>{LINUX ? t('Start the app first if it isn\'t listed, or use “Browse files”.') : t('Start the app first if it isn\'t listed, or use “Browse .exe”.')}</DialogDescription>
         </DialogHeader>
         <div className="relative">
           <Search className="text-muted-foreground absolute top-1/2 start-3 size-4 -translate-y-1/2" />

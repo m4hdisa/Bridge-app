@@ -1,0 +1,67 @@
+# Builds Bridge for Linux and tries the result on a real Linux system. Only in the private repository:
+# a push to a branch named linux-test-... starts it. The files are kept as artifacts; publishing them
+# is done by hand.
+name: Linux test build
+on:
+  push:
+    branches: ['linux-test-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    if: github.repository == 'm4hdisa/Bridge-dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache-dependency-path: native/*/go.sum
+      - run: npm ci
+      - run: npm run fetch-core
+      - run: npm run typecheck
+      - run: npm run selftest
+      - name: Go tests
+        run: for d in hello free tun; do (cd native/$d && go vet . && go test -short .) || exit 1; done
+      - run: npm run dist:linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bridge-linux
+          path: |
+            dist/Bridge-*-linux-*
+            dist/SHA256SUMS.txt
+          compression-level: 0
+      - name: What the test needs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq pkexec polkitd xvfb dbus-x11 gsettings-desktop-schemas dconf-gsettings-backend libglib2.0-bin libkf5config-bin
+      - name: Try the AppImage
+        env:
+          EXPECT_REFUSAL: '1'
+        run: dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24' npx tsx scripts/linuxtest.ts "$(ls "$PWD"/dist/Bridge-*-linux-x86_64.AppImage)" shots/appimage --ways
+      - name: Try the deb
+        if: '!cancelled()'
+        run: |
+          sudo rm -rf /usr/local/lib/bridge /usr/share/polkit-1/actions/app.bridge.client.appimage.policy
+          sudo apt-get install -yq ./dist/Bridge-*-linux-amd64.deb
+          dpkg -s bridge-vpn | sed -n 1,20p
+          ls -l /opt/Bridge/chrome-sandbox /opt/Bridge/resources/tun /opt/Bridge/resources/tor /usr/share/polkit-1/actions/app.bridge.client.policy
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24' npx tsx scripts/linuxtest.ts /opt/Bridge/bridge-vpn shots/deb
+          sudo apt-get remove -yq bridge-vpn
+          test ! -e /opt/Bridge && test ! -e /usr/share/polkit-1/actions/app.bridge.client.policy
+      - uses: actions/upload-artifact@v4
+        if: '!cancelled()'
+        with:
+          name: screenshots
+          path: shots

@@ -20,6 +20,8 @@ import { AdvancedPath, leaveAdvanced, quiet } from '@/components/Advanced'
 import { COLOR, hasPlaces, HopPlace, HopsLabel, IconTile, PathDiagram, PlaceSelect, warpPlaces, WayIcon } from '@/components/Ways'
 import { FREE_KINDS, WAY_NAMES, type FreeKind, type Hop } from '../../../shared/ways'
 
+const LINUX = window.bridge.platform === 'linux'
+
 const MODES: {
   id: ConnectionMode
   label: string
@@ -42,13 +44,17 @@ const MODES: {
     id: 'system-proxy',
     label: 'System Proxy',
     icon: MonitorCog,
-    help: 'Sets the Windows proxy; browsers and apps that respect it use the VPN. No admin rights needed.'
+    help: LINUX
+      ? "Sets your desktop's proxy; browsers and apps that respect it use the VPN. No permission needed."
+      : 'Sets the Windows proxy; browsers and apps that respect it use the VPN. No admin rights needed.'
   },
   {
     id: 'proxy-only',
     label: 'Proxy only',
     icon: Plug,
-    help: 'Only runs a local SOCKS5 / HTTP proxy. Nothing on the system changes; point apps at it yourself. No admin rights needed.'
+    help: LINUX
+      ? 'Only runs a local SOCKS5 / HTTP proxy. Nothing on the system changes; point apps at it yourself. No permission needed.'
+      : 'Only runs a local SOCKS5 / HTTP proxy. Nothing on the system changes; point apps at it yourself. No admin rights needed.'
   }
 ]
 
@@ -95,8 +101,13 @@ const TOP_APPS = 5
 
 export function Home({ state, status, stats, run, go }: PageProps) {
   const [admin, setAdmin] = useState(true)
+  // On Linux connecting gets the permission too, without a restart.
   useEffect(() => {
     void api.isAdmin().then(setAdmin)
+  }, [status.state])
+  const [proxySupported, setProxySupported] = useState(true)
+  useEffect(() => {
+    void api.systemProxySupported().then(setProxySupported)
   }, [])
 
   const running = status.state === 'running'
@@ -115,12 +126,16 @@ export function Home({ state, status, stats, run, go }: PageProps) {
         {needsAdmin && (
           <Alert variant="primary">
             <ShieldAlert />
-            <AlertTitle>{t('{mode} needs administrator rights', { mode: t(mode.label) })}</AlertTitle>
+            <AlertTitle>{t(LINUX ? '{mode} needs your permission once' : '{mode} needs administrator rights', { mode: t(mode.label) })}</AlertTitle>
             <AlertDescription>
               <div className="flex w-full flex-wrap items-center justify-between gap-3">
-                <span>{t('Bridge creates a network adapter in this mode. Restart Bridge as administrator, or switch to System Proxy / Proxy only.')}</span>
-                <Button size="sm" onClick={() => run(() => api.relaunchAsAdmin())}>
-                  {t('Restart as admin')}
+                <span>
+                  {LINUX
+                    ? t('Bridge creates a network adapter in this mode, so your system asks for your password, only this time. System Proxy and Proxy only need none.')
+                    : t('Bridge creates a network adapter in this mode. Restart Bridge as administrator, or switch to System Proxy / Proxy only.')}
+                </span>
+                <Button size="sm" onClick={() => run(() => api.relaunchAsAdmin().finally(() => void api.isAdmin().then(setAdmin)))}>
+                  {LINUX ? t('Allow') : t('Restart as admin')}
                 </Button>
               </div>
             </AlertDescription>
@@ -138,7 +153,7 @@ export function Home({ state, status, stats, run, go }: PageProps) {
                 state={running ? 'on' : busy ? 'busy' : 'off'}
                 label={running ? t('Disconnect') : status.state === 'starting' ? t('Cancel') : status.state === 'stopping' ? t('Stopping…') : t('Connect')}
                 // While connecting, pressing it again cancels.
-                disabled={status.state === 'stopping' || (!running && !busy && (!server || needsAdmin))}
+                disabled={status.state === 'stopping' || (!running && !busy && (!server || (needsAdmin && !LINUX)))}
                 onClick={() => run(() => (running || status.state === 'starting' ? api.disconnect() : api.connect()))}
               />
               <div className="flex w-full min-w-0 flex-1 flex-col items-center gap-4">
@@ -174,7 +189,7 @@ export function Home({ state, status, stats, run, go }: PageProps) {
                   onValueChange={(v) => v && run(() => api.updateSettings({ mode: v as ConnectionMode }))}
                   className="grid w-full grid-cols-2 gap-1 p-1"
                 >
-                  {MODES.map(({ id, label, icon: Icon }) => (
+                  {MODES.filter((m) => m.id !== 'system-proxy' || proxySupported || mode.id === m.id).map(({ id, label, icon: Icon }) => (
                     <ToggleGroupItem key={id} value={id} className="h-9 w-full">
                       <Icon />
                       {t(label)}

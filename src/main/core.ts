@@ -1,5 +1,5 @@
 // Runs sing-box as a child process and talks to it through its Clash API.
-import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { execFile, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -17,6 +17,8 @@ import { currentNetwork, startHelloRelay, type HelloRelay, type HelloStyle } fro
 import { clearSystemProxy, flushDns, freePort, hasInternetIpv6, internetIpv6, networkInfo, setHostRoutes, setSystemProxy } from './system'
 import { handoffCandidates } from './handoff'
 import { findPathMtu, MTU_TARGETS } from './mtu'
+import { exeName, fileName, LINUX, OS_NAME, spawnEngine } from './platform'
+import { spawnTun } from './tunhelper'
 import { FIREFOX_SIGN_IN, FirefoxVpn, isFirefox } from './firefox'
 import { adapterDialer, directPing, measure, quickDown, quickExit, quickPing, quickSpeed, quickUp, runPath, socksDialer, tcpPing, tlsScreen } from './speedtest'
 import { isPrivateAddress, middleOf, PUBLIC_KEEP, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MAX, PUBLIC_MEASURE_MS, PUBLIC_SAMPLE_BYTES, PUBLIC_SAMPLE_MAX, PUBLIC_SAMPLE_MS, PUBLIC_SAMPLE_WORKERS, rankPublic, spreadOut } from './publicconfigs'
@@ -32,7 +34,9 @@ export interface CorePaths {
   rulesDir: string
   /** Folder for generated configs, cache and working files. */
   dataDir: string
-  /** Set to false to never touch the Windows proxy setting (used by tests). Default true. */
+  /** Linux: the bridge-tun to start sing-box with when it needs the VPN adapter; undefined without permission (see tunhelper.ts). */
+  tunHelper?: () => Promise<string | undefined>
+  /** Set to false to never touch the system's proxy setting (used by tests). Default true. */
   manageSystemProxy?: boolean
   /** xray.exe, for servers only Xray can run. */
   xray?: string
@@ -89,7 +93,7 @@ function connectTime(ip: string, port: number, localAddress?: string, timeoutMs 
   })
 }
 
-/** The IPv4 address of an adapter, by its Windows name (e.g. "Wi-Fi"). */
+/** The IPv4 address of an adapter, by the system's name for it (e.g. "Wi-Fi"). */
 function adapterIpv4(alias?: string): string | undefined {
   if (!alias) return undefined
   return networkInterfaces()[alias]?.find((a) => a.family === 'IPv4' && !a.internal)?.address
@@ -369,9 +373,9 @@ async function clashGet<T>(api: ClashApi, path: string, timeoutMs = 3000): Promi
   return (await res.json()) as T
 }
 
-/** Starts a sing-box process and resolves once its Clash API answers. */
-async function launch(singBox: string, configFile: string, workDir: string, api: ClashApi, onLine: (line: string, isErr: boolean) => void): Promise<ChildProcess> {
-  const child = spawn(singBox, ['run', '-c', configFile, '-D', workDir], { windowsHide: true })
+/** Starts a sing-box process and resolves once its Clash API answers. `tunHelper`: see CorePaths. */
+async function launch(singBox: string, configFile: string, workDir: string, api: ClashApi, onLine: (line: string, isErr: boolean) => void, tunHelper?: string): Promise<ChildProcess> {
+  const child = tunHelper ? spawnTun(tunHelper, configFile, workDir) : spawnEngine(singBox, ['run', '-c', configFile, '-D', workDir])
   const feed = (isErr: boolean) => {
     let buf = ''
     return (chunk: Buffer) => {
@@ -386,7 +390,8 @@ async function launch(singBox: string, configFile: string, workDir: string, api:
 
   let exited = false
   child.once('exit', () => (exited = true))
-  const deadline = Date.now() + 15000
+  // Someone who isn't signed in at the computer itself is asked for a password first.
+  const deadline = Date.now() + (tunHelper ? 60_000 : 15_000)
   while (Date.now() < deadline) {
     if (exited) throw new Error('sing-box exited during startup (see Logs)')
     try {
@@ -397,7 +402,7 @@ async function launch(singBox: string, configFile: string, workDir: string, api:
     }
   }
   child.kill()
-  throw new Error('sing-box did not become ready within 15 seconds')
+  throw new Error('sing-box did not become ready in time')
 }
 
 export class Core extends EventEmitter {
@@ -526,7 +531,7 @@ export class Core extends EventEmitter {
     const file = join(this.paths.dataDir, `${name}.json`)
     const withRelays = await Promise.all(entries.map(async (e) => (needsRelay(e.outbound) ? { ...e, relayPort: await freePort() } : e)))
     writeFileSync(file, JSON.stringify(buildXrayConfig(withRelays, 'warning', bindInterface), null, 2))
-    const child = spawn(exe, ['run', '-c', file], { windowsHide: true })
+    const child = spawnEngine(exe, ['run', '-c', file])
     const feed = (chunk: Buffer) => chunk.toString().split(/\r?\n/).filter((l) => l.trim()).forEach(this.xrayLine)
     child.stdout?.on('data', feed)
     child.stderr?.on('data', feed)
@@ -645,7 +650,7 @@ export class Core extends EventEmitter {
 
   /** Starts aether.exe, logging its output under `tag`; `onLine` sees each message. */
   private spawnAether(args: string[], tag: string, onLine?: (text: string) => void, quiet = false): ChildProcess {
-    const child = spawn(this.paths.aether!, args, { windowsHide: true, cwd: this.warpDir })
+    const child = spawnEngine(this.paths.aether!, args, { cwd: this.warpDir })
     child.stdin?.end()
     this.warpChildren.add(child)
     child.once('exit', () => this.warpChildren.delete(child))
@@ -3059,7 +3064,7 @@ export class Core extends EventEmitter {
       }
       if (!this.censoredDnsWarned) {
         this.censoredDnsWarned = true
-        this.log('An app got a censored DNS answer from your ISP (10.10.34.x) instead of Bridge, so a blocked site may not open even on VPN. Bridge cleared Windows\' DNS cache so it asks again; if it keeps happening, turn on Strict mode in Settings.', 'warn')
+        this.log('An app got a censored DNS answer from your ISP (10.10.34.x) instead of Bridge, so a blocked site may not open even on VPN. Bridge cleared the DNS cache so it asks again; if it keeps happening, turn on Strict mode in Settings.', 'warn')
       }
     }
   }
@@ -3125,13 +3130,15 @@ export class Core extends EventEmitter {
       const driverInstalled = settings.mode === 'per-app' && !!this.paths.perApp && (await perAppDriverReady(this.paths.perApp))
       const routeProblem = driverInstalled ? await perAppRouteProblem(this.paths.perApp!) : undefined
       const redirect = driverInstalled && !routeProblem
-      if (settings.mode === 'per-app' && !driverInstalled) {
+      if (settings.mode === 'per-app' && !driverInstalled && !LINUX) {
         this.log('The Per-App driver is not installed, so Per-App uses the VPN adapter; connecting and disconnecting can interrupt apps that are not on the VPN, such as games. Install it from the Apps page.', 'warn')
       }
       if (routeProblem) {
         this.log(`The Per-App driver can't work on this connection: ${routeProblem}. Per-App uses the VPN adapter this time, so connecting and disconnecting can interrupt apps that are not on the VPN. Turning off another VPN, or restarting Windows after installing the driver, may help.`, 'warn')
       }
       const tun = usesTun(settings.mode) && !redirect
+      const tunHelper = LINUX && tun ? await this.paths.tunHelper?.() : undefined
+      if (LINUX && tun && !tunHelper) throw new Error('Full VPN and Per-App need your permission once. Press Connect again and allow it.')
       // Both need Bridge's own clean DNS: TUN answers every app's lookups, and so does Per-App (see pointDnsHere).
       const ownDns = tun || redirect
       const net: Awaited<ReturnType<typeof networkInfo>> = ownDns ? await timed('network', networkInfo()) : { dnsServers: [], otherTunnels: [], defaultRoutes: [], bindPhysical: false }
@@ -3221,7 +3228,7 @@ export class Core extends EventEmitter {
           // xray.exe's traffic (a safety net; it is bound to the real adapter) and aether.exe's
           // (which can't be bound on Windows, so it does reach TUN) must not loop back into the VPN.
           // bridge-hello.exe finds its own way past TUN (see dial in native/hello). aether.exe always: the network test and SNI finder run it while connected to any server.
-          bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...[this.paths.aether, this.paths.hello, ...(usesWarp || usesWay ? [this.paths.fox] : []), ...(usesWay || this.warpRelayed ? [this.paths.free, this.paths.tor, ...(this.paths.tor ? [join(dirname(this.paths.tor), 'lyrebird.exe')] : [])] : [])].flatMap((p) => p ?? [])],
+          bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...[this.paths.aether, this.paths.hello, ...(usesWarp || usesWay ? [this.paths.fox] : []), ...(usesWay || this.warpRelayed ? [this.paths.free, this.paths.tor, ...(this.paths.tor ? [join(dirname(this.paths.tor), exeName('lyrebird'))] : [])] : [])].flatMap((p) => p ?? [])],
           defaultInterface,
           otherInterface: tun ? net.otherInterface : undefined,
           probePort,
@@ -3243,7 +3250,7 @@ export class Core extends EventEmitter {
       let kept = ready
       let child: ChildProcess
       try {
-        child = await timed('sing-box', launch(this.paths.singBox, configFile, this.paths.dataDir, api, this.coreLine))
+        child = await timed('sing-box', launch(this.paths.singBox, configFile, this.paths.dataDir, api, this.coreLine, tunHelper))
       } catch (e) {
         // Cancelled meanwhile: stop() is why sing-box went away, so don't start it again.
         this.checkCancelled(gen)
@@ -3251,7 +3258,7 @@ export class Core extends EventEmitter {
         this.log(`sing-box did not start with the other servers ready (${e instanceof Error ? e.message : e}); starting with this one only, so switching servers will reconnect`, 'warn')
         kept = []
         writeFileSync(configFile, JSON.stringify(configWith([]), null, 2))
-        child = await timed('sing-box again', launch(this.paths.singBox, configFile, this.paths.dataDir, api, this.coreLine))
+        child = await timed('sing-box again', launch(this.paths.singBox, configFile, this.paths.dataDir, api, this.coreLine, tunHelper))
       }
       // Disconnected while sing-box was starting: stop() couldn't see this process yet.
       if (this.status.state !== 'starting' || gen !== this.startGen) {
@@ -3303,7 +3310,8 @@ export class Core extends EventEmitter {
       // Cancelled during the last steps: don't report it connected.
       this.checkCancelled(gen)
       this.resetStats()
-      this.handoffIf = tun ? net.otherInterface : undefined
+      // Only root may add routes on Linux, so sing-box carries those apps the whole way there.
+      this.handoffIf = tun && !LINUX ? net.otherInterface : undefined
       this.directSource = tun ? adapterIpv4(net.interfaceAlias) : undefined
       this.directIps = {}
       this.statsTimer = setInterval(() => void this.pollStats(), 1000)
@@ -3554,7 +3562,7 @@ export class Core extends EventEmitter {
 
   /** Bridge's own programs, which the Per-App driver must never hand back to Bridge. */
   private ownPrograms(): string[] {
-    return [process.execPath, this.paths.singBox, this.paths.xray, this.paths.aether, this.paths.psiphon, this.paths.perApp, this.paths.hello, this.paths.free, this.paths.tor, this.paths.tor && join(dirname(this.paths.tor), 'lyrebird.exe')].filter((p): p is string => !!p)
+    return [process.execPath, this.paths.singBox, this.paths.xray, this.paths.aether, this.paths.psiphon, this.paths.perApp, this.paths.hello, this.paths.free, this.paths.tor, this.paths.tor && join(dirname(this.paths.tor), exeName('lyrebird'))].filter((p): p is string => !!p)
   }
 
   /** The rules bridge-perapp.exe reads. */
@@ -3742,7 +3750,7 @@ export class Core extends EventEmitter {
         let app = this.appTotals.get(path)
         if (!app) {
           // With the Per-App driver, every app on the VPN reaches sing-box through bridge-perapp.exe.
-          const name = !path ? 'Other / system' : path === SITES_TRAFFIC ? 'Sites on VPN' : this.redirect && /\\bridge-perapp\.exe$/i.test(path) ? 'Apps on VPN (Per-App driver)' : path.split('\\').pop()!
+          const name = !path ? 'Other / system' : path === SITES_TRAFFIC ? 'Sites on VPN' : this.redirect && /\\bridge-perapp\.exe$/i.test(path) ? 'Apps on VPN (Per-App driver)' : fileName(path)
           app = { path, name, upload: 0, download: 0, connections: 0 }
           this.appTotals.set(path, app)
         }
