@@ -18,8 +18,8 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from '@
 /** A choice under a picture: a soft button, as wide as its neighbours. */
 const quiet = 'h-9 w-full min-w-0 gap-1.5 rounded-lg border-transparent bg-muted/60 ps-3 pe-2.5 font-medium shadow-none hover:bg-muted @max-[34rem]:gap-0.5 @max-[34rem]:ps-2 @max-[34rem]:pe-1 @max-[34rem]:text-xs'
 
-/** Where the relay leaves from: smaller, under its name. */
-const small = 'h-7 w-full min-w-0 gap-1 rounded-md border-transparent bg-muted/35 ps-2.5 pe-2 text-xs font-normal shadow-none hover:bg-muted @max-[34rem]:ps-1.5 @max-[34rem]:pe-1'
+/** Where the relay leaves from: small, beside the word "Relay". */
+const small = 'h-6 w-auto min-w-0 max-w-28 gap-0.5 rounded-md border-transparent bg-muted/50 ps-2 pe-1.5 text-xs font-normal shadow-none hover:bg-muted @max-[34rem]:ps-1.5 @max-[34rem]:pe-1'
 
 /** What carries the tunnel: chosen by Bridge, nothing, or a tunnel of its own. */
 type Carrier = Relay | Hop
@@ -185,7 +185,7 @@ function Drawing({ a, run, presets }: { a: ReturnType<typeof useAdvanced>; run: 
       // as Cloudflare answers from near where the connection comes from; otherwise it is about speed.
       note:
         typeof carrier === 'object' && hasPlaces(carrier.kind) ? (
-          <span className="flex w-full flex-col items-center gap-1.5">
+          <span className="flex w-full min-w-0 items-center justify-center gap-1.5">
             {relayNote}
             <HopPlace key={carrier.kind} className={small} hop={carrier} onChange={(location) => choose({ carrier: { ...carrier, location: location || undefined }, tunnel })} />
           </span>
