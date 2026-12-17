@@ -1,4 +1,5 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, shell, Tray } from 'electron'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { Core } from './core'
@@ -6,7 +7,7 @@ import { DiscordPresence, type DiscordActivity } from './discord'
 import { fetcherVia, fetchTextVia, lookupExit } from './geo'
 import { SNI_LIST_FETCH_MS, SniList } from './snilist'
 import { describeLink, extractLinks, parseLink } from './parser'
-import { choosePublicCandidates, fetchPublicLinks, PUBLIC_KEEP, publicKey } from './publicconfigs'
+import { choosePublicCandidates, fetchPublicLinks, PUBLIC_KEEP, publicKey, publicRefusal } from './publicconfigs'
 import { SlowWatch } from './slowwatch'
 import { byPublicScore, publicScore } from '../shared/publicscore'
 import { installPerAppDriver, perAppDriverReady, removeOldProxiFyre, restoreDns } from './perapp'
@@ -14,7 +15,9 @@ import { Store } from './store'
 import { fetchSubscription, SubscriptionAnswer, type SubscriptionResult } from './subscription'
 import { forgetLan } from './lan'
 import { clearSystemProxy, flushDns, isAdmin, listProcesses, relaunchAsAdmin, stopLeftoverEngines } from './system'
-import { checkForUpdate, downloadInstaller, runInstaller } from './updater'
+import { checkForUpdate, latestRelease, runInstaller, type Release } from './updater'
+import { downloadTo, type Fetcher } from './download'
+import { KIT_MAX_BYTES, kitReadme, readKit, type Kit } from './kit'
 import { isWarp, isWarpConfig, newWarpConfig, newWarpServer } from './warp'
 import { isFirefox, newFirefoxServer } from './firefox'
 import { isEmergency, isWay, newWayServer } from './ways'
@@ -22,7 +25,7 @@ import { dnsServerScript } from './ownways'
 import { canNest, FREE_KINDS, hopsKey, INNER_KINDS, OWN_KINDS, waysToTest, wayTitle, type FreeKind, type Hop, type OwnKind, type Relay } from '../shared/ways'
 import { normalizeSite } from '../shared/sites'
 import { AUTO_SERVER, PSIPHON_REGIONS, usesTun } from '../shared/types'
-import type { AppRule, AppState, CoreStatus, DnsSetup, Engine, ImportResult, LogLine, PlacesKind, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, Subscription, TrafficStats, UpdateStatus, WarpOptions } from '../shared/types'
+import type { AppRule, AppState, CoreStatus, DnsSetup, Engine, ImportResult, LogLine, PlacesKind, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, PrepareInfo, KitResult, Subscription, TrafficStats, UpdateStatus, WarpOptions } from '../shared/types'
 
 if (!app.requestSingleInstanceLock()) app.quit()
 
@@ -79,6 +82,7 @@ function resync(): void {
 /** Servers being pinged right now, so their latency shows a loading animation. */
 const pinging = new Set<string>()
 let publicStatus: AppState['publicStatus']
+let preparing: AppState['preparing']
 let speedTest: SpeedTestStatus = { running: false }
 let speedAbort: AbortController | undefined
 function setSpeedTest(s: SpeedTestStatus): void {
@@ -87,7 +91,7 @@ function setSpeedTest(s: SpeedTestStatus): void {
 }
 
 function pushState(): void {
-  send('state', { ...store.state, pinging: [...pinging], publicStatus })
+  send('state', { ...store.state, pinging: [...pinging], publicStatus, preparing })
   updateTray()
 }
 
@@ -436,8 +440,9 @@ function refreshPublicConfigs(): Promise<ImportResult> {
     const { id } = sub
     try {
       const { links, first } = await downloadPublicLinks()
-      if (!links.length) throw new Error("The public lists can't be reached on this network right now")
       const old = store.state.servers.filter((s) => s.subscriptionId === id)
+      // During a shutdown: the ones already here, from before or out of a kit, are still worth a look.
+      if (!links.length && !old.length) throw new Error("The public lists can't be reached on this network right now")
       const candidates = choosePublicCandidates(links, new Set(old.map(publicKey)), undefined, undefined, first)
       const found = await core.findPublicConfigs([...old, ...candidates], store.state.settings.testUrl, (step, n) => setPublicStatus({ step, n }))
       if (!found.length) throw new Error('None of the public configs works on this network right now')
@@ -450,9 +455,10 @@ function refreshPublicConfigs(): Promise<ImportResult> {
         publicConfig: { downMbps: f.downMbps, upMbps: f.upMbps, exit: f.exit, jitterMs: f.jitterMs, probes: f.probes, lost: f.lost, sites: f.sites }
       }))
       // The test can miss the config this PC is connected through; it stays until the user moves.
-      const inUse = old.find((s) => s.id === core.status.serverId && !kept.some((k) => k.id === s.id))
+      const stay = (s: ServerProfile) => (s.id === core.status.serverId || !links.length) && !kept.some((k) => k.id === s.id)
+      const others = old.filter(stay)
       store.update((s) => {
-        s.servers = [...s.servers.filter((x) => x.subscriptionId !== id), ...kept, ...(inUse ? [inUse] : [])]
+        s.servers = [...s.servers.filter((x) => x.subscriptionId !== id), ...kept, ...others]
         if (!s.servers.some((x) => x.id === s.selectedServerId)) s.selectedServerId = kept[0].id
         Object.assign(s.subscriptions.find((x) => x.id === id)!, { updatedAt: Date.now(), lastError: undefined, total: candidates.length + old.length })
       })
@@ -692,13 +698,33 @@ function setUpdate(u: UpdateStatus): void {
   send('update', u)
 }
 
+/**
+ * Asks GitHub on this network itself, then through the VPN when connected. `open`: the user waits for it, so
+ * when neither answers Bridge also opens a way only for this.
+ */
+async function reachGithub<T>(what: string, open: boolean, use: (get: Fetcher, signal?: AbortSignal) => Promise<T>): Promise<T> {
+  try {
+    // net.fetch uses Chromium's network stack, so it follows the Windows proxy settings.
+    return await use((url, init) => net.fetch(url, init))
+  } catch (e) {
+    if (!core.vpnPort && !open) throw e
+    core.log(`${what}: GitHub didn't answer directly (${e instanceof Error ? e.message : e}), trying ${core.vpnPort ? 'through the VPN' : 'every other way'}`)
+    return core.withAnyWay((port, signal) => use(fetcherVia(port), signal))
+  }
+}
+
+/** Into `file`, going on over the next way where the last one stopped, and checked against GitHub's own hash. */
+async function downloadInstaller(r: Pick<Release, 'installerUrl' | 'size' | 'sha256'>, file: string, onProgress?: (fraction: number) => void): Promise<void> {
+  await reachGithub('Bridge download', true, (get, signal) => downloadTo(r.installerUrl!, file, get, { size: r.size, sha256: r.sha256, signal, onProgress }))
+}
+
 /** Background checks stay quiet on failure (no internet, GitHub blocked); the UI check shows the error. */
 async function checkUpdate(quiet: boolean): Promise<void> {
   if (['checking', 'downloading', 'installing'].includes(update.state)) return
   const before = update
   setUpdate({ ...update, state: 'checking', error: undefined })
   try {
-    const result = await checkForUpdate()
+    const result = await reachGithub('Update check', !quiet, (get) => withTime(checkForUpdate(get), 15_000))
     if (result.update && result.update.version !== before.update?.version) core.log(`Bridge ${result.update.version} is available (this is ${result.current})`)
     setUpdate(result)
   } catch (e) {
@@ -716,10 +742,10 @@ async function installUpdate(): Promise<void> {
     return
   }
   setUpdate({ ...update, state: 'downloading', progress: 0, error: undefined })
-  let file: string
+  const file = join(app.getPath('temp'), `Bridge-Setup-${u.version}.exe`)
   let shown = 0
   try {
-    file = await downloadInstaller(u.installerUrl, (p) => {
+    await downloadInstaller(u, file, (p) => {
       // One message per percent is plenty for a progress bar.
       if (p - shown >= 0.01) setUpdate({ ...update, progress: (shown = p) })
     })
@@ -734,6 +760,132 @@ async function installUpdate(): Promise<void> {
   runInstaller(file)
   quitting = true
   app.quit()
+}
+
+// ---------- preparing for a shutdown ----------
+
+function setPreparing(step: AppState['preparing']): void {
+  preparing = step
+  pushState()
+}
+const withTime = <T>(p: Promise<T>, ms: number): Promise<T> => Promise.race([p, new Promise<T>((_, no) => setTimeout(() => no(new Error(`no answer within ${ms / 1000} s`)), ms))])
+
+function prepareInfo(): PrepareInfo {
+  const answers = (list: ServerProfile[]) => ({ ok: list.filter((s) => (s.latency ?? -1) >= 0).length, of: list.length })
+  return { servers: answers(ownServers().filter((s) => !isBuiltIn(s))), publicConfigs: answers(publicServers()), bridges: core.free.bridgesAnswered, ways: core.own.ready() }
+}
+
+/** The Tor Project's bridges for Iran, at most once a day; through the VPN when its site is blocked here. */
+async function refreshBridges(): Promise<void> {
+  await core.free.refreshBridges()
+  if (core.vpnPort) await core.free.refreshBridges(fetcherVia(core.vpnPort))
+}
+
+/** Brings every way in up to date while the internet is open. One part that fails doesn't hold up the others. */
+async function prepare(): Promise<PrepareInfo> {
+  if (preparing) throw new Error('Bridge is already preparing')
+  const step = async (name: NonNullable<AppState['preparing']>, work: () => Promise<unknown>) => {
+    setPreparing(name)
+    await work().catch((e) => core.log(`Preparing (${name}): ${e instanceof Error ? e.message : e}`, 'warn'))
+  }
+  core.log('Preparing for a shutdown: bringing every way in up to date')
+  try {
+    await step('servers', async () => {
+      for (const sub of store.state.subscriptions.filter((s) => !s.public)) await refreshSubscription(sub.id).catch(() => undefined)
+    })
+    // Only for someone who chose to use them, and not again an hour after the last look.
+    const sub = store.state.subscriptions.find((s) => s.public)
+    if (sub && Date.now() - (sub.updatedAt ?? 0) > PUBLIC_RETRY_MS) await step('public', refreshPublicConfigs)
+    await step('bridges', async () => {
+      await refreshBridges()
+      await core.free.testBridges()
+    })
+    // Through the VPN it would find the VPN's DNS servers, not this network's.
+    if (core.own.info().dns && core.status.state === 'stopped') await step('dns', () => core.own.findDns())
+    await step('ping', () => pingAll('preparing'))
+    store.update((s) => (s.preparedAt = Date.now()))
+  } finally {
+    setPreparing(undefined)
+  }
+  return prepareInfo()
+}
+
+const KIT_MINE = 'Bridge - برای خودم (خصوصی).bridgekit'
+const KIT_FRIENDS = 'Bridge - برای دوستان.bridgekit'
+
+function makeKit(who: Kit['for']): Kit {
+  const mine = who === 'me'
+  const own = ownServers().filter((s) => !s.way && !isFirefox(s) && (!isWarp(s) || isWarpConfig(s)))
+  return {
+    bridgeKit: 1,
+    version: app.getVersion(),
+    madeAt: Date.now(),
+    for: who,
+    servers: mine ? own.filter((s) => !s.subscriptionId).map((s) => s.link) : [],
+    subscriptions: mine ? store.state.subscriptions.filter((s) => !s.public).map((sub) => ({ name: sub.name, url: sub.url, links: own.filter((s) => s.subscriptionId === sub.id).map((s) => s.link) })) : [],
+    publicConfigs: byPublicScore(publicServers()).map((s) => s.link),
+    bridges: core.free.suggestedBridges,
+    ownBridges: mine ? core.free.ownBridges : [],
+    ways: mine ? core.own.export() : undefined
+  }
+}
+
+async function saveKit(): Promise<{ folder: string; installer: boolean } | undefined> {
+  if (preparing) throw new Error('Bridge is already preparing')
+  const fa = store.state.settings.language === 'fa'
+  const r = await dialog.showOpenDialog(win!, { title: fa ? 'پوشه‌ای که بسته در آن ذخیره شود (مثلاً فلش)' : 'Where to save the kit (a USB stick, for example)', properties: ['openDirectory', 'createDirectory'] })
+  if (r.canceled || !r.filePaths[0]) return undefined
+  const folder = r.filePaths[0]
+  const write = (name: string, text: string) => writeFileSync(join(folder, name), text)
+  write(KIT_MINE, JSON.stringify(makeKit('me'), null, 1))
+  write(KIT_FRIENDS, JSON.stringify(makeKit('friends'), null, 1))
+  let installer: string | undefined
+  setPreparing('installer')
+  try {
+    const latest = await reachGithub('Installer for the kit', true, (get) => withTime(latestRelease(get), 15_000))
+    if (latest.installerUrl) {
+      const name = `Bridge Setup ${latest.version}.exe`
+      await downloadInstaller(latest, join(folder, name))
+      installer = name
+    }
+  } catch (e) {
+    core.log(`The kit is saved, but without Bridge's installer: ${e instanceof Error ? e.message : e}`, 'warn')
+  } finally {
+    setPreparing(undefined)
+  }
+  // With its mark, so every Notepad shows the Persian right.
+  write('راهنما.txt', `\ufeff${kitReadme({ mine: KIT_MINE, friends: KIT_FRIENDS, installer })}`)
+  return { folder, installer: !!installer }
+}
+
+/** Takes in a kit. Whoever made it, its links are checked like any pasted ones, and its public configs stay marked as such. */
+function importKit(text: string): KitResult {
+  const kit = readKit(text)
+  let servers = addLinks(kit.servers).added
+  for (const sub of kit.subscriptions) {
+    if (store.state.subscriptions.some((s) => s.url === sub.url)) continue
+    const id = randomUUID()
+    const parsed = parseLinks(sub.links).servers.map((s) => ({ ...s, subscriptionId: id }))
+    // Without a time it was updated, the next look fetches it anew when its address opens.
+    store.update((s) => (s.subscriptions.push({ id, name: sub.name || new URL(sub.url).hostname, url: sub.url }), s.servers.push(...parsed)))
+    servers += parsed.length
+  }
+  const have = new Set(store.state.servers.map(publicKey))
+  const publicOnes = parseLinks(kit.publicConfigs).servers.filter((s) => !publicRefusal(s) && !have.has(publicKey(s)))
+  if (publicOnes.length)
+    store.update((s) => {
+      let sub = s.subscriptions.find((x) => x.public)
+      if (!sub) s.subscriptions.push((sub = { id: randomUUID(), name: 'Public configs', url: '', public: true, updatedAt: Date.now() }))
+      const at = s.servers.filter((x) => x.subscriptionId === sub!.id).length
+      s.servers.push(...publicOnes.map((x, i) => ({ ...x, name: `Public ${at + i + 1}`, subscriptionId: sub!.id, publicConfig: {} })))
+    })
+  if (kit.bridges.length) core.free.addSuggestedBridges(kit.bridges)
+  if (kit.ownBridges.length) core.free.setOwnBridges([...new Set([...core.free.ownBridges, ...kit.ownBridges])].join('\n'))
+  const ways = kit.ways ? core.own.import(kit.ways) : []
+  store.update((s) => (s.selectedServerId ??= s.servers[0]?.id))
+  pushState()
+  void pingAll('kit opened').catch(() => undefined)
+  return { servers, publicConfigs: publicOnes.length, bridges: kit.bridges.length + kit.ownBridges.length, ways }
 }
 
 // ---------- connect ----------
@@ -978,6 +1130,15 @@ handle('setDns', (setup: string | DnsSetup) => {
   return core.own.info()
 })
 handle('copyDnsScript', (domain: string) => clipboard.writeText(dnsServerScript(String(domain ?? ''))))
+handle('getPrepareInfo', () => prepareInfo())
+handle('prepare', () => prepare())
+handle('saveKit', () => saveKit())
+handle('openKit', async () => {
+  const r = await dialog.showOpenDialog(win!, { title: 'Bridge', filters: [{ name: 'Bridge kit', extensions: ['bridgekit'] }], properties: ['openFile'] })
+  if (r.canceled || !r.filePaths[0]) return undefined
+  if (statSync(r.filePaths[0]).size > KIT_MAX_BYTES) throw new Error("This isn't a Bridge kit")
+  return importKit(readFileSync(r.filePaths[0], 'utf8'))
+})
 handle('findDns', (near: boolean) => core.own.findDns(!!near, (f) => send('dnsFound', f)))
 handle('removeOwnWay', async (kind: OwnKind) => {
   if (!OWN_KINDS.includes(kind)) throw new Error('Unknown way')
@@ -1304,6 +1465,9 @@ app.whenReady().then(async () => {
   // Look for a new Bridge shortly after start and then a few times a day.
   setTimeout(() => void checkUpdate(true), 20_000)
   setInterval(() => void checkUpdate(true), UPDATE_CHECK_EVERY_MS)
+  // Bridges for Iran, kept for the day their own site doesn't open.
+  setTimeout(() => void refreshBridges(), 60_000)
+  setInterval(() => void refreshBridges(), UPDATE_CHECK_EVERY_MS)
 })
 
 app.on('before-quit', (e) => {

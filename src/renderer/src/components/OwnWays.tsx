@@ -1,10 +1,11 @@
 // For days when the internet is cut off: emergency mode, and the ways the user sets up once, beforehand
 // (src/main/emergency.ts and ownways.ts).
 import { useEffect, useState, type ReactNode } from 'react'
-import { Check, ClipboardCopy, Copy, LifeBuoy, LoaderCircle, ShieldAlert, Trash2, TriangleAlert, X } from 'lucide-react'
-import type { CoreStatus, DnsFound, OwnWaysInfo, ServerProfile } from '../../../shared/types'
+import { Check, ClipboardCopy, Copy, FolderOpen, LifeBuoy, LoaderCircle, Luggage, ShieldAlert, Trash2, TriangleAlert, X } from 'lucide-react'
+import type { AppState, CoreStatus, DnsFound, KitResult, OwnWaysInfo, PrepareInfo, PrepareStep, ServerProfile } from '../../../shared/types'
 import { WAY_NAMES, type OwnKind } from '../../../shared/ways'
 import { api, type PageProps } from '../App'
+import { ago } from '../format'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
 import { COLOR, WayIcon, WayRow, type OpenWay } from '@/components/Ways'
@@ -95,6 +96,100 @@ export function EmergencyRow({ server, selected, status, open, run }: { server?:
           'Bridge starts with what worked on this network before, then tries the free ways, your own servers, the best public configs and the ways you set up below. When the one in use stops carrying traffic, Bridge looks for another while your apps stay connected. On a slow way it checks every few minutes whether a faster one opens again. The exit, and with it your IP address, can change at any moment: some sites may ask you to sign in again.'
         )}
       </Note>
+    </WayRow>
+  )
+}
+
+const STEPS: Record<PrepareStep, string> = {
+  servers: 'Updating your subscriptions…',
+  public: 'Looking for new public configs…',
+  bridges: 'Testing Tor bridges…',
+  dns: 'Looking for DNS servers that reach yours…',
+  ping: 'Testing your servers…',
+  installer: 'Downloading the Bridge installer…'
+}
+
+function kitText(r: KitResult): string {
+  const parts = [r.servers && t('{n} server(s)', { n: r.servers }), r.publicConfigs && t('{n} public config(s)', { n: r.publicConfigs }), r.bridges && t('{n} Tor bridge(s)', { n: r.bridges }), ...r.ways.map((k) => t(WAY_NAMES[k]))].filter(Boolean)
+  return parts.length ? t('Taken from the kit: {list}', { list: parts.join(t(', ')) }) : t('There was nothing new in this kit')
+}
+
+/** Every way in brought up to date while the internet is open, and a folder to take along. */
+export function PrepareRow({ state, open, run, onOwnWays }: { state: AppState; open: OpenWay; run: PageProps['run']; onOwnWays: (i: OwnWaysInfo) => void }) {
+  const [info, setInfo] = useState<PrepareInfo>()
+  const { preparing, preparedAt } = state
+  useEffect(() => {
+    void api.getPrepareInfo().then(setInfo, () => undefined)
+  }, [preparing, preparedAt, state.servers])
+  const prepare = () => run(() => api.prepare(), () => t('Bridge is ready for a shutdown'))
+  const line = (ok: boolean, text: string) => (
+    <li key={text} className={cn('flex items-center gap-2', !ok && 'text-muted-foreground')}>
+      {ok ? <Check className="text-success size-4 shrink-0" /> : <X className="size-4 shrink-0" />}
+      {text}
+    </li>
+  )
+  return (
+    <WayRow
+      id="prepare"
+      color="var(--muted-foreground)"
+      icon={<Luggage className="size-5" />}
+      title={t('Get ready')}
+      description={
+        preparing ? (
+          <span className="flex items-center gap-1.5" role="status">
+            <LoaderCircle className="size-3.5 animate-spin" />
+            {t(STEPS[preparing])}
+          </span>
+        ) : preparedAt ? (
+          t('Last done {when}', { when: ago(preparedAt) })
+        ) : (
+          t('Brings every way in up to date, and saves a kit to take along.')
+        )
+      }
+      selected={false}
+      onUse={preparing ? undefined : prepare}
+      useLabel={t('Prepare')}
+      open={open}
+    >
+      {info && (
+        <ul className="grid gap-x-6 gap-y-2 text-sm @min-[38rem]:grid-cols-2">
+          {line(info.servers.ok > 0, info.servers.of ? t('{ok} of your {of} servers answer', { ok: info.servers.ok, of: info.servers.of }) : t('No servers of your own'))}
+          {line(info.publicConfigs.ok > 0, info.publicConfigs.of ? t('{ok} of {of} public configs answer', { ok: info.publicConfigs.ok, of: info.publicConfigs.of }) : t('No public configs'))}
+          {line(info.bridges > 0, info.bridges ? t('{n} Tor bridge(s) answer', { n: info.bridges }) : t('No tested Tor bridges yet'))}
+          {line(info.ways.length > 0, info.ways.length ? t('Set up: {list}', { list: info.ways.map((k) => t(WAY_NAMES[k])).join(t(', ')) }) : t('None of the ways below is set up'))}
+        </ul>
+      )}
+      <div className="flex flex-col gap-2 border-t pt-4">
+        <div className="text-sm font-medium">{t('A kit to take along')}</div>
+        <p className="text-muted-foreground max-w-[75ch] text-sm">
+          {t('Bridge writes two files and its installer to a folder you choose, such as a USB stick: one file for yourself with your servers and the ways you set up, and one for friends with nothing of yours in it. On another computer, open the file here.')}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" disabled={!!preparing} onClick={() => run(() => api.saveKit(), (r) => (r ? (r.installer ? t('The kit is saved') : t("The kit is saved, but Bridge's installer couldn't be downloaded")) : undefined))}>
+            <Luggage />
+            {t('Save the kit…')}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!!preparing}
+            onClick={() =>
+              run(
+                async () => {
+                  const r = await api.openKit()
+                  onOwnWays(await api.getOwnWays())
+                  return r
+                },
+                (r) => (r ? kitText(r) : undefined)
+              )
+            }
+          >
+            <FolderOpen />
+            {t('Open a kit…')}
+          </Button>
+        </div>
+        <p className="text-warning text-xs">{t('Whoever has your own file can use your servers. Give others only the one for friends.')}</p>
+      </div>
     </WayRow>
   )
 }

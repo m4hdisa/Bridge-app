@@ -289,6 +289,18 @@ export class FreeWays {
     return lines
   }
 
+  /** The ones the Tor Project suggested, to take along; and taking them in from a kit (see kit.ts). */
+  get suggestedBridges(): string[] {
+    return this.torState().fetched ?? []
+  }
+  addSuggestedBridges(lines: string[]): void {
+    this.saveTorState({ fetched: [...new Set([...this.suggestedBridges, ...lines])].slice(0, 200), answered: undefined })
+  }
+  /** How many answered the last test. */
+  get bridgesAnswered(): number {
+    return this.torState().answered?.length ?? 0
+  }
+
   /** The bridges the Tor Project ships with its programs. */
   private shipped(kind: 'obfs4' | 'snowflake' | 'meek'): string[] {
     try {

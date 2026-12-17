@@ -1276,6 +1276,37 @@ export class Core extends EventEmitter {
     return won
   }
 
+  private sideWay?: Promise<void>
+
+  /**
+   * Runs `use` through whichever way opens first, for what this network doesn't let through by itself: an
+   * update, for example. Connected, that is the VPN. Connecting meanwhile ends it. `slow`: ways good only for
+   * a few kilobytes count too.
+   */
+  async withAnyWay<T>(use: (port: number, signal: AbortSignal) => Promise<T>, slow = false): Promise<T> {
+    const stop = new AbortController()
+    if (this.vpnPort) return use(this.vpnPort, stop.signal)
+    if (this.status.state !== 'stopped' || this.sideWay || this.scanningWarp) throw new Error('Bridge is busy; try again in a moment')
+    const gen = this.startGen
+    const cancelled = () => this.status.state !== 'stopped' || gen !== this.startGen
+    let done = (): void => undefined
+    this.sideWay = new Promise((r) => (done = r))
+    const watch = setInterval(() => cancelled() && stop.abort(), 200)
+    let opened: Opened | undefined
+    try {
+      const won = await this.raceEmergency(this.emergencyWays().filter((c) => slow || !isSlowWay(c.hops)), cancelled)
+      opened = won?.opened
+      if (!won) throw new Error(cancelled() ? 'Cancelled' : 'No way got through')
+      this.log(`Going through ${won.way.name} for this`)
+      return await use(won.opened.port, stop.signal)
+    } finally {
+      clearInterval(watch)
+      await opened?.stop().catch(() => undefined)
+      this.sideWay = undefined
+      done()
+    }
+  }
+
   private async viaEmergency(server: ServerProfile, gen: number): Promise<ServerProfile> {
     this.progress('Trying every way')
     const won = await this.raceEmergency(this.emergencyWays(), () => this.status.state !== 'starting' || gen !== this.startGen)
@@ -3512,6 +3543,8 @@ export class Core extends EventEmitter {
     this.endEmergency()
     this.relayAuto = server.way?.hops.length === 1 && server.way.relay !== 'none'
     const gen = ++this.startGen
+    // A way opened for an update uses the same programs and folders; it ends now.
+    if (this.sideWay) await Promise.race([this.sideWay, new Promise((r) => setTimeout(r, 8000))])
     // How long each step took, written to the log once connected.
     const began = Date.now()
     const steps: string[] = []

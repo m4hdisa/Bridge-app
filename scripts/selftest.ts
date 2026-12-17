@@ -24,6 +24,8 @@ import { killProcess } from '../src/main/core'
 import { SteadyTunnel, STEADY } from '../src/main/steady'
 import { dnsFrom, dnsLink, dnsServerScript, friendFrom, scriptIds, WebOnlyPort } from '../src/main/ownways'
 import { emergencyOrder, raceWays } from '../src/main/emergency'
+import { readKit } from '../src/main/kit'
+import { downloadTo, sha256Of } from '../src/main/download'
 import { bestWay, canNest, hopsKey, relayOrder, wayScore, waysToTest, wayTitle, type WayTry } from '../src/shared/ways'
 import type { DirectDns } from '../src/main/resolve'
 import type { AppRule, ConnectionMode, ServerProfile, Settings } from '../src/shared/types'
@@ -603,6 +605,45 @@ console.log('MTU finder')
       same('closed: nothing is left running', [await through(port), alive.size], [0, 0])
     }
 
+    console.log('\nPreparing for a shutdown:')
+    {
+      const refused = (x: string) => { try { readKit(x); return false } catch (e) { return String(e).includes("isn't a Bridge kit") } }
+      same('a kit: another file is refused, with words', [refused('hello'), refused('null'), refused('{"bridgeKit":2}'), refused('[]')], [true, true, true, true])
+      const obfs4 = `obfs4 1.2.3.4:443 ${'A'.repeat(40)} cert=abc iat-mode=0`
+      const kit = readKit(JSON.stringify({ bridgeKit: 1, for: 'anyone', madeAt: 'x', servers: ['trojan://a@b.example:443', 7, 'no link', 'x'.repeat(9000)], subscriptions: [{ url: 'file:///c:/x', links: [] }, null, { name: 5, url: 'https://s.example/a', links: ['ss://x', {}] }], publicConfigs: 'x', bridges: [obfs4, 'ClientTransportPlugin obfs4 exec C:\\x.exe'], ownBridges: [obfs4 + '\nExtORPort 1'] }))
+      same('a kit: only what has the right shape is taken', [kit.for, kit.madeAt, kit.servers, kit.subscriptions, kit.publicConfigs, kit.bridges, kit.ownBridges], ['friends', 0, ['trojan://a@b.example:443'], [{ name: '5', url: 'https://s.example/a', links: ['ss://x'] }], [], [obfs4], [obfs4]])
+
+      const { createServer: http } = await import('node:http')
+      const body = Buffer.alloc(3_000_000, 'bridge!')
+      const asked: (string | undefined)[] = []
+      let cut = true
+      const site = http((req, res) => {
+        asked.push(req.headers.range)
+        const from = Number(req.headers.range?.match(/bytes=(\d+)-/)?.[1] ?? 0)
+        res.writeHead(from ? 206 : 200, { 'content-length': body.length - from })
+        if (!cut) return void res.end(body.subarray(from))
+        cut = false
+        res.write(body.subarray(0, 1_000_000), () => setTimeout(() => res.destroy(), 100))
+      })
+      await new Promise<void>((r) => site.listen(0, '127.0.0.1', r))
+      const url = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`
+      const dir2 = mkdtempSync(join(tmpdir(), 'bridge-dl-'))
+      const file = join(dir2, 'a.exe')
+      const failed = (p: Promise<unknown>) => p.then(() => 'no', (e: Error) => e.message)
+      const { createHash } = await import('node:crypto')
+      const sha256 = createHash('sha256').update(body).digest('hex')
+      const first = await failed(downloadTo(url, file, fetch, { size: body.length, sha256 }))
+      const had = readFileSync(file).length
+      await downloadTo(url, file, fetch, { size: body.length, sha256 })
+      same('an update cut off halfway goes on over the next way', [first !== 'no', had > 0 && had < body.length, asked, await sha256Of(file)], [true, true, [undefined, `bytes=${had}-`], sha256])
+      same('a file that isn\'t the published one is deleted', [(await failed(downloadTo(url, file, fetch, { size: body.length, sha256: 'a'.repeat(64) }))).includes('deleted'), await failed(sha256Of(file)) !== 'no'], [true, true])
+      const silent = await failed(downloadTo(url, file, () => new Promise(() => undefined), { stallMs: 100 }))
+      const stop = new AbortController()
+      setTimeout(() => stop.abort(), 50)
+      same('a way that says nothing is left, and Connect ends a download', [silent.includes('nothing arrived'), await failed(downloadTo(url, file, () => new Promise(() => undefined), { signal: stop.signal }))], [true, 'Cancelled'])
+      site.close()
+      rmSync(dir2, { recursive: true, force: true })
+    }
     console.log('\nWays the user sets up:')
     {
       const id = Buffer.from('friend-friend-friend-friend-1234').toString('base64').replace(/=+$/, '')

@@ -410,6 +410,27 @@ export interface AppState {
   warpPlus?: { accountType: string; at: number }
   /** What finding public configs is doing right now, with how many it is looking at. Never saved. */
   publicStatus?: { step: 'download' | 'warp' | 'test' | 'measure' | 'speed'; n?: number }
+  /** When the user last had Bridge prepare for a shutdown. */
+  preparedAt?: number
+  /** What preparing, or writing the kit, is doing right now. Never saved. */
+  preparing?: PrepareStep
+}
+
+export type PrepareStep = 'servers' | 'public' | 'bridges' | 'dns' | 'ping' | 'installer'
+
+/** What would be there if the internet were cut off now. */
+export interface PrepareInfo {
+  servers: { ok: number; of: number }
+  publicConfigs: { ok: number; of: number }
+  bridges: number
+  ways: OwnKind[]
+}
+/** What was taken in from a kit. */
+export interface KitResult {
+  servers: number
+  publicConfigs: number
+  bridges: number
+  ways: OwnKind[]
 }
 
 export type CoreState = 'stopped' | 'starting' | 'running' | 'stopping'
@@ -570,7 +591,7 @@ export interface UpdateStatus {
   /** This build's version. */
   current: string
   checkedAt?: number
-  update?: { version: string; title: string; notes: string; pageUrl: string; installerUrl?: string; size?: number }
+  update?: { version: string; title: string; notes: string; pageUrl: string; installerUrl?: string; size?: number; sha256?: string }
   /** Download progress, 0 to 1. */
   progress?: number
   error?: string
@@ -696,6 +717,13 @@ export interface BridgeApi {
   setGoogleCert(install: boolean): Promise<OwnWaysInfo>
   /** Puts the command for the user's server on the clipboard. */
   copyDnsScript(domain: string): Promise<void>
+  getPrepareInfo(): Promise<PrepareInfo>
+  /** Brings every way in up to date while the internet is open. */
+  prepare(): Promise<PrepareInfo>
+  /** Asks for a folder and writes the kits and Bridge's installer there. The folder, or undefined when cancelled; `installer` false when that couldn't be downloaded. */
+  saveKit(): Promise<{ folder: string; installer: boolean } | undefined>
+  /** Asks for a kit and takes it in. Undefined when cancelled. */
+  openKit(): Promise<KitResult | undefined>
   findDns(near: boolean): Promise<DnsFound>
   onDnsFound(cb: (f: DnsFound) => void): () => void
   /** Opera's, VeePN's and VPN Gate's locations. Asks the network when none are known yet. */

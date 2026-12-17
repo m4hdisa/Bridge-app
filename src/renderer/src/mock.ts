@@ -1,7 +1,7 @@
 // Fake backend so the UI can run in a normal browser (npm run dev:ui).
 // Nothing here touches the network or the system.
-import type { AppState, BridgeApi, DnsFound, EmergencyTry, FirefoxInfo, CoreStatus, LogLine, OwnWaysInfo, SpeedTestStatus, TrafficStats, UpdateStatus, WarpDiagnosis, WarpFastWay, WarpNameResult, WarpSpeedFind } from '../../shared/types'
-import { bestWay, WAY_NAMES, waysToTest, type FreeKind, type Hop, type OwnKind, type Relay, type WayTest, type WayTry } from '../../shared/ways'
+import type { AppState, BridgeApi, DnsFound, EmergencyTry, FirefoxInfo, CoreStatus, LogLine, OwnWaysInfo, PrepareInfo, SpeedTestStatus, TrafficStats, UpdateStatus, WarpDiagnosis, WarpFastWay, WarpNameResult, WarpSpeedFind } from '../../shared/types'
+import { bestWay, OWN_KINDS, WAY_NAMES, waysToTest, type FreeKind, type Hop, type OwnKind, type Relay, type WayTest, type WayTry } from '../../shared/ways'
 
 type Listener<T> = (v: T) => void
 
@@ -140,6 +140,7 @@ export function createMockBridge(): BridgeApi {
   }
   const ownWays: OwnWaysInfo = {}
   const dnsListeners = new Set<Listener<DnsFound>>()
+  const prepareInfo = (): PrepareInfo => ({ servers: { ok: 4, of: 6 }, publicConfigs: { ok: 0, of: 0 }, bridges: state.preparedAt ? 5 : 0, ways: OWN_KINDS.filter((k) => ownWays[k]) })
   const selectWay = (hops: Hop[], relay?: Relay, chain = hops.length > 1) => {
     const kind = chain ? 'chain' : !hops.length ? 'emergency' : (hops[0].kind as FreeKind | OwnKind)
     const name = kind === 'chain' ? 'Advanced connection' : kind === 'emergency' ? 'Emergency mode' : WAY_NAMES[kind]
@@ -405,6 +406,20 @@ export function createMockBridge(): BridgeApi {
       return { tried: total, total, found: 4 }
     },
     onDnsFound: sub(dnsListeners),
+    getPrepareInfo: async () => prepareInfo(),
+    prepare: async () => {
+      for (const step of ['servers', 'bridges', 'ping'] as const) {
+        state.preparing = step
+        emitState()
+        await wait(1200)
+      }
+      delete state.preparing
+      state.preparedAt = Date.now()
+      emitState()
+      return prepareInfo()
+    },
+    saveKit: async () => ({ folder: 'E:\\', installer: true }),
+    openKit: async () => ({ servers: 3, publicConfigs: 8, bridges: 12, ways: ['dns'] }),
     useAdvanced: async (hops, relay) => selectWay(hops, relay, true),
     freePlaces: async (kind) => {
       await wait(400)

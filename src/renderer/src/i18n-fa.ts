@@ -919,6 +919,43 @@ export const fa: Record<string, string> = {
   'The Google relay did not connect within 40 s': 'رله‌ی گوگل در ۴۰ ثانیه وصل نشد',
   'The DNS tunnel did not connect within 90 s': 'تونل DNS در ۹۰ ثانیه وصل نشد',
 
+  // Preparing for a shutdown
+  'Get ready': 'آمادگی',
+  Prepare: 'آماده کن',
+  'Last done {when}': 'آخرین بار {when}',
+  'Brings every way in up to date, and saves a kit to take along.': 'همه‌ی راه‌ها را به‌روز می‌کند و بسته‌ای برای همراه بردن می‌سازد.',
+  'Bridge is ready for a shutdown': 'Bridge برای روزهای قطعی آماده است',
+  'Bridge is already preparing': 'Bridge همین حالا در حال آماده شدن است',
+  'Updating your subscriptions…': 'در حال به‌روز کردن ساب‌ها…',
+  'Looking for new public configs…': 'در حال پیدا کردن کانفیگ‌های عمومی تازه…',
+  'Testing Tor bridges…': 'در حال تست پل‌های تور…',
+  'Looking for DNS servers that reach yours…': 'در حال جست‌وجوی سرورهای DNS که به سرور شما می‌رسند…',
+  'Testing your servers…': 'در حال تست سرورهای شما…',
+  'Downloading the Bridge installer…': 'در حال دانلود فایل نصب Bridge…',
+  '{ok} of your {of} servers answer': '{ok} تا از {of} سرور شما جواب می‌دهد',
+  'No servers of your own': 'سروری از خودتان ندارید',
+  '{ok} of {of} public configs answer': '{ok} تا از {of} کانفیگ عمومی جواب می‌دهد',
+  'No public configs': 'کانفیگ عمومی ندارید',
+  '{n} Tor bridge(s) answer': '{n} پل تور جواب می‌دهد',
+  'No tested Tor bridges yet': 'هنوز پل توری تست نشده',
+  'Set up: {list}': 'آماده: {list}',
+  'None of the ways below is set up': 'هیچ‌کدام از راه‌های پایین آماده نشده',
+  'A kit to take along': 'بسته برای همراه بردن',
+  'Bridge writes two files and its installer to a folder you choose, such as a USB stick: one file for yourself with your servers and the ways you set up, and one for friends with nothing of yours in it. On another computer, open the file here.':
+    'Bridge دو فایل و فایل نصب خودش را در پوشه‌ای که انتخاب می‌کنید (مثلاً روی فلش) ذخیره می‌کند: یکی برای خودتان با سرورها و راه‌هایی که آماده کرده‌اید، و یکی برای دوستان که چیزی از شما در آن نیست. روی کامپیوتر دیگر، فایل را از همین‌جا باز کنید.',
+  'Save the kit…': 'ذخیره‌ی بسته…',
+  'Open a kit…': 'باز کردن بسته…',
+  'The kit is saved': 'بسته ذخیره شد',
+  "The kit is saved, but Bridge's installer couldn't be downloaded": 'بسته ذخیره شد، ولی فایل نصب Bridge دانلود نشد',
+  'Whoever has your own file can use your servers. Give others only the one for friends.': 'هر کس فایل خودتان را داشته باشد می‌تواند از سرورهایتان استفاده کند. به دیگران فقط فایل دوستان را بدهید.',
+  "This isn't a Bridge kit": 'این فایل بسته‌ی Bridge نیست',
+  '{n} server(s)': '{n} سرور',
+  '{n} public config(s)': '{n} کانفیگ عمومی',
+  '{n} Tor bridge(s)': '{n} پل تور',
+  'Taken from the kit: {list}': 'از بسته اضافه شد: {list}',
+  'There was nothing new in this kit': 'چیز تازه‌ای در این بسته نبود',
+  'Bridge is busy; try again in a moment': 'Bridge مشغول است؛ کمی بعد دوباره امتحان کنید',
+
   // Time
   '{time} ago': '{time} پیش'
 }

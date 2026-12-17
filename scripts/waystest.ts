@@ -221,10 +221,14 @@ function tryFreeze(pid: number): void {
 async function emergency(): Promise<number> {
   const port = 20000 + Math.floor(Math.random() * 20000)
   const inner = core as unknown as { emergency?: { way: { name: string }; opened: Opened } }
-  const t0 = Date.now()
-  await core.start(newWayServer('e', []), { ...DEFAULT_SETTINGS, mode: 'proxy-only', mixedPort: port }, [])
   let failed = 0
   const say = (ok: boolean, text: string) => (ok || failed++, console.log(`${ok ? 'ok  ' : 'FAIL'} ${text}`))
+  say((await core.withAnyWay((p) => quickPing(p))) !== undefined && core.status.state === 'stopped', 'disconnected: one thing goes through whichever way opens')
+  const ended = core.withAnyWay((_, signal) => new Promise((_ok, no) => signal.addEventListener('abort', () => no(new Error('ended'))))).catch((e: Error) => e.message)
+  await new Promise((r) => setTimeout(r, 6000))
+  const t0 = Date.now()
+  await core.start(newWayServer('e', []), { ...DEFAULT_SETTINGS, mode: 'proxy-only', mixedPort: port }, [])
+  say((await ended) === 'ended', 'connecting meanwhile ends it')
   say(core.status.state === 'running' && (await quickPing(port)) !== undefined, `emergency mode connected with ${inner.emergency?.way.name} in ${((Date.now() - t0) / 1000).toFixed(1)} s, exit ${await quickExit(port)}`)
   const began = core.status.startedAt
   for (let i = 0; i < 2; i++) {
