@@ -34,7 +34,7 @@ export function createMockBridge(): BridgeApi {
       { id: 'r2', name: 'Telegram.exe', path: 'C:\\Users\\me\\AppData\\Roaming\\Telegram Desktop\\Telegram.exe', action: 'proxy', enabled: true },
       { id: 'r3', name: 'steam.exe', path: 'C:\\Program Files (x86)\\Steam\\steam.exe', action: 'direct', enabled: false }
     ],
-    settings: { mode: 'per-app', bypassIran: true, mixedPort: 2080, strictRoute: true, dnsMode: 'fakeip', tunStack: 'mixed', tunMtu: 0, testUrl: 'https://www.gstatic.com/generate_204', logLevel: 'info', autoPing: true, autoServer: false, showInDiscord: true, language: 'en', buttonStyle: 'dashboard', warpPsiphon: '' }
+    settings: { mode: 'per-app', bypassIran: true, mixedPort: 2080, lanShare: false, lanPassword: '', strictRoute: true, dnsMode: 'fakeip', tunStack: 'mixed', tunMtu: 0, testUrl: 'https://www.gstatic.com/generate_204', logLevel: 'info', autoPing: true, autoServer: false, showInDiscord: true, language: 'en', buttonStyle: 'dashboard', warpPsiphon: '' }
   }
   let status: CoreStatus = { state: 'stopped' }
   const logs: LogLine[] = [{ time: Date.now(), level: 'info', text: 'Mock backend: running in the browser, nothing is real.' }]
@@ -606,6 +606,7 @@ export function createMockBridge(): BridgeApi {
         serverId: state.selectedServerId,
         startedAt: now,
         proxyPort: 2080,
+        lan: state.settings.lanShare ? { addresses: ['192.168.1.20'], port: 2081 } : undefined,
         warp: state.servers.find((s) => s.id === state.selectedServerId)?.engine === 'aether' || undefined,
         // Through Firefox VPN: localStorage "bridge.mockFirefox" = all shows it with all the traffic inside.
         warpFirefox: state.servers.find((s) => s.id === state.selectedServerId)?.engine === 'aether' && state.settings.warpPsiphon === 'firefox' ? (localStorage.getItem('bridge.mockFirefox') === 'all' ? 'all' : 'start') : undefined,

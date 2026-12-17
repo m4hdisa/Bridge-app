@@ -12,6 +12,7 @@ import { byPublicScore, publicScore } from '../shared/publicscore'
 import { installPerAppDriver, perAppDriverReady, removeOldProxiFyre, restoreDns } from './perapp'
 import { Store } from './store'
 import { fetchSubscription, SubscriptionAnswer, type SubscriptionResult } from './subscription'
+import { forgetLan } from './lan'
 import { clearSystemProxy, flushDns, isAdmin, listProcesses, relaunchAsAdmin, stopLeftoverEngines } from './system'
 import { checkForUpdate, downloadInstaller, runInstaller } from './updater'
 import { isWarp, isWarpConfig, newWarpConfig, newWarpServer } from './warp'
@@ -1077,11 +1078,13 @@ handle('updateSettings', async (patch: Partial<Settings>) => {
   const connectionPart = ({ autoPing: _p, autoServer: _a, showInDiscord: _d, language: _l, buttonStyle: _b, ...rest }: Settings) => JSON.stringify(rest)
   const before = connectionPart(store.state.settings)
   const pingWasOn = store.state.settings.autoPing
+  const lanWasOn = store.state.settings.lanShare
   store.update((s) => Object.assign(s.settings, patch))
   pushState()
   discord.setEnabled(store.state.settings.showInDiscord)
   updateTray()
   if (!pingWasOn) autoPing('turned on')
+  if (lanWasOn && !store.state.settings.lanShare) void forgetLan()
   if (connectionPart(store.state.settings) !== before) await reconnectIfRunning()
 })
 

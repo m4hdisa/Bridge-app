@@ -6,6 +6,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path'
 import { buildConfig, buildHelperConfig, NORMAL_MODE, TCP_ONLY_MODE, buildTestConfig, processPathRegex, serverTag, SPEED_TEST_PORTS, withServerIp, SITES_INBOUND, writeAppRuleSets, writeSiteRuleSet, type ClashApi } from './config'
 import { siteDomains } from '../shared/sites'
+import { allowLan, lanAddresses, portIsFree } from './lan'
+import { lanPort } from '../shared/lan'
 import { appSlots, dnsPortOwners, freeDnsAddress, perAppDriverReady, perAppRouteProblem, pointDnsHere, restoreDns, startPerApp, startWatchdog, type PerAppOptions, type PerAppRun } from './perapp'
 import { connect, isIP } from 'node:net'
 import { networkInterfaces } from 'node:os'
@@ -35,6 +37,8 @@ export interface CorePaths {
   dataDir: string
   /** Set to false to never touch the Windows proxy setting (used by tests). Default true. */
   manageSystemProxy?: boolean
+  /** Where the proxy for other devices listens instead of on every address; tests use 127.0.0.1. */
+  lanListen?: string
   /** xray.exe, for servers only Xray can run. */
   xray?: string
   /** psiphon-tunnel-core.exe, which Aether runs inside WARP for an exit outside Iran. */
@@ -3299,8 +3303,13 @@ export class Core extends EventEmitter {
         const owners = await dnsPortOwners().catch(() => '')
         this.log(`Port 53 is in use by another program${owners ? ` (${owners})` : ''}, so apps on the VPN keep your normal DNS; blocked sites (such as Discord) may not open in them. Close that program or turn off its DNS, then reconnect.`, 'warn')
       } else if (dnsAddress && dnsAddress !== '127.0.0.1') this.log(`127.0.0.1:53 is taken, so Bridge answers Windows' DNS on ${dnsAddress}`)
+      const lanListen = settings.lanShare ? (this.paths.lanListen ?? '0.0.0.0') : undefined
+      // Taken by another program, it would keep sing-box, and so the whole connection, from starting.
+      const lanFree = !!lanListen && (await portIsFree(lanPort(settings), lanListen))
+      if (lanListen && !lanFree) this.log(`Sharing with other devices is off for now: port ${lanPort(settings)} is in use by another program. Choose another port under Settings, Local proxy.`, 'warn')
       const configWith = (others: ServerProfile[]) =>
         buildConfig({
+          lanListen: lanFree ? lanListen : undefined,
           noIpv6,
           server: pinned,
           settings,
@@ -3393,6 +3402,12 @@ export class Core extends EventEmitter {
         await setSystemProxy(settings.mixedPort)
         this.proxyPort = settings.mixedPort
       }
+      const lan = lanFree ? { addresses: lanAddresses(net.otherTunnels), port: lanPort(settings) } : undefined
+      if (lan) {
+        this.log(`Sharing with other devices on this network: ${lan.addresses.length ? lan.addresses.map((a) => `${a}:${lan.port}`).join(', ') : `port ${lan.port}, but this computer has no address on a local network now`} (HTTP and SOCKS5${settings.lanPassword ? ', with a password' : ''})`)
+        // Not awaited: it takes a moment and only other devices wait for it.
+        if (this.paths.manageSystemProxy !== false) void allowLan(this.paths.singBox).then((ok) => ok || this.log('Windows Firewall may stop other devices: allow sing-box if Windows asks, or restart Bridge as administrator', 'warn'))
+      }
       // Cancelled during the last steps: don't report it connected.
       this.checkCancelled(gen)
       this.resetStats()
@@ -3407,6 +3422,7 @@ export class Core extends EventEmitter {
         startedAt: Date.now(),
         otherTunnels: net.otherTunnels.length ? net.otherTunnels : undefined,
         proxyPort: settings.mixedPort,
+        lan,
         warp: usesWarp || undefined,
         warpFirefox: usesWarp ? this.wonWarp?.firefox : undefined,
         firefoxPsiphon: usesFirefox ? this.foxPsiphon : undefined,

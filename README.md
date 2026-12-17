@@ -186,6 +186,7 @@ It runs through the core of [Arman VPN](https://github.com/armanlife/arman-vpn-c
   - **Full VPN**: the whole system goes through the VPN.
   - **System Proxy**: sets the Windows proxy.
   - **Proxy only**: a local SOCKS5/HTTP proxy on `127.0.0.1:2080`, with no system changes.
+- **Share with other devices (LAN):** turn on *Share over LAN* under Settings, and phones, TVs and computers on the same modem or cable use this computer's VPN in every mode. Set their proxy to the address Bridge shows (HTTP or SOCKS5, port 2081). Only your own network gets in, a password is optional, and the other devices can't reach this computer or your modem through it. Devices and apps without a proxy setting stay on their normal internet.
 - **Switching servers without reconnecting:** servers that answered their last test are kept ready, so picking another one while connected moves the VPN at once.
 - **Auto server:** pings every server in the background. **Auto (best ping)** connects to the fastest one and moves to another if it stops responding.
 - **Iranian sites go direct** (`.ir` and the Iran geoip/geosite lists).

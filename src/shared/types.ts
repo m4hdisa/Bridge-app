@@ -335,6 +335,10 @@ export interface Settings {
   bypassIran: boolean
   /** Local HTTP+SOCKS port used in system-proxy mode. */
   mixedPort: number
+  /** Share the VPN with other devices on the local network, through a proxy they can reach (see shared/lan.ts). */
+  lanShare: boolean
+  /** The password they need, with the name LAN_USER; '' asks for none. */
+  lanPassword: string
   /** URL used for real latency tests. */
   testUrl: string
   /**
@@ -447,6 +451,8 @@ export interface CoreStatus {
   otherTunnels?: string[]
   /** Local SOCKS5/HTTP proxy port while running. */
   proxyPort?: number
+  /** Shared with the local network: this computer's addresses there and the port. */
+  lan?: { addresses: string[]; port: number }
   /** Where traffic leaves the VPN, looked up through the VPN shortly after connecting. */
   exit?: ExitLocation
   /** Connected through Free WARP (or one of its saved configs). */

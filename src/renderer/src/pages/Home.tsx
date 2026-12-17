@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
-import { AppWindow, ArrowRight, ArrowDown, ArrowUp, Copy, Globe, MonitorCog, Plug, Plus, Power, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, Split, TriangleAlert, Wifi, X, Zap } from 'lucide-react'
+import { AppWindow, ArrowRight, ArrowDown, ArrowUp, Copy, Globe, MonitorCog, MonitorSmartphone, Plug, Plus, Power, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, Split, TriangleAlert, Wifi, X, Zap } from 'lucide-react'
 import { AUTO_SERVER, HEALTH_INTERVAL_MS, usesTun, warpFullSpeedRegion, type AppRule, type AppState, type ConnectionMode, type CoreStatus, type HealthCheck, type ServerProfile, type TrafficStats, type WarpFirefox } from '../../../shared/types'
 import { api, connectionSummary, type PageProps } from '../App'
 import { ago, bytes, duration, speed } from '../format'
@@ -219,6 +219,7 @@ export function Home({ state, status, stats, run, go }: PageProps) {
             <div className="bg-card/60 grid min-w-0 grid-cols-1 auto-rows-fr divide-y rounded-xl border shadow-[inset_0_1px_0_oklch(1_0_0/4%)] @max-[639px]:order-2">
               {state.settings.mode === 'per-app' && <VpnAppsRow rules={state.appRules} onAdd={() => go('apps')} />}
               <ProxyRow address={proxyAddress} run={run} />
+              {running && status.lan?.addresses[0] && <ProxyRow lan address={`${status.lan.addresses[0]}:${status.lan.port}`} run={run} />}
             </div>
           </div>
         </section>
@@ -517,14 +518,15 @@ function ControlSection({ label, action, children }: { label: string; action?: R
 }
 
 /** Where apps that take a proxy can be pointed. */
-function ProxyRow({ address, run }: { address: string; run: PageProps['run'] }) {
+/** `lan`: the one other devices use. */
+function ProxyRow({ address, lan, run }: { address: string; lan?: boolean; run: PageProps['run'] }) {
   return (
     <div className="flex min-h-15 items-center gap-3 px-3.5">
       <span className="bg-muted text-muted-foreground grid size-8 shrink-0 place-items-center rounded-full">
-        <Plug className="size-4" />
+        {lan ? <MonitorSmartphone className="size-4" /> : <Plug className="size-4" />}
       </span>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium">{t('Local SOCKS5 / HTTP proxy')}</div>
+        <div className="truncate text-sm font-medium">{lan ? t('For other devices on your network') : t('Local SOCKS5 / HTTP proxy')}</div>
         <div dir="ltr" className="text-muted-foreground truncate font-mono text-xs rtl:text-right">
           {address}
         </div>

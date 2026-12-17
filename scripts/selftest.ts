@@ -15,6 +15,7 @@ import { answerAddresses } from '../src/main/dnsrelay'
 import { hasInternetIpv6, proxyCleanupCommand } from '../src/main/system'
 import { findPathMtu, recommendMtu } from '../src/main/mtu'
 import { adapterDialer, averageMbps } from '../src/main/speedtest'
+import { lanAddresses } from '../src/main/lan'
 import { fastestTry, fastWay, newWarpServer, speedFindTries } from '../src/main/warp'
 import { Store } from '../src/main/store'
 import { bridgeLines, newWayServer, torrc } from '../src/main/ways'
@@ -57,6 +58,8 @@ const settings: Settings = {
   language: 'en',
   bypassIran: true,
   mixedPort: 2080,
+  lanShare: false,
+  lanPassword: '',
   testUrl: 'https://www.gstatic.com/generate_204',
   strictRoute: false,
   dnsMode: 'real',
@@ -165,6 +168,16 @@ for (const mode of ['system-proxy', 'tun', 'per-app', 'proxy-only'] as Connectio
 }
 check('Other VPN apps bound to another adapter', buildConfig({ server: profiles[0], settings: { ...settings, mode: 'per-app' }, appRules: [{ id: 'd', name: 'Discord.exe', path: 'C:\\Users\\me\\AppData\\Local\\Discord\\app-1.0\\Discord.exe', action: 'other', enabled: true }], clashApi: { port: 19090, secret: 'x' }, appRulesDir: join(dir, 'app-rules'), otherInterface: 'Ezconnect Virtual Adapter', defaultInterface: 'Wi-Fi' }))
 check('VPN-only probe port (per-app)', buildConfig({ server: profiles[0], settings: { ...settings, mode: 'per-app' }, appRules: [], clashApi: { port: 19090, secret: 'x' }, appRulesDir: join(dir, 'app-rules'), probePort: 19095 }))
+for (const mode of ['tun', 'per-app', 'proxy-only'] as const) {
+  const shared = buildConfig({ server: profiles[0], settings: { ...settings, mode, lanShare: true, lanPassword: 'abc' }, appRules: [], clashApi: { port: 19090, secret: 'x' }, rulesDir, appRulesDir: join(dir, 'app-rules'), lanListen: '0.0.0.0' })
+  check(`shared over LAN (${mode})`, shared)
+}
+{
+  const v4 = (address: string, internal = false) => ({ address, family: 'IPv4' as const, internal, netmask: '255.255.255.0', mac: '00:00:00:00:00:00', cidr: null })
+  const got = lanAddresses(['Other VPN'], { 'Ethernet 2': [v4('10.0.0.5')], 'Wi-Fi': [v4('192.168.1.20')], Bridge: [v4('172.19.0.1')], 'Other VPN': [v4('10.8.0.2')], 'vEthernet (WSL)': [v4('172.20.0.1')], Public: [v4('203.0.113.7')], Lo: [v4('127.0.0.1', true)] })
+  if (got.join() === '192.168.1.20,10.0.0.5') ok('only addresses other devices can reach are shown for sharing over LAN')
+  else fail('LAN addresses', got.join())
+}
 check('FakeIP DNS mode', buildConfig({ server: profiles[0], settings: { ...settings, dnsMode: 'fakeip' }, appRules: [], clashApi: { port: 19090, secret: 'x' }, appRulesDir: join(dir, 'app-rules') }))
 check('explicit local DNS server', buildConfig({ server: profiles[0], settings, appRules: [], clashApi: { port: 19090, secret: 'x' }, appRulesDir: join(dir, 'app-rules'), localDns: { type: 'https', server: '1.1.1.1' }, defaultInterface: 'Wi-Fi', bypassProcesses: ['C:\\Program Files\\Bridge\\resources\\xray\\xray.exe'] }))
 check('latency test config', buildTestConfig(profiles, { port: 19091, secret: 'x' }))

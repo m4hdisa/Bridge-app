@@ -10,6 +10,8 @@ export const DEFAULT_SETTINGS: Settings = {
   mode: 'per-app',
   bypassIran: true,
   mixedPort: 2080,
+  lanShare: false,
+  lanPassword: '',
   testUrl: 'https://www.gstatic.com/generate_204',
   strictRoute: true,
   dnsMode: 'fakeip',
