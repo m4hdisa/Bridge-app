@@ -211,19 +211,36 @@
 }
 
 /* Traffic moving along a tunnel in the path picture (components/Ways.tsx), away from this computer. */
+/* Moved with transform, not by its position, so the page isn't laid out again on every frame. */
 @keyframes path-flow {
   from {
-    inset-inline-start: -50%;
+    transform: translateX(-100%);
   }
   to {
-    inset-inline-start: 100%;
+    transform: translateX(200%);
+  }
+}
+@keyframes path-flow-rtl {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(-200%);
   }
 }
 @utility animate-path-flow {
-  inset-inline-start: -50%;
+  inset-inline-start: 0;
+  transform: translateX(-100%);
   animation: path-flow 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite backwards;
+  [dir='rtl'] & {
+    transform: translateX(100%);
+    animation-name: path-flow-rtl;
+  }
   @media (prefers-reduced-motion: reduce) {
     animation: none;
-    inset-inline-start: 40%;
+    transform: translateX(80%);
+    [dir='rtl'] & {
+      transform: translateX(-80%);
+    }
   }
 }

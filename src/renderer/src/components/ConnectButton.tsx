@@ -125,7 +125,8 @@ function ClassicButton({ state, label, disabled, onClick }: { state: ConnectStat
           />
           <span
             className={cn(
-              'absolute -inset-[35%] animate-spin blur-2xl transition-opacity duration-700 [animation-duration:14s]',
+              // Still, not spinning: a large blurred layer turning kept the GPU busy all the time Bridge was connected.
+              'absolute -inset-[35%] rotate-[25deg] blur-2xl transition-opacity duration-700',
               'bg-[conic-gradient(from_0deg,transparent_0deg,oklch(0.8_0.14_235/0.5)_70deg,transparent_150deg,transparent_210deg,oklch(0.45_0.24_285/0.55)_280deg,transparent_360deg)]',
               on ? 'opacity-100' : 'opacity-0'
             )}

@@ -99,17 +99,17 @@ export interface PathStop {
 /**
  * One stretch of the way. Grey before connecting, outside any tunnel dotted; while connecting a blue light
  * runs along it, away from this computer; connected, the whole way is Bridge's blue, the last stretch too,
- * with a soft light still running. Each stretch's light starts a little after the one before, so it seems
- * to travel the whole way.
+ * and still (a light running for hours kept the window drawing all the time). Each stretch's light starts a
+ * little after the one before, so it seems to travel the whole way.
  */
 function Leg({ depth, state, index }: { depth: number; state: PathState; index: number }) {
   const on = state === 'on'
   if (!depth && !on) return <span className={cn('absolute inset-x-1 top-1/2 -mt-px h-0.5 bg-[radial-gradient(circle,currentColor_1px,transparent_1.2px)] bg-[length:7px_2px] bg-repeat-x', state === 'connecting' ? 'text-brand/50' : 'text-muted-foreground/50')} />
   return (
     <span className={cn('absolute inset-x-1 top-1/2 h-0.5 -translate-y-1/2 overflow-hidden rounded-full transition-colors duration-500', on ? 'bg-brand' : state === 'connecting' ? 'bg-brand/25' : 'bg-muted-foreground/25')}>
-      {state !== 'idle' && (
+      {state === 'connecting' && (
         <span
-          className={cn('animate-path-flow absolute inset-y-0 w-1/2', on ? 'bg-[linear-gradient(90deg,transparent,rgb(255_255_255/0.7),transparent)]' : 'bg-[linear-gradient(90deg,transparent,var(--brand),transparent)]')}
+          className="animate-path-flow absolute inset-y-0 w-1/2 bg-[linear-gradient(90deg,transparent,var(--brand),transparent)]"
           style={{ animationDelay: `${index * 0.45}s` }}
         />
       )}

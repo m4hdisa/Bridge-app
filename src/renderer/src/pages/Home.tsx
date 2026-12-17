@@ -95,11 +95,8 @@ const TOP_APPS = 5
 
 export function Home({ state, status, stats, run, go }: PageProps) {
   const [admin, setAdmin] = useState(true)
-  const [, tick] = useState(0)
   useEffect(() => {
     void api.isAdmin().then(setAdmin)
-    const timer = setInterval(() => tick((n) => n + 1), 1000)
-    return () => clearInterval(timer)
   }, [])
 
   const running = status.state === 'running'
@@ -153,12 +150,12 @@ export function Home({ state, status, stats, run, go }: PageProps) {
                   </div>
                   <div className="text-muted-foreground mt-1.5 max-w-xs text-sm text-balance">
                     {running && status.startedAt ? (
-                      <span className="tabular">{t('Connected for {time}', { time: duration(Date.now() - status.startedAt) })}</span>
+                      <span className="tabular"><Since from={status.startedAt} text="Connected for {time}" /></span>
                     ) : status.state === 'starting' ? (
                       // What connecting is doing now, and for how long: a WARP connect can take a while.
                       <span>
                         {status.progress ? progressText(status.progress) : t('Connecting')}
-                        {status.connectingAt && <span className="tabular text-muted-foreground/70"> · {Math.max(0, Math.round((Date.now() - status.connectingAt) / 1000))} s</span>}
+                        {status.connectingAt && <span className="tabular text-muted-foreground/70"> · <Since from={status.connectingAt} seconds /> s</span>}
                       </span>
                     ) : (
                       <span>{server ? t('Press the button to connect') : t('Choose a server')}</span>
@@ -695,6 +692,16 @@ function ServerPicker({
 /** How many checks the charts show (30 at one every 20 s: the last 10 minutes). */
 const HISTORY = 60
 
+/**
+ * Time since `from`, ticking every second. Only this little label redraws each second, not the whole
+ * Dashboard as before.
+ */
+function Since({ from, seconds, text }: { from: number; seconds?: boolean; text?: string }): ReactNode {
+  const now = useNow(true)
+  if (seconds) return Math.max(0, Math.round((now - from) / 1000))
+  return text ? t(text, { time: duration(now - from) }) : duration(now - from)
+}
+
 /** Re-renders every `ms` while `on`, for clocks and "3 s ago" labels. */
 function useNow(on: boolean, ms = 1000): number {
   const [now, setNow] = useState(Date.now())
@@ -783,7 +790,7 @@ function HealthCard({ status, run }: { status: CoreStatus; run: PageProps['run']
                 className="text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-2 text-xs transition-colors disabled:cursor-default disabled:hover:text-muted-foreground"
               >
                 <span className="relative flex size-2" aria-hidden>
-                  {live && <span className="bg-success absolute inline-flex size-full animate-ping rounded-full opacity-60" />}
+                  {live && <span className="bg-success/40 absolute -inset-0.5 inline-flex rounded-full" />}
                   <span className={cn('relative inline-flex size-2 rounded-full', live ? 'bg-success' : running ? 'bg-brand' : 'bg-border')} />
                 </span>
                 <span>{!running ? t('Paused') : live ? t('Live') : t('Checking…')}</span>
