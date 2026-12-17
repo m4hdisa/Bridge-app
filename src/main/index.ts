@@ -10,7 +10,7 @@ import { choosePublicCandidates, fetchPublicLinks, PUBLIC_KEEP, publicKey } from
 import { installPerAppDriver, perAppDriverReady, removeOldProxiFyre, restoreDns } from './perapp'
 import { Store } from './store'
 import { fetchSubscription, SubscriptionAnswer, type SubscriptionResult } from './subscription'
-import { hasTray } from './linux'
+import { hasTray, linuxNoCoreDumps } from './linux'
 import { pickedProgram } from './linuxapps'
 import { systemProxySupported } from './linuxproxy'
 import { exeName, fileName, LINUX } from './platform'
@@ -25,6 +25,7 @@ import { normalizeSite } from '../shared/sites'
 import { AUTO_SERVER, PSIPHON_REGIONS, usesTun } from '../shared/types'
 import type { AppRule, AppState, CoreStatus, Engine, ImportResult, LogLine, PlacesKind, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, Subscription, UpdateStatus, WarpOptions } from '../shared/types'
 
+if (LINUX) linuxNoCoreDumps()
 const firstInstance = app.requestSingleInstanceLock()
 if (!firstInstance) app.quit()
 

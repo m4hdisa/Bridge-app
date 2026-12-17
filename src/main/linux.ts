@@ -95,6 +95,15 @@ export async function linuxFlushDns(): Promise<void> {
   await exec('resolvectl', ['--no-ask-password', 'flush-caches'], { timeout: 3000 }).catch(() => undefined)
 }
 
+/**
+ * No memory dump when Bridge crashes, which Electron does when the screen goes away under it (the
+ * user signs out). The system would write several GB, with the servers' keys in them, and keep the
+ * VPN on with nothing to turn it off until that is done.
+ */
+export function linuxNoCoreDumps(): void {
+  execFile('prlimit', ['--pid', String(process.pid), '--core=0:0'], () => undefined)
+}
+
 /** Whether this desktop shows tray icons. GNOME doesn't without an extension (Ubuntu comes with it). */
 export async function hasTray(): Promise<boolean> {
   const ask = ['--session', '--print-reply', '--dest=org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus.NameHasOwner', 'string:org.kde.StatusNotifierWatcher']

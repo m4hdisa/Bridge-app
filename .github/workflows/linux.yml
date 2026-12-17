@@ -50,27 +50,23 @@ jobs:
         env:
           EXPECT_REFUSAL: '1'
         run: dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24' npx tsx scripts/linuxtest.ts "$(ls "$PWD"/dist/Bridge-*-linux-x86_64.AppImage)" shots/appimage --ways
+      # Signing out takes the screen from a running app. Electron then crashes, which must not leave it
+      # running or fill the disk with its memory.
       - name: When the screen goes away
         if: '!cancelled()'
         run: |
-          set +e
-          df -h / | tail -1; cat /proc/sys/kernel/core_pattern; ulimit -c
-          for how in screen; do
-            echo "== $how"
-            Xvfb :77 -screen 0 1280x800x24 >/dev/null 2>&1 & x=$!
-            sleep 2
-            export XDG_CONFIG_HOME=$(mktemp -d)
-            if [ $how = pipe ]; then (DISPLAY=:77 dbus-run-session -- dist/Bridge-*-linux-x86_64.AppImage 2>&1 | head -c 10 >/dev/null) & else DISPLAY=:77 dbus-run-session -- dist/Bridge-*-linux-x86_64.AppImage > /tmp/app-$how.log 2>&1 & fi
-            sleep 12
-            [ $how = screen ] && kill -9 $x
-            for i in 1 2 3 4 5 6; do sleep 5; df / | tail -1; done
-            ps -eo pid,pcpu,etime,args | grep "[b]ridge-vpn" | cut -c1-160
-            sudo find / -xdev -newermt '-60 seconds' -size +20M -not -path '/proc/*' 2>/dev/null | xargs -r -d '\n' sudo ls -lh | head -20
-            tail -c 1500 /tmp/app-$how.log 2>/dev/null
-            coredumpctl list --no-pager | tail -20; sudo ls -lhs /var/lib/systemd/coredump | head; coredumpctl info --no-pager -1 2>/dev/null | head -50 | cut -c1-200
-            pkill -x bridge-vpn; sleep 2; pkill -9 -x bridge-vpn; kill $x 2>/dev/null; sleep 2
-          done
-          true
+          Xvfb :77 -screen 0 1280x800x24 >/dev/null 2>&1 & x=$!
+          sleep 2
+          export XDG_CONFIG_HOME=$(mktemp -d)
+          DISPLAY=:77 dbus-run-session -- dist/Bridge-*-linux-x86_64.AppImage > /dev/null 2>&1 &
+          sleep 12
+          pgrep -x bridge-vpn > /dev/null
+          before=$(df --output=used / | tail -1)
+          kill -9 $x
+          sleep 10
+          echo "disk: $(( $(df --output=used / | tail -1) - before )) KB more"
+          test $(( $(df --output=used / | tail -1) - before )) -lt 100000
+          if pgrep -ax bridge-vpn; then echo "still running"; exit 1; fi
       - name: Try the deb
         if: '!cancelled()'
         run: |
