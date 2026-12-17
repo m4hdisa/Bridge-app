@@ -18,7 +18,8 @@ import type { BridgeApi, CoreStatus } from '../src/shared/types'
 const [target, shots] = process.argv.slice(2)
 const tryWays = process.argv.includes('--ways')
 const root = join(__dirname, '..')
-const DEBUG_PORT = 9333
+/** Another one for every start: a Bridge that was killed can hold its port a little longer. */
+let debugPort = 9333
 const SERVER_PORT = 18443
 const PAGE_PORT = 18080
 const PROXY_PORT = 2080
@@ -64,29 +65,32 @@ const engines = async () =>
 const singBox = async () => Number((await engines()).find((l) => /^\d+ \S*\/sing-box run/.test(l))?.split(' ')[0])
 const disk = async (when: string) => console.log(`    disk ${when}: ${(await sh('df', ['-h', '--output=used,avail', '/'])).split('\n')[1]?.trim()}`)
 
+const started: App[] = []
+
 class App {
   private socket!: WebSocket
   private next = 1
   private waiting = new Map<number, (r: { result?: any; error?: { message: string } }) => void>()
   readonly process: ChildProcess
+  private readonly port = debugPort++
   ended = false
   private said = ''
 
   constructor(env: NodeJS.ProcessEnv = {}) {
-    this.process = spawn(target, [`--remote-debugging-port=${DEBUG_PORT}`], { env: { ...process.env, XDG_CONFIG_HOME: config, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
+    this.process = spawn(target, [`--remote-debugging-port=${this.port}`], { env: { ...process.env, XDG_CONFIG_HOME: config, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
     for (const s of [this.process.stdout!, this.process.stderr!]) s.on('data', (d) => (this.said = (this.said + d).slice(-4000)))
     this.process.on('exit', () => (this.ended = true))
+    started.push(this)
   }
 
   async open(): Promise<void> {
     let page: { webSocketDebuggerUrl: string } | undefined
     const found = await until(async () => {
-      const list = (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`).then((r) => r.json(), () => [])) as { type: string; webSocketDebuggerUrl: string }[]
+      const list = (await fetch(`http://127.0.0.1:${this.port}/json`).then((r) => r.json(), () => [])) as { type: string; webSocketDebuggerUrl: string }[]
       return !!(page = list.find((t) => t.type === 'page'))
     }, 60_000)
     if (!found) {
       console.log(this.said, this.ended ? '(ended)' : '(still running)')
-      console.log(await sh('sh', ['-c', 'df -h; ps -ww -eo pid,etime,stat,args | grep -i bridge | cut -c1-200; sudo du -xh --max-depth=4 / 2>/dev/null | sort -h | tail -25; sudo lsof +L1 2>/dev/null | sort -k7 -n | tail -8'], 120_000))
       throw new Error('The window did not open')
     }
     this.socket = new WebSocket(page!.webSocketDebuggerUrl)
@@ -240,6 +244,7 @@ async function systemProxy(): Promise<void> {
     const app = new App(env)
     await app.open()
     const before = await read()
+    check(!(await engines()).length, 'nothing an earlier Bridge started is left', (await engines()).join(' '))
     check((await app.api('systemProxySupported')) === true, 'it is offered')
     await app.api('updateSettings', { mode: 'system-proxy' })
     if (await connected(app, 'connects')) {
@@ -367,7 +372,9 @@ async function main() {
   process.exit(failed ? 1 : 0)
 }
 
-main().catch((e) => {
+main().catch(async (e) => {
   console.error(e)
+  for (const a of started) if (!a.ended) a.process.kill()
+  await wait(3000)
   process.exit(1)
 })
