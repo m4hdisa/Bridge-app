@@ -16,7 +16,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from '@/components/ui/select'
 
 /** A choice under a picture: a soft button, as wide as its neighbours. */
-const quiet = 'h-9 w-full min-w-0 gap-1.5 rounded-lg border-transparent bg-muted/60 ps-3 pe-2.5 font-medium shadow-none hover:bg-muted @max-[34rem]:gap-0.5 @max-[34rem]:ps-2 @max-[34rem]:pe-1 @max-[34rem]:text-xs'
+export const quiet = 'h-9 w-full min-w-0 gap-1.5 rounded-lg border-transparent bg-muted/60 ps-3 pe-2.5 font-medium shadow-none hover:bg-muted @max-[34rem]:gap-0.5 @max-[34rem]:ps-2 @max-[34rem]:pe-1 @max-[34rem]:text-xs'
 
 /** Where the relay leaves from: small, beside the word "Relay". */
 const small = 'h-6 w-auto min-w-0 max-w-32 gap-0.5 rounded-md border-transparent bg-muted/50 ps-2 pe-1.5 text-xs font-normal shadow-none hover:bg-muted @max-[34rem]:ps-1.5 @max-[34rem]:pe-1'

@@ -16,8 +16,8 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSepa
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { AdvancedPath, leaveAdvanced } from '@/components/Advanced'
-import { COLOR, HopsLabel, IconTile, PathDiagram, WayIcon } from '@/components/Ways'
+import { AdvancedPath, leaveAdvanced, quiet } from '@/components/Advanced'
+import { COLOR, hasPlaces, HopPlace, HopsLabel, IconTile, PathDiagram, PlaceSelect, warpPlaces, WayIcon } from '@/components/Ways'
 import { FREE_KINDS, WAY_NAMES, type FreeKind, type Hop } from '../../../shared/ways'
 
 const MODES: {
@@ -310,6 +310,40 @@ function ExitCard({ status, viaWarp, warpCode, down, up }: { status: CoreStatus;
 }
 
 /**
+ * Where the server in use leaves from, as a choice right in the drawing, without professional mode: a
+ * free way's location, Firefox VPN's country, Free WARP's. Undefined for servers that leave from one place,
+ * and while Bridge picks the server itself.
+ */
+function exitChoice(state: AppState, status: CoreStatus, run: PageProps['run']): ReactNode {
+  const { servers, settings } = state
+  if (settings.autoServer) return undefined
+  const s = servers.find((x) => x.id === state.selectedServerId)
+  if (!s) return undefined
+  // Connected: where it really leaves, whatever was asked for.
+  const exit = status.state === 'running' && status.serverId === s.id ? status.exit?.countryCode : undefined
+  const shown = exit ? countryName(exit) : undefined
+  if (s.way) {
+    const { hops, relay } = s.way
+    const last = hops[hops.length - 1]
+    if (!hasPlaces(last.kind)) return undefined
+    const moved = (location: string): Hop[] => [...hops.slice(0, -1), { ...last, location: location || undefined }]
+    const apply = (location: string) =>
+      s.protocol !== 'chain' && hops.length === 1 && (FREE_KINDS as readonly string[]).includes(last.kind)
+        ? api.useFreeWay(last.kind as FreeKind, location || undefined, relay)
+        : hops.length > 1
+          ? api.useAdvanced(moved(location))
+          : api.useAdvanced(moved(location), relay)
+    return <HopPlace key={last.kind} className={quiet} shown={shown} hop={last} onChange={(location) => void run(() => apply(location))} />
+  }
+  if (s.firefox) return <HopPlace key="firefox" className={quiet} shown={shown} hop={{ kind: 'firefox', location: s.firefox.location }} onChange={(location) => void run(() => api.setFirefoxLocation(location))} />
+  if (s.engine === 'aether') {
+    const value = settings.warpPsiphon ?? ''
+    return <PlaceSelect className={quiet} plain shown={shown} groups={warpPlaces(servers.some((x) => x.firefox), value)} value={value} onChange={(v) => void run(() => api.updateSettings({ warpPsiphon: v }))} />
+  }
+  return undefined
+}
+
+/**
  * The way the connection takes, drawn across the page. While connecting that is the way being tried, which
  * changes as Bridge moves from relay to relay. In professional mode each part of it can be changed right
  * here; choosing one makes the advanced connection the server in use.
@@ -345,6 +379,7 @@ function ConnectionPanel({ state, status, run }: { state: AppState; status: Core
           state={on ? 'on' : status.state === 'starting' ? 'connecting' : 'idle'}
           exit={on ? status.exit?.countryCode : undefined}
           ping={on ? status.health?.server : undefined}
+          place={exitChoice(state, status, run)}
           direct={
             (perApp || settings.bypassIran) && (
               <>

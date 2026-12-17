@@ -2,12 +2,12 @@
 // takes, and the rows of the Servers page. The full test is in WayTest.tsx, the advanced connection in Advanced.tsx.
 import { useEffect, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, Globe, LoaderCircle, Monitor, Server } from 'lucide-react'
-import { PSIPHON_REGIONS, type HealthCheck, type ServerProfile, type TorBridges, type WayPlace } from '../../../shared/types'
+import { PSIPHON_REGIONS, WARP_FIREFOX, WARP_FULL_SPEED, WARP_FULL_SPEED_REGIONS, type HealthCheck, type ServerProfile, type TorBridges, type WayPlace } from '../../../shared/types'
 import { WAY_NAMES, type FreeKind, type Hop, type WayKind, type WayTest, type WayTry } from '../../../shared/ways'
 import { api, type PageProps } from '../App'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
-import { CloudflareMark, countryName, FASTEST, FirefoxMark, PsiphonMark, RoundFlag, TorMark, VeepnMark } from '@/components/common'
+import { CloudflareMark, countryName, FASTEST, FirefoxMark, FOX, PsiphonMark, RoundFlag, TorMark, VeepnMark } from '@/components/common'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/input'
@@ -180,8 +180,26 @@ export function ExitNote({ ping }: { ping?: HealthCheck }) {
   )
 }
 
-/** The way through these tunnels, outer first, only to look at. */
-export function PathDiagram({ hops, servers, state = 'idle', exit, ping, direct, className }: { hops: Hop[]; servers?: ServerProfile[]; state?: PathState; exit?: string; /** While connected: the last check through the VPN. */ ping?: HealthCheck; direct?: ReactNode; className?: string }) {
+/**
+ * Free WARP's places (Settings.warpPsiphon): the ones that pick for you on top, the countries under them.
+ * Fastest and Iran are WARP alone; the other countries start it through Psiphon. Firefox VPN only for
+ * someone signed in to it, or while it is the one chosen.
+ */
+export function warpPlaces(firefox: boolean, psiphon: string): Place[][] {
+  return [
+    [
+      { value: '', code: FASTEST, name: t('Fastest'), note: t('Whatever works now') },
+      ...(firefox || psiphon === WARP_FIREFOX ? [{ value: WARP_FIREFOX, code: FOX, name: t('Firefox VPN'), note: t('WARP through Firefox VPN') }] : [])
+    ],
+    [
+      { value: 'IR', code: 'IR', name: countryName('IR'), note: t('WARP only') },
+      ...WARP_FULL_SPEED_REGIONS.map((code) => ({ value: WARP_FULL_SPEED + code, code, name: countryName(code), note: t('full speed, HTTP/3') }))
+    ]
+  ]
+}
+
+/** The way through these tunnels, outer first, to look at; `place`, where it leaves from, may be a choice. */
+export function PathDiagram({ hops, servers, state = 'idle', exit, ping, direct, place, className }: { hops: Hop[]; servers?: ServerProfile[]; state?: PathState; exit?: string; /** While connected: the last check through the VPN. */ ping?: HealthCheck; direct?: ReactNode; /** Instead of the exit's name: a choice of where to leave from. */ place?: ReactNode; className?: string }) {
   const stops: PathStop[] = [
     { icon: <Monitor className="size-5" />, name: t('You'), note: t('This computer') },
     ...hops.map((h, i) => ({
@@ -191,7 +209,7 @@ export function PathDiagram({ hops, servers, state = 'idle', exit, ping, direct,
       depth: hops.length - i,
       tunnel: true
     })),
-    { icon: exit ? <RoundFlag code={exit} className="size-5" /> : <Globe className="size-5" />, name: exit ? countryName(exit) : t('Sites'), note: <ExitNote ping={ping} /> }
+    { icon: exit ? <RoundFlag code={exit} className="size-5" /> : <Globe className="size-5" />, name: place ?? (exit ? countryName(exit) : t('Sites')), note: <ExitNote ping={ping} /> }
   ]
   return <Path stops={stops} state={state} direct={direct ? { on: true, label: <span className={directLabel}>{direct}</span> } : undefined} className={className} />
 }

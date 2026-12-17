@@ -1,16 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { Check, ChevronDown, ChevronRight, ClipboardPaste, Copy, Ellipsis, FileText, KeyRound, Link2, LoaderCircle, Plus, RefreshCw, Repeat, Share2, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
-import { PSIPHON_REGIONS, WARP_FIREFOX, WARP_FULL_SPEED, WARP_FULL_SPEED_REGIONS, WARP_METHODS, warpFullSpeedRegion, type AppState, type FirefoxAccount, type FirefoxInfo, type FirefoxSignIn, type ImportResult, type ServerProfile, type Subscription } from '../../../shared/types'
+import { PSIPHON_REGIONS, WARP_FIREFOX, WARP_FULL_SPEED_REGIONS, WARP_METHODS, warpFullSpeedRegion, type AppState, type FirefoxAccount, type FirefoxInfo, type FirefoxSignIn, type ImportResult, type ServerProfile, type Subscription } from '../../../shared/types'
 import { api, type PageProps } from '../App'
 import { ago, bytes } from '../format'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
 import { FREE_KINDS } from '../../../shared/ways'
-import { CloudflareMark, countryName, FASTEST, Flag, FOX, LatencyPill, PageHeader, RoundFlag, warpLocation, warpUsesPsiphon, FirefoxMark } from '@/components/common'
+import { CloudflareMark, countryName, FASTEST, Flag, LatencyPill, PageHeader, RoundFlag, warpLocation, warpUsesPsiphon, FirefoxMark } from '@/components/common'
 import { AdvancedCard } from '@/components/Advanced'
 import { FoldButton, foldedCard, foldedHeader, foldTitle, useFolded } from '@/components/Fold'
-import { COLOR, FreeRow, PlaceGrid, useTested, WayIcon, WayRow, type OpenWay, type Place } from '@/components/Ways'
+import { COLOR, FreeRow, PlaceGrid, useTested, warpPlaces, WayIcon, WayRow, type OpenWay, type Place } from '@/components/Ways'
 import type { WayTry } from '../../../shared/ways'
 import { FullTestCard } from '@/components/WayTest'
 import { Badge } from '@/components/ui/badge'
@@ -625,16 +625,7 @@ function WarpRow({
       if (!inUse) await use()
     })
   // The ones that pick for you on top, the countries under them.
-  const groups: Place[][] = [
-    [
-      { value: '', code: FASTEST, name: t('Fastest'), note: t('Whatever works now') },
-      ...(firefox || psiphon === WARP_FIREFOX ? [{ value: WARP_FIREFOX, code: FOX, name: t('Firefox VPN'), note: t('WARP through Firefox VPN') }] : [])
-    ],
-    [
-      { value: 'IR', code: 'IR', name: countryName('IR'), note: t('WARP only') },
-      ...WARP_FULL_SPEED_REGIONS.map((code) => ({ value: WARP_FULL_SPEED + code, code, name: countryName(code), note: t('full speed, HTTP/3') }))
-    ]
-  ]
+  const groups = warpPlaces(firefox, psiphon)
   const hint = psiphon === WARP_FIREFOX
     ? `${t("WARP's connection starts inside Firefox VPN, where filtering can't see it, and then runs on your own internet at full speed. Where UDP is blocked, all of it goes through Firefox VPN: slower, and it uses your Mozilla account's monthly data. Needs a signed-in Mozilla account.")} ${t("If it doesn't get through on your network at the time, Bridge connects with Fastest instead.")}`
     : warpFullSpeedRegion(psiphon)
