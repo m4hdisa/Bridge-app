@@ -1181,7 +1181,7 @@ async function closeToTray(): Promise<void> {
 
 function showWindow(): void {
   if (!win) return createWindow()
-  if (win.isMinimized()) win.restore()
+  if (LINUX && win.isMinimized()) win.restore()
   win.show()
   win.focus()
 }

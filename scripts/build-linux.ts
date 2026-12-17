@@ -1,5 +1,5 @@
 // Builds Bridge for Linux, on Linux: the deb with electron-builder, then an AppImage from the same
-// files. Run "npm run fetch-core" first. Usage: npm run dist:linux
+// files. Run "npm run fetch-core" first; it needs desktop-file-utils. Usage: npm run dist:linux
 //
 // The AppImage is put together here because electron-builder's own needs libfuse2, which Ubuntu
 // has not installed since 22.04. The runtime used here carries what it needs.
@@ -15,19 +15,19 @@ const extra = join(dist, 'linux')
 const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string }
 const NAME = 'bridge-vpn'
 
-const TOOL = { url: 'https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage', sha256: '' }
-const RUNTIME = { url: 'https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64', sha256: '' }
+// Pinned as first used. The runtime goes into what people run; its project replaces it in place, so a mismatch means: look at the new one, then change this.
+const TOOL = { url: 'https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage', sha256: '46fdd785094c7f6e545b61afcfb0f3d98d8eab243f644b4b17698c01d06083d1' }
+const RUNTIME = { url: 'https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64', sha256: '617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46' }
 
 const run = (cmd: string, args: string[], env: NodeJS.ProcessEnv = {}) => execFileSync(cmd, args, { cwd: root, stdio: 'inherit', env: { ...process.env, ...env } })
 const sha256 = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex')
 
-async function download({ url, sha256: want }: { url: string; sha256: string }, file: string): Promise<void> {
+async function download({ url, sha256: want }: typeof TOOL, file: string): Promise<void> {
   const res = await fetch(url)
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`)
   writeFileSync(file, Buffer.from(await res.arrayBuffer()))
   const got = sha256(file)
-  console.log(`${url}: sha256 ${got}`)
-  if (want && got !== want) throw new Error(`${url}: checksum mismatch, expected ${want}`)
+  if (got !== want) throw new Error(`${url}: checksum mismatch, got ${got}, expected ${want}`)
 }
 
 /** Chromium's sandbox needs user namespaces, which an AppImage can't get where the system limits them to known programs (Ubuntu 24.04). */
