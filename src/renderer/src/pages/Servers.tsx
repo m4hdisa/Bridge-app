@@ -297,7 +297,7 @@ function PublicDialog({ open, onOpenChange, run }: { open: boolean; onOpenChange
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t('Use free public configs?')}</DialogTitle>
-          <DialogDescription>{t('Bridge downloads public lists from GitHub, tests about 400 configs on your network and keeps the {n} best: fast, steady, and able to open blocked sites. This takes up to 4 minutes and uses up to 100 MB.', { n: 12 })}</DialogDescription>
+          <DialogDescription>{t('Bridge downloads public lists from GitHub, tests about 400 configs on your network and keeps the {n} best: fast, steady, and able to open blocked sites. This takes up to 5 minutes and uses up to 125 MB.', { n: 12 })}</DialogDescription>
         </DialogHeader>
         <Alert>
           <TriangleAlert />
@@ -809,6 +809,7 @@ function ServerRow({ server: s, selected, pinging, run }: { server: ServerProfil
               <TooltipTrigger asChild>
                 <span dir="ltr" className="text-muted-foreground tabular text-xs whitespace-nowrap">
                   ↓ {s.publicConfig.downMbps}
+                  {s.publicConfig.upMbps !== undefined && ` ↑ ${s.publicConfig.upMbps}`}
                 </span>
               </TooltipTrigger>
               <TooltipContent>

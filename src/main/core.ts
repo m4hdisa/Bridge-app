@@ -12,14 +12,14 @@ import { networkInterfaces } from 'node:os'
 import { DnsRelay } from './dnsrelay'
 import { DOH_SERVERS, pickDirectDns, ServerResolver } from './resolve'
 import { buildXrayConfig, needsRelay, xrayServer, xrayWithServerIp, type XrayOutbound } from './xray'
-import { SNI_BACKGROUND_PARALLEL, SNI_BACKGROUND_SCREEN, SNI_HOPELESS_AFTER, SNI_HOPELESS_WAIT_MS, steadyFirst, cutOften, WARP_CUTS_WINDOW_MS, WARP_FIREFOX_CONNECT_MS, WARP_FIREFOX_COUNTRY, WARP_FIREFOX_PEERS, WARP_FIREFOX_REST_MS, WARP_FIREFOX_TUNNEL_MS, psiphonArgs, rescueMethods, SPARE_AGAIN_MS, SPARE_RESCUE_MS, WARP_RESCUE_MS, cleanMasqueSnis, fastestTry, fastWay, markSnis, sniRecentlyCut, SNI_RESERVE, SNI_SEARCH_EVERY_MS, GOOL_RETRY_MS, isHostName, isWarp, masqueSni, masqueSniOrder, SPEED_FIND_AGAIN, SPEED_FIND_HOLD_MS, SPEED_FIND_MEASURE, speedFindTries, SNI_FINDER_ENOUGH, SNI_FINDER_NAME_MS, SNI_FINDER_PARALLEL, SNI_FINDER_MS, sniFinderNames, markFailedSnis, nameCutTunnel, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_ADDRESS6, MASQUE_SNIS, orderSniWays, sniVerdict, type SniTally, type SniWay, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, type WarpHandoff, warpRegisterArgs, warpShareLink, type WarpState, forgetWay, knownWay, rememberWay, SPARE_AFTER_FAILING_MS, WARP_EARLY_DEATH_MS, WARP_TEST_HIDDEN_MS, SPARE_AFTER_MS, SPARE_CHECK_MS, SPARE_CONNECT_MS, SPARE_FIRST_CHECK_MS, SPARE_WAIT_MAX_MS, spareMethods, takeGateway, takesGateway, WARP_OWN_GATEWAY_MS, WARP_WAY_MS, WARP_WAY_PROVEN_MS } from './warp'
+import { FAST_WARP_METHODS, h3Gateways, showsServerName, WARP_H3_GATEWAY_MS, WARP_WG_IDENTITY_FILE, SNI_BACKGROUND_PARALLEL, SNI_BACKGROUND_SCREEN, SNI_HOPELESS_AFTER, SNI_HOPELESS_WAIT_MS, steadyFirst, cutOften, WARP_CUTS_WINDOW_MS, WARP_FIREFOX_CONNECT_MS, WARP_FIREFOX_COUNTRY, WARP_FIREFOX_PEERS, WARP_FIREFOX_REST_MS, WARP_FIREFOX_TUNNEL_MS, psiphonArgs, rescueMethods, SPARE_AGAIN_MS, SPARE_RESCUE_MS, WARP_RESCUE_MS, cleanMasqueSnis, fastestTry, fastWay, markSnis, sniRecentlyCut, SNI_RESERVE, SNI_SEARCH_EVERY_MS, GOOL_RETRY_MS, isHostName, isWarp, masqueSni, masqueSniOrder, SPEED_FIND_AGAIN, SPEED_FIND_HOLD_MS, SPEED_FIND_MEASURE, speedFindTries, SNI_FINDER_ENOUGH, SNI_FINDER_NAME_MS, SNI_FINDER_PARALLEL, SNI_FINDER_MS, sniFinderNames, markFailedSnis, nameCutTunnel, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_ADDRESS6, MASQUE_SNIS, orderSniWays, sniVerdict, type SniTally, type SniWay, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, type WarpHandoff, warpRegisterArgs, warpShareLink, type WarpState, forgetWay, knownWay, rememberWay, SPARE_AFTER_FAILING_MS, WARP_EARLY_DEATH_MS, WARP_TEST_HIDDEN_MS, SPARE_AFTER_MS, SPARE_CHECK_MS, SPARE_CONNECT_MS, SPARE_FIRST_CHECK_MS, SPARE_WAIT_MAX_MS, spareMethods, takeGateway, takesGateway, WARP_OWN_GATEWAY_MS, WARP_WAY_MS, WARP_WAY_PROVEN_MS } from './warp'
 import { currentNetwork, startHelloRelay, type HelloRelay, type HelloStyle } from './hello'
 import { clearSystemProxy, flushDns, freePort, hasInternetIpv6, internetIpv6, networkInfo, setHostRoutes, setSystemProxy } from './system'
 import { handoffCandidates } from './handoff'
 import { findPathMtu, MTU_TARGETS } from './mtu'
 import { FIREFOX_SIGN_IN, FirefoxVpn, isFirefox } from './firefox'
 import { adapterDialer, directPing, measure, quickDown, quickExit, quickPing, quickSpeed, quickUp, runPath, socksDialer, tcpPing, tlsScreen } from './speedtest'
-import { isPrivateAddress, middleOf, pickSample, PUBLIC_KEEP, PUBLIC_LOST_MAX, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MAX, PUBLIC_MEASURE_MS, PUBLIC_SAMPLE_BYTES, PUBLIC_SAMPLE_MAX, PUBLIC_SAMPLE_MS, PUBLIC_SAMPLE_WORKERS, PUBLIC_WATCH_MS, PUBLIC_WATCH_WORKERS, rankPublic, spreadOut } from './publicconfigs'
+import { isPrivateAddress, middleOf, pickSample, PUBLIC_KEEP, PUBLIC_LOST_MAX, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MAX, PUBLIC_MEASURE_MS, PUBLIC_UP_BYTES, PUBLIC_UP_MS, PUBLIC_SAMPLE_BYTES, PUBLIC_SAMPLE_MAX, PUBLIC_SAMPLE_MS, PUBLIC_SAMPLE_WORKERS, PUBLIC_WATCH_MS, PUBLIC_WATCH_WORKERS, rankPublic, spreadOut } from './publicconfigs'
 import { getWarpAccount, isWarpKey, putWarpLicense, WarpApiError, warpCredentials, type WarpAccountInfo, type WarpCredentials } from './warpplus'
 import { checkSites, jitterOf, refusesUdp, runWayTest, watchTunnel } from './waytest'
 import { FreeWays, isWay, type OpenOptions, type Opened } from './ways'
@@ -216,6 +216,8 @@ const WARP_HANDOFF_MS = 180_000
 const WARP_HANDOFF_STANDIN_MS = 30_000
 /** Once HTTP/2 works, how long Auto still waits for HTTP/3 (about twice as fast). */
 const WARP_PREFER_H3_MS = 8_000
+/** How long signing up for WireGuard's account may take (about two seconds where the service isn't blocked). */
+const WARP_WG_REGISTER_MS = 30_000
 /** "Find configs" looks for further gateways on the methods that work, within these limits. */
 const WARP_FIND_MORE_MS = 90_000
 const WARP_FIND_ROUNDS = 2
@@ -637,6 +639,8 @@ export class Core extends EventEmitter {
     mkdirSync(dir, { recursive: true })
     try {
       await this.registerWarp(() => undefined, dir)
+      // The link's account is a MASQUE one, which WireGuard can't use: the receiver's Bridge finds its own way.
+      if (server.warp.method === 'wireguard') return warpShareLink({ method: 'auto' }, readFileSync(join(dir, WARP_IDENTITY_FILE), 'utf8'), 'Free WARP')
       return warpShareLink(server.warp, readFileSync(join(dir, WARP_IDENTITY_FILE), 'utf8'), server.name)
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -671,6 +675,16 @@ export class Core extends EventEmitter {
    */
   private async launchWarpApart(method: WarpMethod, port: number, opts: WarpLaunch = {}): Promise<WarpWinner> {
     const style = opts.style ?? this.helloStyle
+    // Not with a handshake made abroad, which takes its time.
+    if (method === 'h3' && !opts.peer && (opts.fresh || !this.handoff)) {
+      for (const peer of h3Gateways(opts.fresh ? undefined : this.wonWarp?.peer)) {
+        try {
+          return await this.launchWarp(method, port, { ...opts, peer, timeoutMs: WARP_H3_GATEWAY_MS })
+        } catch (e) {
+          if (opts.halt?.()) throw e
+        }
+      }
+    }
     if (opts.peer || !takesGateway(method)) return this.launchWarp(method, port, { ...opts, style })
     const until = Date.now() + (opts.timeoutMs ?? WARP_ATTEMPT_MS)
     for (const s of [style, style === 0 ? 1 : 0] as HelloStyle[]) {
@@ -682,6 +696,9 @@ export class Core extends EventEmitter {
     }
     return this.launchWarp(method, port, { ...opts, style, timeoutMs: Math.max(WARP_OWN_GATEWAY_MS, until - Date.now()) })
   }
+
+  /** The WireGuard tunnel that is up: a second one on the same account would take its traffic. */
+  private wireguardChild?: ChildProcess
 
   private get helloStyle(): HelloStyle {
     return this.readWarpState().helloStyle === 1 ? 1 : 0
@@ -700,7 +717,8 @@ export class Core extends EventEmitter {
     const hidden = method === 'h2-hidden'
     const style = hidden ? (opts.style ?? this.helloStyle) : undefined
     // Only a name the firewall can read can be what it cut a tunnel for.
-    const sni = method === 'wireguard' || hidden || opts.firefox ? undefined : name
+    const sni = !showsServerName(method) || opts.firefox ? undefined : name
+    if (method === 'wireguard' && this.wireguardChild?.exitCode === null && this.wireguardChild.signalCode === null) throw new Error('WireGuard: its account is in use by another tunnel')
     const relay: HelloRelay | undefined = hidden ? await startHelloRelay(this.paths.hello, style!) : undefined
     if (opts.halt?.()) {
       relay?.stop()
@@ -768,6 +786,10 @@ export class Core extends EventEmitter {
         )
       }, opts.quiet)
       opts.onChild?.(child)
+      if (method === 'wireguard') {
+        this.wireguardChild = child
+        child.once('close', () => this.wireguardChild === child && (this.wireguardChild = undefined))
+      }
       // 'close' and not 'exit', whose listeners killProcess takes off.
       child.once('close', () => relay?.stop())
       // A test's tunnel: Stop ends it at once, even while Bridge is connected.
@@ -892,6 +914,43 @@ export class Core extends EventEmitter {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  }
+
+  private get hasWireguard(): boolean {
+    return existsSync(join(this.warpDir, WARP_WG_IDENTITY_FILE))
+  }
+
+  /**
+   * WireGuard races only once it has its account, never on a received config's, and not where the
+   * user's WARP+ key would be lost: that is on the MASQUE account. A method chosen alone stays.
+   */
+  private readyMethods(methods: WarpMethod[], shared = false): WarpMethod[] {
+    return methods.length < 2 || (this.hasWireguard && !shared && !this.readWarpState().plusOriginalLicense) ? methods : methods.filter((m) => m !== 'wireguard')
+  }
+
+  /**
+   * Where the firewall stops every way that was raced, WireGuard, if it wasn't among them, may be
+   * the one that gets through; its account is made first when there is none.
+   */
+  private async wireguardAtLast(account: WarpAccount, gen: number, halt: () => boolean): Promise<WarpWinner | undefined> {
+    this.log(`Free WARP: no other way got through, so Bridge tries WireGuard${this.hasWireguard ? '' : ', which needs an account of its own first'}`)
+    this.progress('No way through yet; trying WireGuard')
+    if (!this.hasWireguard) await this.runAether(warpRegisterArgs(account.config, ['--fragment'], undefined, 'wg'), WARP_WG_REGISTER_MS)
+    this.checkCancelled(gen)
+    if (!this.hasWireguard) return undefined
+    return this.launchWarp('wireguard', await freePort(), { account, halt, timeoutMs: WARP_WG_REGISTER_MS }).catch((e) => {
+      this.checkCancelled(gen)
+      this.log(`Free WARP: ${e instanceof Error ? e.message : e}`)
+      return undefined
+    })
+  }
+
+  /** Makes WireGuard's account through the tunnel that is up now, so WireGuard joins the race from the next connection. */
+  private async addWireguardAccount(): Promise<void> {
+    if (this.hasWireguard || !this.probePort || this.status.state !== 'running') return
+    this.log('Free WARP: making an account for WireGuard through the tunnel')
+    await this.runAether(warpRegisterArgs(join(this.warpDir, 'aether.toml'), [], this.probePort, 'wg'), 60_000)
+    this.log(this.hasWireguard ? 'Free WARP: WireGuard is ready and is tried from the next connection' : 'Free WARP: the WireGuard account could not be made yet; Bridge tries again next time', this.hasWireguard ? 'info' : 'warn')
   }
 
   /**
@@ -1319,7 +1378,7 @@ export class Core extends EventEmitter {
     }, 300)
     try {
       won = await Promise.any(
-        (['h3', 'h2-hidden', 'h2'] as const).map(async (method) => this.launchWarpApart(method, await freePort(), { fresh: true, timeoutMs: WARP_APART_MS, halt, onChild: (c) => started.push(c) }))
+        this.readyMethods(['h3', 'wireguard', 'h2-hidden', 'h2']).map(async (method) => this.launchWarpApart(method, await freePort(), { fresh: true, timeoutMs: WARP_APART_MS, halt, onChild: (c) => started.push(c) }))
       )
     } catch (e) {
       throw new Error(e instanceof AggregateError ? e.errors.map((x) => (x instanceof Error ? x.message : x)).join('; ') : String(e))
@@ -1675,7 +1734,7 @@ export class Core extends EventEmitter {
     // once and kept: Cloudflare limits new sign-ups.
     const account = shared ? this.sharedWarpAccount(server) : this.ownWarpAccount
     if (!shared && !existsSync(join(this.warpDir, WARP_IDENTITY_FILE))) await this.registerWarp(() => this.checkCancelled(gen))
-    const methods = warpMethods(server.warp)
+    const methods = this.readyMethods(warpMethods(server.warp), shared)
     const peer = server.warp?.peer
     let winner: WarpWinner | undefined
     if (viaFirefox) {
@@ -1711,7 +1770,7 @@ export class Core extends EventEmitter {
     const halt = () => this.status.state !== 'starting' || gen !== this.startGen
     const fast = own ? fastWay(this.readWarpState(), net) : undefined
     if (fast && !winner) {
-      this.log(`Free WARP: connecting the fastest way the speed finder found, ${warpLabel(fast.method)} with ${fast.name} via ${fast.peer}`)
+      this.log(`Free WARP: connecting the fastest way the speed finder found, ${warpLabel(fast.method)}${showsServerName(fast.method) ? ` with ${fast.name}` : ''} via ${fast.peer}`)
       this.progress('Connecting the fastest way the speed finder found')
       winner = await this.launchWarp(fast.method, await freePort(), { peer: fast.peer, timeoutMs: WARP_PEER_MS, account, sni: fast.name }).catch((e) => {
         this.checkCancelled(gen)
@@ -1727,7 +1786,7 @@ export class Core extends EventEmitter {
     // Then the way that last kept working on this internet connection.
     const known = own && !winner ? knownWay(this.readWarpState(), net, methods) : undefined
     if (known && !(fast && fast.peer === known.peer)) {
-      this.log(`Free WARP: connecting the way that last worked on this network, ${warpLabel(known.method)}${known.method === 'h2-hidden' ? '' : ` with ${known.name}`} via ${known.peer}`)
+      this.log(`Free WARP: connecting the way that last worked on this network, ${warpLabel(known.method)}${showsServerName(known.method) ? ` with ${known.name}` : ''} via ${known.peer}`)
       this.progress('Connecting the way that worked last time on this network')
       winner = await this.launchWarp(known.method, await freePort(), { peer: known.peer, timeoutMs: WARP_WAY_MS, account, sni: known.name, style: known.style, halt }).catch((e) => {
         this.checkCancelled(gen)
@@ -1740,7 +1799,16 @@ export class Core extends EventEmitter {
     }
     // What worked on the sender's network may not work on this one, so a received config may
     // change its method too.
-    if (!winner) winner = await this.raceWarpMethods(shared && !this.handoff ? warpMethods({ method: 'auto' }) : methods, gen, account, halt)
+    if (!winner) {
+      const race = shared && !this.handoff ? this.readyMethods(warpMethods({ method: 'auto' }), true) : methods
+      try {
+        winner = await this.raceWarpMethods(race, gen, account, halt)
+      } catch (e) {
+        if (shared || this.handoff || race.length < 2 || race.includes('wireguard') || halt()) throw e
+        winner = await this.wireguardAtLast(account, gen, halt)
+        if (!winner) throw e
+      }
+    }
     if (peer && !winner.firefox && winner.peer && winner.peer !== peer) this.onWarpPeer?.(server.id, winner.peer, winner.method)
     // Stop the attempts that lost the race.
     const won = winner
@@ -1957,7 +2025,7 @@ export class Core extends EventEmitter {
     slots.spare = free[0]
     const halt = () => this.status.state !== 'running' || gen !== this.startGen || !this.wonWarp || this.warpSlots !== slots
     const state = this.readWarpState()
-    const allowed = warpMethods(this.warpOptions)
+    const allowed = this.readyMethods(warpMethods(this.warpOptions), won.account.verify)
     const used = won.firefox ? 'h2' : won.method
     const usual = spareMethods(used, allowed)
     // Either way of hiding the name didn't connect here: the other method first from now on.
@@ -2102,7 +2170,7 @@ export class Core extends EventEmitter {
    */
   private async keepSniReserve(): Promise<void> {
     // With a hidden name working here, clean ones hardly matter.
-    if (this.wonWarp?.method === 'h2-hidden' || this.spareWarp?.method === 'h2-hidden') return
+    if ([this.wonWarp, this.spareWarp].some((w) => w && !showsServerName(w.method))) return
     const state = this.readWarpState()
     const left = cleanMasqueSnis(state)
     if (left.length > SNI_RESERVE || this.scanningWarp || this.status.state !== 'running' || this.failingSince !== undefined) return
@@ -2141,7 +2209,7 @@ export class Core extends EventEmitter {
     const prefer = methods.length < 2 ? undefined : (methods.find(prefersForeignExit) ?? methods.find((m) => m === 'h3'))
     const foreign = !!prefer && prefersForeignExit(prefer)
     const wait = !!prefer && (foreign ? waitForGool(state) : waitForH3(state))
-    if (prefer && !wait) this.log(`Free WARP: ${foreign ? 'Gool' : 'HTTP/3'} didn't get through recently, so Bridge takes the first way that works (it gets waited for again after ${GOOL_RETRY_MS / 3_600_000} h)`)
+    if (prefer && !wait) this.log(`Free WARP: ${foreign ? 'Gool' : 'HTTP/3 or WireGuard'} didn't get through recently, so Bridge takes the first way that works (it gets waited for again after ${GOOL_RETRY_MS / 3_600_000} h)`)
     let winner: WarpWinner
     try {
       winner = await this.raceWarp(attempts, wait ? prefer : undefined, account, halt)
@@ -2151,7 +2219,7 @@ export class Core extends EventEmitter {
       throw new Error(`${WARP_NO_WAY} ${reasons.join('; ')}`)
     }
     const missedKey = foreign ? 'goolMissedAt' : 'h3MissedAt'
-    if (prefer && (winner.method === prefer || (foreign && prefersForeignExit(winner.method)))) this.writeWarpState({ ...state, [missedKey]: undefined })
+    if (prefer && (foreign ? prefersForeignExit(winner.method) : FAST_WARP_METHODS.includes(winner.method))) this.writeWarpState({ ...state, [missedKey]: undefined })
     else if (wait) this.writeWarpState({ ...state, [missedKey]: Date.now() })
     return winner
   }
@@ -2176,6 +2244,7 @@ export class Core extends EventEmitter {
         if (this.status.state !== 'stopped') throw new Cancelled()
       }
       if (!existsSync(join(this.warpDir, WARP_IDENTITY_FILE))) await this.registerWarp(stopped)
+      const methods = this.readyMethods(WARP_FIND_METHODS)
       const found = new Map<string, WarpFound>()
       // One speed test at a time, or the tunnels would compete for the line and every number would be wrong.
       let speedTurn: Promise<unknown> = Promise.resolve()
@@ -2200,11 +2269,11 @@ export class Core extends EventEmitter {
           await killProcess(w.child)
         }
       }
-      this.log(`Free WARP: finding configs (${WARP_FIND_METHODS.map(warpLabel).join(', ')})`)
-      const first = await Promise.allSettled(WARP_FIND_METHODS.map((m) => tryMethod(m)))
+      this.log(`Free WARP: finding configs (${methods.map(warpLabel).join(', ')})`)
+      const first = await Promise.allSettled(methods.map((m) => tryMethod(m)))
       for (const r of first) if (r.status === 'rejected') this.log(`Free WARP: ${r.reason instanceof Error ? r.reason.message : r.reason}`)
       stopped()
-      const working = WARP_FIND_METHODS.filter((_, i) => first[i].status === 'fulfilled')
+      const working = methods.filter((_, i) => first[i].status === 'fulfilled')
       // Gool's second account now exists, so Gool over HTTP/3 can't race it to make one.
       if (working.includes('gool') && working.includes('h3')) working.push('gool-h3')
       if (working.includes('mim-h2') && working.includes('h3')) working.push('mim')
@@ -2317,7 +2386,7 @@ export class Core extends EventEmitter {
     mkdirSync(this.warpDir, { recursive: true })
     const gen = this.startGen
     if (!existsSync(join(this.warpDir, WARP_IDENTITY_FILE))) await this.registerWarp(() => this.checkCancelled(gen))
-    const won = await this.raceWarpMethods(warpMethods({ method: 'auto' }), gen)
+    const won = await this.raceWarpMethods(this.readyMethods(warpMethods({ method: 'auto' })), gen)
     const losers = [...this.warpChildren].filter((c) => c !== won.child)
     for (const c of losers) this.warpChildren.delete(c)
     await Promise.all(losers.map((c) => killProcess(c)))
@@ -2422,11 +2491,15 @@ export class Core extends EventEmitter {
     // And the line to themselves for a proper reading of the speed.
     const found: PublicFound[] = []
     for (const f of steady) {
-      const measured = await this.withLocalProxy(f.server, 'public-test-proxy-0', (port) => quickDown(port, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MS)).catch(() => undefined)
-      found.push({ ...f, downMbps: measured ?? f.downMbps })
+      const measured = await this.withLocalProxy(f.server, 'public-test-proxy-0', async (port) => ({
+        down: await quickDown(port, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MS),
+        // Iran's firewall lets many connections download while it holds their upload back, and no ping shows that.
+        up: await quickUp(port, PUBLIC_UP_BYTES, PUBLIC_UP_MS)
+      })).catch(() => undefined)
+      found.push({ ...f, downMbps: measured?.down ?? f.downMbps, upMbps: measured?.up })
     }
     const kept = rankPublic(found).slice(0, PUBLIC_KEEP)
-    this.log(`Public configs: ${kept.length} kept, ${kept.map((f) => `${f.downMbps ?? '?'} Mbps / ${f.latency} ms / ${f.sites?.ok} sites${f.lost ? ` / ${f.lost} lost` : ''}`).join(', ')}`)
+    this.log(`Public configs: ${kept.length} kept, ${kept.map((f) => `${f.downMbps ?? '?'} Mbps down / ${f.upMbps ?? '?'} up / ${f.latency} ms / ${f.sites?.ok} sites${f.lost ? ` / ${f.lost} lost` : ''}`).join(', ')}`)
     return kept
   }
 
@@ -2516,7 +2589,7 @@ export class Core extends EventEmitter {
     this.diagnosisStopped = false
     this.diagnosisState = 'stopped'
     this.speedAbort = new AbortController()
-    const f: WarpSpeedFind = { running: true, startedAt: Date.now(), tries: speedFindTries(masqueSniOrder(this.readWarpState())) }
+    const f: WarpSpeedFind = { running: true, startedAt: Date.now(), tries: speedFindTries(masqueSniOrder(this.readWarpState()), this.readyMethods(['h3', 'wireguard']).includes('wireguard')) }
     const emit = () => {
       this.lastSpeedFind = structuredClone(f)
       onUpdate(this.lastSpeedFind)
@@ -2575,7 +2648,7 @@ export class Core extends EventEmitter {
   private async measureWarpWay(x: WarpSpeedTry, emit: () => void): Promise<void> {
     let w: WarpWinner
     try {
-      w = await this.launchWarpApart(x.method, await freePort(), { fresh: true, timeoutMs: x.method === 'h3' ? WARP_TEST_UDP_MS : WARP_TEST_NAME_MS, sni: x.name, halt: () => this.diagnosisHalted })
+      w = await this.launchWarpApart(x.method, await freePort(), { fresh: true, timeoutMs: FAST_WARP_METHODS.includes(x.method) ? WARP_TEST_UDP_MS : WARP_TEST_NAME_MS, sni: x.name, halt: () => this.diagnosisHalted })
     } catch {
       x.state = this.diagnosisHalted ? 'waiting' : 'no-tunnel'
       return
@@ -2975,7 +3048,7 @@ export class Core extends EventEmitter {
     return new Promise((resolve, reject) => {
       // With a foreign exit in mind, any method with two hops will do.
       const foreign = !!prefer && prefersForeignExit(prefer)
-      const wanted = new Set(attempts.map((a) => a.method).filter((m) => m === prefer || (foreign && prefersForeignExit(m))))
+      const wanted = new Set(attempts.map((a) => a.method).filter((m) => !!prefer && (foreign ? prefersForeignExit(m) : FAST_WARP_METHODS.includes(m))))
       const errors: unknown[] = []
       let settled = 0
       let fallback: WarpWinner | undefined
@@ -3001,8 +3074,8 @@ export class Core extends EventEmitter {
             if (!wanted.size) return finish(w)
             const gool = foreign
             const ms = gool ? WARP_PREFER_WAIT_MS : WARP_PREFER_H3_MS
-            this.log(`Free WARP: ${warpLabel(a.method)} works; waiting up to ${ms / 1000} s for ${gool ? 'a way with two hops, which exits outside Iran' : 'HTTP/3, the fastest'}`)
-            this.progress(gool ? 'Found a way. Waiting a little longer for an exit outside Iran' : 'Found a way. Giving HTTP/3, the fastest, a few seconds')
+            this.log(`Free WARP: ${warpLabel(a.method)} works; waiting up to ${ms / 1000} s for ${gool ? 'a way with two hops, which exits outside Iran' : 'HTTP/3 or WireGuard, the fastest'}`)
+            this.progress(gool ? 'Found a way. Waiting a little longer for an exit outside Iran' : 'Found a way. Giving HTTP/3 and WireGuard, the fastest, a few seconds')
             wait = setTimeout(() => finish(w), ms)
           },
           (e) => {
@@ -3342,7 +3415,7 @@ export class Core extends EventEmitter {
       this.log(`Connected in ${((Date.now() - began) / 1000).toFixed(1)} s (${steps.join(', ')})`)
       void this.checkHealth()
       this.healthTimer = setInterval(() => void this.checkHealth(), HEALTH_INTERVAL_MS)
-      if (usesWarp && !server.warp?.shared) void this.replaceStarterAccount().catch((e) => this.log(`Free WARP: ${e instanceof Error ? e.message : e}`, 'warn'))
+      if (usesWarp && !server.warp?.shared) void this.replaceStarterAccount().then(() => this.addWireguardAccount()).catch((e) => this.log(`Free WARP: ${e instanceof Error ? e.message : e}`, 'warn'))
       // The spare tunnel shows first whether a hidden name works here; new clean ones may not be needed.
       if (this.warpSlots) this.planSpare(SPARE_AFTER_MS)
       else if (usesWarp) void this.keepSniReserve()

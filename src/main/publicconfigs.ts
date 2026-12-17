@@ -18,6 +18,9 @@ export const PUBLIC_SAMPLE_MS = 2500
 export const PUBLIC_MEASURE_MAX = 16
 export const PUBLIC_MEASURE_BYTES = 4_000_000
 export const PUBLIC_MEASURE_MS = 4000
+/** The upload each of those makes; one that can't send it in this time counts as held back. */
+export const PUBLIC_UP_BYTES = 1_500_000
+export const PUBLIC_UP_MS = 6000
 export const PUBLIC_WATCH_WORKERS = 8
 export const PUBLIC_WATCH_MS = 10_000
 /** One that loses more of its requests than this isn't handed to anyone. */

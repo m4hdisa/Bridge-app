@@ -87,7 +87,7 @@ export interface FirefoxSignIn {
 export type Engine = 'sing-box' | 'xray' | 'aether'
 
 /** How the free WARP server reaches Cloudflare. Which ones get through depends on the network. */
-export type WarpMethod = 'gool' | 'gool-h3' | 'mim-h2' | 'mim' | 'h3' | 'h2' | 'h2-fragment' | 'h2-hidden' | 'h2-ipv6' | 'wireguard'
+export type WarpMethod = 'gool' | 'gool-h3' | 'mim-h2' | 'mim' | 'h3' | 'h2' | 'h2-fragment' | 'h2-hidden' | 'h2-ipv6' | 'h3-ipv6' | 'wireguard'
 
 export interface WarpOptions {
   /**
@@ -227,11 +227,12 @@ export const WARP_METHODS: { id: WarpMethod; label: string; hint: string; auto: 
   { id: 'mim-h2', label: 'MASQUE in MASQUE over HTTP/2', hint: 'Exits outside Iran another way: a second MASQUE hop inside the first, over TCP. Slower than a single tunnel.', auto: false },
   { id: 'mim', label: 'MASQUE in MASQUE over HTTP/3', hint: 'Exits outside Iran another way: a second MASQUE hop inside the first. Needs UDP, which some networks block.', auto: false },
   { id: 'h3', label: 'MASQUE over HTTP/3', hint: 'Fastest. Needs UDP, which some networks block (often Irancell).', auto: true },
+  { id: 'wireguard', label: 'WireGuard', hint: 'As fast as HTTP/3 and shows no server name. Gets through on Irancell, usually not on Hamrah-e Aval. Needs UDP.', auto: true },
   { id: 'h2', label: 'MASQUE over HTTP/2', hint: 'Runs over TCP, for networks that block QUIC / UDP.', auto: true },
   { id: 'h2-fragment', label: 'HTTP/2 + fragment', hint: 'Splits the TLS handshake, for networks that reset it (some home internet).', auto: true },
   { id: 'h2-hidden', label: 'HTTP/2, hidden name', hint: "Hides the server name from the firewall, so it doesn't depend on a clean one.", auto: true },
   { id: 'h2-ipv6', label: 'HTTP/2 over IPv6', hint: "For Hamrah-e Aval (MCI), which filters Cloudflare's IPv4 addresses. Needs IPv6.", auto: true },
-  { id: 'wireguard', label: 'WireGuard', hint: 'Classic WARP. Usually blocked in Iran; not tried by Auto.', auto: false }
+  { id: 'h3-ipv6', label: 'HTTP/3 over IPv6', hint: 'For Hamrah-e Aval (MCI) too, and faster than HTTP/2. Needs IPv6 and UDP.', auto: true }
 ]
 
 /** The countries offered for Psiphon's exit through Free WARP. Psiphon decides which it really has at any time. */

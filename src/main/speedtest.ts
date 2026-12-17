@@ -334,16 +334,16 @@ async function quickGet(port: number, host: string, path: string, deadlineMs = Q
  * Upload speed: from the first byte sent until the server says it has them all. Counting what was
  * handed to the connection would be wrong this quickly, because the local tunnel buffers it.
  */
-async function quickPost(port: number): Promise<number | undefined> {
+async function quickPost(port: number, bytes = QUICK_UP_BYTES, deadlineMs = QUICK_UP_MS): Promise<number | undefined> {
   let startAt = 0
   let doneAt = 0
   await quickSocket(
     port,
     HOST,
     (s) => {
-      s.write(`POST /__up HTTP/1.1\r\nHost: ${HOST}\r\nUser-Agent: Bridge\r\nContent-Type: application/octet-stream\r\nContent-Length: ${QUICK_UP_BYTES}\r\nConnection: close\r\n\r\n`)
+      s.write(`POST /__up HTTP/1.1\r\nHost: ${HOST}\r\nUser-Agent: Bridge\r\nContent-Type: application/octet-stream\r\nContent-Length: ${bytes}\r\nConnection: close\r\n\r\n`)
       startAt = performance.now()
-      let left = QUICK_UP_BYTES
+      let left = bytes
       const pump = () => {
         while (left > 0 && !s.destroyed) {
           const chunk = left >= UP_CHUNK.length ? UP_CHUNK : UP_CHUNK.subarray(0, left)
@@ -356,9 +356,11 @@ async function quickPost(port: number): Promise<number | undefined> {
     (d) => {
       if (!doneAt && /^HTTP\/1\.1 2/.test(d.toString('latin1', 0, 12))) doneAt = performance.now()
     },
-    QUICK_UP_MS
+    deadlineMs
   )
-  return doneAt > startAt ? (QUICK_UP_BYTES * 8) / (doneAt - startAt) / 1000 : undefined
+  if (doneAt > startAt) return (bytes * 8) / (doneAt - startAt) / 1000
+  // It connected and then couldn't send it in time; anything else says nothing about the upload.
+  return startAt && performance.now() - startAt > deadlineMs / 2 ? 0 : undefined
 }
 
 /** A quick reading through one local SOCKS port. A direction that fails just stays unknown. */
@@ -369,7 +371,7 @@ export async function quickSpeed(port: number): Promise<{ downMbps?: number; upM
     if (down) break
   }
   const up = await quickPost(port).catch(() => undefined)
-  return { downMbps: down && Math.round(down), upMbps: up && Math.round(up) }
+  return { downMbps: down && Math.round(down), upMbps: up ? Math.round(up) : undefined }
 }
 
 /** The same small request without any tunnel: whether this computer's own internet works. Rejects when it doesn't. */
@@ -463,9 +465,9 @@ export async function quickDown(port: number, bytes: number, deadlineMs: number)
   return down && Math.round(down * 10) / 10
 }
 
-/** The upload speed alone, like quickDown. */
-export async function quickUp(port: number): Promise<number | undefined> {
-  const up = await withDeadline(quickPost(port), QUICK_UP_MS + 3000).catch(() => undefined)
+/** The upload speed alone, like quickDown; 0 when the connection opened but the upload was held back. */
+export async function quickUp(port: number, bytes = QUICK_UP_BYTES, deadlineMs = QUICK_UP_MS): Promise<number | undefined> {
+  const up = await withDeadline(quickPost(port, bytes, deadlineMs), deadlineMs + 3000).catch(() => undefined)
   return up && Math.round(up * 10) / 10
 }
 

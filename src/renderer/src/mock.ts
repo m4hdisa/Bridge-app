@@ -439,7 +439,7 @@ export function createMockBridge(): BridgeApi {
         tries: names.flatMap((name, i) => [
           { method: 'h2' as const, name, state: 'waiting' as const },
           { method: 'h2-fragment' as const, name, state: 'waiting' as const },
-          ...(i === 0 ? (['h2-hidden', 'h3'] as const).map((method) => ({ method, name, state: 'waiting' as const })) : [])
+          ...(i === 0 ? (['h2-hidden', 'h3', 'wireguard'] as const).map((method) => ({ method, name, state: 'waiting' as const })) : [])
         ])
       }
       const emit = () => {
@@ -542,8 +542,8 @@ export function createMockBridge(): BridgeApi {
       state.servers = state.servers.filter((s) => s.subscriptionId !== id)
       const base = { port: 443, link: '', outbound: { type: 'vless' as const }, protocol: 'vless' as const, subscriptionId: id, engine: 'sing-box' as const }
       state.servers.push(
-        { ...base, id: 'pub1', name: 'Public 1', server: '203.0.113.21', latency: 240, publicConfig: { downMbps: 38, exit: 'DE', jitterMs: 30, probes: 12, lost: 0, sites: { ok: 5, of: 5 } } },
-        { ...base, id: 'pub2', name: 'Public 2', server: '203.0.113.22', latency: 310, publicConfig: { downMbps: 21, exit: 'NL', jitterMs: 80, probes: 12, lost: 1, sites: { ok: 4, of: 5 } } },
+        { ...base, id: 'pub1', name: 'Public 1', server: '203.0.113.21', latency: 240, publicConfig: { downMbps: 38, upMbps: 12, exit: 'DE', jitterMs: 30, probes: 12, lost: 0, sites: { ok: 5, of: 5 } } },
+        { ...base, id: 'pub2', name: 'Public 2', server: '203.0.113.22', latency: 310, publicConfig: { downMbps: 21, upMbps: 0, exit: 'NL', jitterMs: 80, probes: 12, lost: 1, sites: { ok: 4, of: 5 } } },
         { ...base, id: 'pub3', name: 'Public 3', server: '198.51.100.7', latency: 402, publicConfig: { exit: 'US' } }
       )
       Object.assign(state.subscriptions.find((s) => s.id === id)!, { updatedAt: Date.now() })

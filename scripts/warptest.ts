@@ -3,7 +3,7 @@
 // server, sends real HTTPS and UDP traffic through the local proxy, checks cancelling a
 // start, reconnecting with the saved WARP account and creating the account through one of
 // the user's own servers, then stops. Needs internet access.
-// Usage: tsx scripts/warptest.ts [--offline | --spare | --firefox]   (--spare: of the live part, only the hidden name and
+// Usage: tsx scripts/warptest.ts [--offline | --spare | --firefox | --wireguard]   (--spare: of the live part, only the hidden name and
 // the spare tunnel; --firefox: only WARP through Firefox VPN)
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { createSocket } from 'node:dgram'
@@ -17,7 +17,7 @@ import { parseLink } from '../src/main/parser'
 import { DEFAULT_SETTINGS } from '../src/main/store'
 import { parseSniList, SNI_LIST_EVERY_MS, SNI_LIST_MAX, SNI_LIST_URLS, SniList } from '../src/main/snilist'
 import { orderSniWays, sniVerdict, type SniWay, markFailedSnis, nameCutTunnel, sniFinderNames, SNI_FINDER_POOL, WARP_EARLY_DEATH_MS, cleanMasqueSnis, GOOL_RETRY_MS, markSnis, SNI_CUT_FORGET_MS, isHostName, isWarpConfig, MASQUE_SNIS, WARP_SNI_CANDIDATES, masqueSni, nextMasqueSni, WARP_STALLED, newWarpConfig, newWarpServer, parseWarpLine, parseWarpShareLink, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpMethods, warpReady, warpServerFromLink, warpShareLink, fastWay, forgetWay, knownWay, rememberWay, spareMethods, takeGateway, WARP_GATEWAYS, type WarpState } from '../src/main/warp'
-import { WARP_FIREFOX_PEERS, psiphonArgs, rescueMethods, steadyFirst } from '../src/main/warp'
+import { h3Gateways, WARP_WG_IDENTITY_FILE, WARP_H3_ADDRESSES, WARP_H3_PORTS, WARP_FIREFOX_PEERS, psiphonArgs, rescueMethods, steadyFirst } from '../src/main/warp'
 import { WARP_NO_WAY } from '../src/main/core'
 import { FIREFOX_SIGN_IN, newFirefoxServer } from '../src/main/firefox'
 import { currentNetwork, networkCode } from '../src/main/hello'
@@ -136,14 +136,19 @@ function hiddenAndSpareChecks() {
   const fast = { method: 'h2' as const, name: MASQUE_SNIS[0], peer: '162.159.199.40:443', mbps: 50, at: 1, net: 'home' }
   check(!!fastWay({ fast }, 'home') && !fastWay({ fast }, 'work') && !!fastWay({ fast: { ...fast, net: undefined } }, 'work'), "the speed finder's way is for the network it was measured on")
   check(spareMethods('h2', auto).join() === 'h2-hidden,h2' && spareMethods('h2-hidden', auto).join() === 'h2-hidden' && spareMethods('h3', ['h3']).join() === 'h3', 'the spare hides its name first; a method the user chose is kept')
+  check(spareMethods('wireguard', auto).join() === 'h2-hidden,h3,h2' && !rescueMethods('wireguard', auto).includes('wireguard'), "WireGuard's spare is never a second WireGuard, which would share its account")
+  check(!!knownWay({ ...rememberWay({}, 'home', way('wireguard')), sniCut: cut }, 'home', auto), 'WireGuard, which shows no name, is remembered whatever names were cut')
+  const pairs = Array.from({ length: 200 }, () => h3Gateways())
+  check(pairs.every(([a, b]) => a.split(':')[0] !== b.split(':')[0] && a.split(':')[1] !== b.split(':')[1]) && new Set(pairs.flat()).size === WARP_H3_ADDRESSES.length * WARP_H3_PORTS.length, 'HTTP/3 starts on two good addresses, each on another port')
+  check(Array.from({ length: 100 }, () => h3Gateways('162.159.198.2:443')).every(([a, b]) => a.startsWith('162.159.199.1:') && !b.endsWith(':443')), 'a spare over HTTP/3 keeps off the gateway in use')
 }
 
 function offline() {
   hiddenAndSpareChecks()
   console.log('Command lines and logs')
-  check(warpMethods({ method: 'auto' }).join(',') === 'h3,h2,h2-fragment,h2-hidden,h2-ipv6', `Auto fastest races ${warpMethods({ method: 'auto' }).join(', ')}`)
-  check(warpMethods({ method: 'auto-foreign' }).join(',') === 'gool,mim-h2,h3,h2,h2-fragment,h2-hidden,h2-ipv6', `Auto exit outside Iran races ${warpMethods({ method: 'auto-foreign' }).join(', ')}`)
-  check(WARP_FIND_METHODS.join(',') === 'gool,mim-h2,h3,h2,h2-fragment,h2-hidden,h2-ipv6', `Find configs starts with ${WARP_FIND_METHODS.join(', ')}`)
+  check(warpMethods({ method: 'auto' }).join(',') === 'h3,wireguard,h2,h2-fragment,h2-hidden,h2-ipv6,h3-ipv6', `Auto fastest races ${warpMethods({ method: 'auto' }).join(', ')}`)
+  check(warpMethods({ method: 'auto-foreign' }).join(',') === 'gool,mim-h2,h3,wireguard,h2,h2-fragment,h2-hidden,h2-ipv6,h3-ipv6', `Auto exit outside Iran races ${warpMethods({ method: 'auto-foreign' }).join(', ')}`)
+  check(WARP_FIND_METHODS.join(',') === 'gool,mim-h2,h3,wireguard,h2,h2-fragment,h2-hidden,h2-ipv6,h3-ipv6', `Find configs starts with ${WARP_FIND_METHODS.join(', ')}`)
   check(warpMethods({ method: 'wireguard' }).join(',') === 'wireguard', 'a chosen method runs alone')
   const mim = warpArgs('mim-h2', 1234, 'C:\\data\\aether.toml').join(' ')
   check(mim.includes('--mim --h2') && mim.includes('--exit-loc !IR') && mim.includes('--scan verified'), `MASQUE in MASQUE refuses an Iranian exit and keeps its hops apart: ${mim}`)
@@ -169,7 +174,7 @@ function offline() {
   check(within.includes('--upstream socks5://127.0.0.1:10810') && !within.includes('--handshake-via'), 'or the whole tunnel does')
   const auto = warpMethods({ method: 'auto' })
   check(!knownWay(rememberWay({}, 'home', { method: 'h3', peer: '162.159.198.2:443', name: 'www.chess.com', firefox: 'start', at: Date.now() }), 'home', auto), 'a way through Firefox VPN that 0.8.8 remembered is ignored')
-  check(rescueMethods('h2-hidden', auto).join() === 'h2-hidden,h2,h3' && rescueMethods('h3', ['h3']).join() === 'h3', 'a dead tunnel without a spare: every fast way, or only the one the user chose')
+  check(rescueMethods('h2-hidden', auto).join() === 'h2-hidden,h2,h3,wireguard' && rescueMethods('h3', ['h3']).join() === 'h3', 'a dead tunnel without a spare: every fast way, or only the one the user chose')
   const cuts = new Map([['h2-hidden', [Date.now() - 60_000, Date.now()]], ['h2', [Date.now()]], ['h3', [Date.now() - 3_600_000, Date.now() - 3_600_000]]])
   check(steadyFirst(['h2-hidden', 'h2', 'h3'], cuts).join() === 'h2,h3,h2-hidden', 'a method cut twice lately goes last; one cut, or old ones, change nothing')
   const psi = psiphonArgs(1234, 10810, 'C:\\data\\fox', 'C:\\pt\\psi.exe', 'DE').join(' ')
@@ -854,17 +859,84 @@ async function liveFirefox() {
   }
 }
 
+/** HTTP/3 on its good addresses, and WireGuard: its account, its turn in the race, its spare, and as the last resort. */
+async function liveWireguard() {
+  const dataDir = mkdtempSync(join(tmpdir(), 'bridge-warptest-wg-'))
+  const core = new Core({
+    singBox: join(root, 'resources', 'core', 'sing-box.exe'),
+    aether: join(root, 'resources', 'aether', 'aether.exe'),
+    hello: join(root, 'resources', 'hello', 'bridge-hello.exe'),
+    rulesDir: join(root, 'resources', 'rules'),
+    dataDir,
+    manageSystemProxy: false
+  })
+  type Won = { child: { pid: number }; method: string; peer: string }
+  const inside = core as unknown as { wonWarp?: Won; spareWarp?: Won; raceWarpMethods: (...a: unknown[]) => Promise<Won> }
+  const port = 20000 + Math.floor(Math.random() * 20000)
+  const settings = { ...DEFAULT_SETTINGS, mode: 'proxy-only' as const, mixedPort: port }
+  const warp = newWarpServer()
+  const account = join(dataDir, 'warp', WARP_WG_IDENTITY_FILE)
+  const before = processes('aether.exe')
+  const until = async (what: () => boolean, s: number) => {
+    const t = Date.now()
+    while (!what() && Date.now() - t < s * 1000) await new Promise((r) => setTimeout(r, 200))
+    return what() ? (Date.now() - t) / 1000 : undefined
+  }
+  const works = async () => /warp=(on|plus)/.test(await curlTrace(port))
+  try {
+    console.log('HTTP/3 and WireGuard')
+    const t0 = Date.now()
+    await core.start(warp, settings, [])
+    check(core.status.state === 'running' && (await works()), `first connection after ${((Date.now() - t0) / 1000).toFixed(1)} s, with ${inside.wonWarp?.method} via ${inside.wonWarp?.peer}`)
+    check(inside.wonWarp?.method === 'h3' && WARP_H3_ADDRESSES.includes(inside.wonWarp.peer.split(':')[0]), 'HTTP/3 went to one of the good addresses')
+    check(!core.logs.some((l) => /looking for a way through.*WireGuard/.test(l.text)), 'WireGuard does not race before it has an account')
+    const made = await until(() => core.logs.some((l) => /WireGuard is ready/.test(l.text)), 70)
+    check(made !== undefined && existsSync(account), `its account is made through the tunnel, after ${made?.toFixed(0)} s`)
+    check(await works(), 'the tunnel kept working meanwhile')
+    await core.stop()
+
+    let mark = core.logs.length
+    await core.start(warp, settings, [])
+    check(core.logs.slice(mark).some((l) => /looking for a way through.*WireGuard/.test(l.text)) && (await works()), `now it races too; ${inside.wonWarp?.method} won`)
+    await core.stop()
+    check(processes('aether.exe') === before, 'nothing left running')
+
+    const race = inside.raceWarpMethods
+    inside.raceWarpMethods = async () => {
+      throw new Error('every way is blocked')
+    }
+    rmSync(account)
+    mark = core.logs.length
+    const t1 = Date.now()
+    await core.start(warp, settings, [])
+    inside.raceWarpMethods = race
+    check(core.status.state === 'running' && inside.wonWarp?.method === 'wireguard' && (await works()), `with every other way blocked and no account: WireGuard after ${((Date.now() - t1) / 1000).toFixed(1)} s, via ${inside.wonWarp?.peer}`)
+    check(await udpDnsViaSocks(port), 'UDP (DNS) through WireGuard')
+    const spare = await until(() => !!inside.spareWarp, 60)
+    check(spare !== undefined && inside.spareWarp?.method !== 'wireguard', `its spare is ${inside.spareWarp?.method}, after ${spare?.toFixed(0)} s`)
+    check(await works(), 'WireGuard still carries traffic beside it')
+    execFileSync('taskkill', ['/PID', String(inside.wonWarp!.child.pid), '/F'], { stdio: 'ignore' })
+    const moved = await until(() => !!inside.wonWarp && inside.wonWarp.method !== 'wireguard', 20)
+    check(moved !== undefined && (await works()), `WireGuard's program killed: apps are on ${inside.wonWarp?.method} after ${moved?.toFixed(1)} s`)
+  } finally {
+    await core.stop()
+    if (failed) console.log(core.logs.map((l) => `    ${new Date(l.time).toISOString().slice(11, 23)} ${l.text}`).filter((l) => /Free WARP|WARP core/.test(l)).join('\n'))
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
+  }
+}
+
 async function main() {
   offline()
   await sniListChecks()
   deadTunnelChecks()
   if (!process.argv.includes('--offline')) {
-    const only = ['--spare', '--firefox'].some((x) => process.argv.includes(x))
+    const only = ['--spare', '--firefox', '--wireguard'].some((x) => process.argv.includes(x))
     if (!only) {
       await live()
       await viaOwnServer()
     }
     if (!only || process.argv.includes('--spare')) await liveSpare()
+    if (!only || process.argv.includes('--wireguard')) await liveWireguard()
     if (!only || process.argv.includes('--firefox')) await liveFirefox()
   }
   console.log(failed ? `\n${failed} FAILED` : '\nAll passed')

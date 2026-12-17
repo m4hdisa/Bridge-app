@@ -375,7 +375,7 @@ export async function runWayTest(test: WayTest, host: WayTestHost): Promise<void
         const [held] = await Promise.all([
           watchTunnel(t.opened.port, Math.max(Date.now() + 6000, t.at + HOLD_MS), 1000, stopped),
           oneAtATime(async () => {
-            if (!stopped()) x.upMbps = await quickUp(t.opened.port)
+            if (!stopped()) x.upMbps = (await quickUp(t.opened.port)) || undefined
           })
         ])
         if (stopped()) return

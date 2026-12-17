@@ -408,6 +408,8 @@ console.log('Defaults (a PC with no other VPN or game tool open)')
     const tries = speedFindTries(['chatgpt.com', 'openai.com', 'stackoverflow.com', 'claude.ai'])
     if (tries.length === 8 && ['h3', 'h2-hidden'].every((m) => tries.filter((x) => x.method === m).length === 1) && !tries.some((x) => x.name === 'claude.ai')) ok('the speed finder measures HTTP/2 and the split ClientHello for the three best names, and a hidden name and HTTP/3 once')
     else fail('speed finder ways', JSON.stringify(tries))
+    if (speedFindTries(['a.com'], true).map((x) => x.method).join() === 'h2,h2-fragment,h2-hidden,h3,wireguard') ok('and WireGuard once, when it has its account')
+    else fail('speed finder with WireGuard', JSON.stringify(speedFindTries(['a.com'], true)))
     const best = fastestTry([
       { method: 'h2', name: 'a.com', state: 'cut', peer: '1.1.1.1:443', mbps: 40 },
       { method: 'h2-fragment', name: 'a.com', state: 'ok', peer: '1.1.1.2:443', mbps: 12 },

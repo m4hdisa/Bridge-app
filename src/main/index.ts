@@ -444,7 +444,7 @@ function refreshPublicConfigs(): Promise<ImportResult> {
         name: `Public ${i + 1}`,
         subscriptionId: id,
         latency: f.latency,
-        publicConfig: { downMbps: f.downMbps, exit: f.exit, jitterMs: f.jitterMs, probes: f.probes, lost: f.lost, sites: f.sites }
+        publicConfig: { downMbps: f.downMbps, upMbps: f.upMbps, exit: f.exit, jitterMs: f.jitterMs, probes: f.probes, lost: f.lost, sites: f.sites }
       }))
       // The test can miss the config this PC is connected through; it stays until the user moves.
       const inUse = old.find((s) => s.id === core.status.serverId && !kept.some((k) => k.id === s.id))

@@ -81,6 +81,13 @@ function offline() {
     { name: 'best', latency: 300, downMbps: 40, ...good }
   ])
   check(names(ranked) === 'best,far but fast,drops,near but slow,no sites,crawls', `speed, steadiness and sites decide, not the ping alone (${names(ranked)})`)
+  const upload = rankPublic([
+    { name: 'held back', latency: 100, downMbps: 50, upMbps: 0, ...good },
+    { name: 'slow upload', latency: 100, downMbps: 50, upMbps: 1, ...good },
+    { name: 'both ways', latency: 300, downMbps: 30, upMbps: 10, ...good }
+  ])
+  check(names(upload) === 'both ways,slow upload,held back', `an upload that is held back counts (${names(upload)})`)
+  check(publicScore({ latency: 100, publicConfig: { downMbps: 50 } }) === publicScore({ latency: 100, publicConfig: { downMbps: 50, upMbps: 20 } }), 'an upload that could not be measured is not held against it')
   check(publicScore({ latency: -1, publicConfig: { downMbps: 90 } }) === 0 && publicScore({}) === 0, 'one that does not answer is worth nothing')
   check(names(byPublicScore([{ name: 'dead', latency: -1 }, { name: 'untested' }, { name: 'ok', latency: 900, publicConfig: { downMbps: 3 } }])) === 'ok,untested,dead', 'the list shows the ones that do not answer last')
 
@@ -154,7 +161,7 @@ async function live() {
   const found = await core.findPublicConfigs(candidates, DEFAULT_SETTINGS.testUrl, (step, n) => marks.push(`${step} ${n} at ${Math.round((Date.now() - started) / 1000)} s`))
   const seconds = Math.round((Date.now() - started) / 1000)
   console.log(`  ${marks.join(', ')}; finished at ${seconds} s`)
-  console.log(`  kept: ${found.map((f) => `${f.server.protocol} ${f.exit} ${f.latency} ms ${f.downMbps ?? '?'} Mbps, jitter ${f.jitterMs}, lost ${f.lost}/${f.probes}, sites ${f.sites?.ok}${anonymous.has(f.server.link) ? ', Anonymous' : ''}`).join(' | ')}`)
+  console.log(`  kept: ${found.map((f) => `${f.server.protocol} ${f.exit} ${f.latency} ms ${f.downMbps ?? '?'}/${f.upMbps ?? '?'} Mbps, jitter ${f.jitterMs}, lost ${f.lost}/${f.probes}, sites ${f.sites?.ok}${anonymous.has(f.server.link) ? ', Anonymous' : ''}`).join(' | ')}`)
   check(found.length > 0, `${found.length} configs carry real HTTPS traffic`)
   check(found.length <= PUBLIC_KEEP, 'keeps no more than the limit')
   check(found.every((f) => f.exit !== 'IR'), 'none leaves in Iran')

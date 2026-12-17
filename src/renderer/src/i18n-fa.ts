@@ -366,7 +366,9 @@ export const fa: Record<string, string> = {
   'MASQUE in MASQUE over HTTP/3': 'MASQUE داخل MASQUE روی HTTP/3',
   'Exits outside Iran another way: a second MASQUE hop inside the first, over TCP. Slower than a single tunnel.': 'راه دیگری برای خروجی خارج از ایران: یک مرحله‌ی MASQUE دیگر داخل اولی، روی TCP. از تونل تکی کندتر است.',
   'Exits outside Iran another way: a second MASQUE hop inside the first. Needs UDP, which some networks block.': 'راه دیگری برای خروجی خارج از ایران: یک مرحله‌ی MASQUE دیگر داخل اولی. به UDP نیاز دارد که بعضی شبکه‌ها مسدود می‌کنند.',
-  'Found a way. Giving HTTP/3, the fastest, a few seconds': 'راهی پیدا شد. چند ثانیه به HTTP/3 که سریع‌ترین است فرصت می‌دهیم',
+  'Found a way. Giving HTTP/3 and WireGuard, the fastest, a few seconds': 'راهی پیدا شد. چند ثانیه به HTTP/3 و WireGuard که سریع‌ترین‌اند فرصت می‌دهیم',
+  'No way through yet; trying WireGuard': 'هنوز راهی باز نشده؛ در حال امتحان WireGuard',
+  'HTTP/3 over IPv6': 'HTTP/3 روی IPv6',
   "This address is a web page, not a subscription. If it is a panel, copy the subscription link from inside it; Bridge couldn't find one by itself": 'این آدرس یک صفحه‌ی وب است، نه اشتراک. اگر پنل است، لینک اشتراک را از داخل آن کپی کنید؛ Bridge خودش لینکی پیدا نکرد',
   "This subscription only has WireGuard (WARP) configs, which Bridge doesn't import. Use Bridge's Free WARP instead": 'این اشتراک فقط کانفیگ WireGuard (WARP) دارد که Bridge آن را وارد نمی‌کند. به‌جایش از WARP رایگان خود Bridge استفاده کنید',
   'WARP + Psiphon': 'WARP + Psiphon',
@@ -430,8 +432,8 @@ export const fa: Record<string, string> = {
   'I understand, find configs': 'متوجه شدم، پیدا کن',
   'Nobody knows who runs these servers. They can see your IP address and which sites you open, and any of them could be run by someone watching its users. Use them to get online and for ordinary browsing, not for logins, banking or anything sensitive.':
     'معلوم نیست این سرورها را چه کسی اداره می‌کند. آن‌ها آی‌پی شما و سایت‌هایی را که باز می‌کنید می‌بینند و ممکن است هر کدام دست کسی باشد که کاربرانش را زیر نظر دارد. فقط برای وصل شدن به اینترنت و گشت‌وگذار معمولی از آن‌ها استفاده کنید، نه برای ورود به حساب‌ها، کارهای بانکی یا هر کار حساسی.',
-  'Bridge downloads public lists from GitHub, tests about 400 configs on your network and keeps the {n} best: fast, steady, and able to open blocked sites. This takes up to 4 minutes and uses up to 100 MB.':
-    'Bridge فهرست‌های عمومی را از GitHub می‌گیرد، حدود ۴۰۰ کانفیگ را روی شبکه‌ی شما تست می‌کند و {n} تای بهتر را نگه می‌دارد: سریع، پایدار و با دسترسی به سایت‌های فیلترشده. این کار تا ۴ دقیقه طول می‌کشد و تا ۱۰۰ مگابایت مصرف می‌کند.',
+  'Bridge downloads public lists from GitHub, tests about 400 configs on your network and keeps the {n} best: fast, steady, and able to open blocked sites. This takes up to 5 minutes and uses up to 125 MB.':
+    'Bridge فهرست‌های عمومی را از GitHub می‌گیرد، حدود ۴۰۰ کانفیگ را روی شبکه‌ی شما تست می‌کند و {n} تای بهتر را نگه می‌دارد: سریع، پایدار و با دسترسی به سایت‌های فیلترشده. این کار تا ۵ دقیقه طول می‌کشد و تا ۱۲۵ مگابایت مصرف می‌کند.',
   'Downloading the public lists…': 'در حال گرفتن فهرست‌های عمومی…',
   'The lists are blocked on this network. Downloading them through WARP…': 'فهرست‌ها روی این شبکه مسدودند. در حال گرفتنشان از طریق WARP…',
   'Testing {n} configs on your network…': 'در حال تست {n} کانفیگ روی شبکه‌ی شما…',
@@ -467,7 +469,8 @@ export const fa: Record<string, string> = {
   'Runs over TCP, for networks that block QUIC / UDP.': 'روی TCP کار می‌کند، برای شبکه‌هایی که QUIC / UDP را مسدود می‌کنند.',
   'Splits the TLS handshake, for networks that reset it (some home internet).': 'دست‌دهی TLS را تکه‌تکه می‌فرستد، برای شبکه‌هایی که آن را قطع می‌کنند (بعضی اینترنت‌های خانگی).',
   "For Hamrah-e Aval (MCI), which filters Cloudflare's IPv4 addresses. Needs IPv6.": 'برای همراه اول که آدرس‌های IPv4 کلادفلر را فیلتر می‌کند. به IPv6 نیاز دارد.',
-  'Classic WARP. Usually blocked in Iran; not tried by Auto.': 'WARP کلاسیک. معمولاً در ایران مسدود است؛ حالت خودکار امتحانش نمی‌کند.',
+  'For Hamrah-e Aval (MCI) too, and faster than HTTP/2. Needs IPv6 and UDP.': 'این هم برای همراه اول است و از HTTP/2 سریع‌تر. به IPv6 و UDP نیاز دارد.',
+  'As fast as HTTP/3 and shows no server name. Gets through on Irancell, usually not on Hamrah-e Aval. Needs UDP.': 'به سرعت HTTP/3 است و اسم سروری نشان نمی‌دهد. روی ایرانسل رد می‌شود، روی همراه اول معمولاً نه. به UDP نیاز دارد.',
   'Saved configs': 'کانفیگ‌های ذخیره‌شده',
   'Disconnect to find configs: Bridge tests every way on your own network.': 'برای پیدا کردن کانفیگ قطع کنید: Bridge همه‌ی روش‌ها را روی شبکه‌ی خود شما تست می‌کند.',
   'Tests every way through your network, looks for several gateways, measures the speed of each (about 10 MB per config) and saves them fastest first. Connecting to a saved config skips the search, so it takes seconds. Got a link from someone? Copy it, then choose Add servers, Links from clipboard.':
@@ -725,6 +728,7 @@ export const fa: Record<string, string> = {
   'Measuring…': 'در حال اندازه‌گیری…',
   '{speed}, then cut': '{speed}، بعد قطع شد',
   'Stopped. Free WARP keeps connecting as before.': 'متوقف شد. WARP رایگان مثل قبل وصل می‌شود.',
+  'Free WARP connects with {way} first ({speed} when measured).': 'WARP رایگان اول با {way} وصل می‌شود (سرعت اندازه‌گیری‌شده: {speed}).',
   'Free WARP connects with {way} and {name} first ({speed} when measured).': 'WARP رایگان اول با {way} و {name} وصل می‌شود (سرعت در اندازه‌گیری: {speed}).',
   'Not run yet, so Free WARP races every way and takes the first that works.': 'هنوز اجرا نشده، پس WARP رایگان همه‌ی راه‌ها را هم‌زمان امتحان می‌کند و اولین راهی را که کار کند برمی‌دارد.',
   'Free WARP races every way again': 'WARP رایگان دوباره همه‌ی راه‌ها را امتحان می‌کند',
