@@ -141,3 +141,47 @@ func TestLocalAddresses(t *testing.T) {
 		}
 	}
 }
+
+func TestUnreachableAnswersTheProgram(t *testing.T) {
+	app, site := [4]byte{192, 168, 1, 5}, [4]byte{57, 144, 34, 34}
+	// Short and full-size packets: the answer can be longer than the packet it answers.
+	for _, size := range []int{1, 1200} {
+		raw := ipv4Frame(protoUDP, app, site, 50123, 443, 0, make([]byte, size))
+		buf := make([]byte, 1514)
+		n := copy(buf, raw)
+		f, ok := ParseFrame(buf[:n])
+		if !ok {
+			t.Fatal("not parsed")
+		}
+		n = f.Unreachable()
+		if n != 14+20+8+28 {
+			t.Fatalf("length %d", n)
+		}
+		out := buf[:n]
+		if out[0] != 2 || out[6] != 1 {
+			t.Error("the Ethernet addresses are not swapped")
+		}
+		ip := out[14:]
+		if [4]byte(ip[12:16]) != site || [4]byte(ip[16:20]) != app || ip[9] != protoICMP {
+			t.Errorf("wrong IP header % x", ip[:20])
+		}
+		if int(binary.BigEndian.Uint16(ip[2:])) != len(ip) {
+			t.Error("wrong IP length")
+		}
+		if fold(sum(ip[:20], 0)) != 0 || fold(sum(ip[20:], 0)) != 0 {
+			t.Error("a checksum is wrong")
+		}
+		if ip[20] != 3 || ip[21] != 3 {
+			t.Error("not port unreachable")
+		}
+		// What tells Windows which socket it is about.
+		quoted := ip[28:]
+		if [4]byte(quoted[12:16]) != app || [4]byte(quoted[16:20]) != site || binary.BigEndian.Uint16(quoted[20:]) != 50123 || binary.BigEndian.Uint16(quoted[22:]) != 443 {
+			t.Errorf("wrong quote % x", quoted)
+		}
+	}
+	tcp, _ := ParseFrame(ipv4Frame(protoTCP, app, site, 50123, 443, tcpSYN, nil))
+	if tcp.Unreachable() != 0 {
+		t.Error("TCP is left alone")
+	}
+}

@@ -40,6 +40,7 @@ type Router struct {
 	udpOf    map[uint16]uint16
 	isTCP    map[uint16]bool // local proxy ports, to spot their replies
 	isUDP    map[uint16]bool
+	noQuic   atomic.Bool // the VPN carries TCP only (see Config.NoQuic)
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -81,6 +82,7 @@ func NewRouter(c *Config) (*Router, error) {
 		ctx:     ctx,
 		cancel:  cancel,
 	}
+	r.noQuic.Store(c.NoQuic)
 	for _, inbound := range r.rules.Ports() {
 		p, err := NewProxy(inbound, c.User, c.Password, r.nat)
 		if err != nil {
@@ -243,6 +245,16 @@ func (r *Router) noProgram(udp bool, src, dst netip.AddrPort, err error) {
 	r.sampleMu.Unlock()
 }
 
+// refuse answers a UDP packet with "port unreachable", so the program tries TCP at once.
+func refuse(f Frame, b *A.IntermediateBuffer) A.FilterAction {
+	n := f.Unreachable()
+	if n == 0 {
+		return A.FilterActionDrop
+	}
+	b.Length = uint32(n)
+	return A.FilterActionRedirect
+}
+
 // outgoing decides about one packet leaving the computer.
 func (r *Router) outgoing(_ A.Handle, b *A.IntermediateBuffer) A.FilterAction {
 	f, ok := ParseFrame(b.Buffer[:b.Length])
@@ -269,6 +281,10 @@ func (r *Router) outgoing(_ A.Handle, b *A.IntermediateBuffer) A.FilterAction {
 
 	key := FlowKey{dst, f.SrcPort()}
 	flow := r.nat.Get(tcp, key)
+	quic := !tcp && f.DstPort() == 443 && r.noQuic.Load()
+	if quic && flow != nil {
+		return refuse(f, b)
+	}
 	// A new connection on the port of one that closed a moment ago (or that went to another port)
 	// starts over, instead of being sent after the old one and forgotten 30 seconds later.
 	if flow != nil && tcp && f.Flags()&(tcpSYN|tcpACK) == tcpSYN && (flow.closed.Load() != 0 || flow.Dst.Port() != f.DstPort()) {
@@ -302,6 +318,9 @@ func (r *Router) outgoing(_ A.Handle, b *A.IntermediateBuffer) A.FilterAction {
 	// back to IPv4 instead of going around the VPN.
 	if f.V6() {
 		return A.FilterActionDrop
+	}
+	if quic {
+		return refuse(f, b)
 	}
 	proxyPort := r.tcpOf[inbound]
 	if !tcp {

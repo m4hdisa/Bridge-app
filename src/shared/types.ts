@@ -1,7 +1,7 @@
 // Types shared by the main process (Node) and the renderer (UI).
-import type { FreeKind, Hop, WayTest } from './ways'
+import type { FreeKind, Hop, Relay, WayKind, WayTest } from './ways'
 
-export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp' | 'firefox' | 'opera' | 'veepn' | 'tor' | 'chain'
+export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp' | 'firefox' | 'psiphon' | 'opera' | 'veepn' | 'vpngate' | 'tor' | 'chain'
 
 /** A sing-box outbound object, without its `tag` (the tag is assigned when the config is built). */
 export type Outbound = Record<string, unknown> & { type: Protocol }
@@ -34,8 +34,11 @@ export interface ServerProfile {
   publicConfig?: { downMbps?: number; exit?: string }
   /** Set on the Firefox VPN server (Mozilla's free proxies through Arman VPN's core); `outbound` is only a placeholder. `location` is a country code, missing for the recommended one. `psiphon`: Psiphon runs inside it, leaving from that country ('auto': any). */
   firefox?: { location?: string; psiphon?: string }
-  /** Set on Opera, VeePN and Tor (one hop) and on the combined tunnel (two: the outer one first); `outbound` is only a placeholder. */
-  way?: { hops: Hop[] }
+  /**
+   * Set on Psiphon, Opera, VeePN and Tor, and on the advanced connection (protocol "chain"); `outbound` is
+   * only a placeholder. Two hops: the outer one first. One hop: `relay` says what carries it, 'auto' when missing.
+   */
+  way?: { hops: Hop[]; relay?: Relay }
 }
 
 /** A Mozilla account signed in to Firefox VPN, with what is left of its monthly data. */
@@ -450,11 +453,16 @@ export interface CoreStatus {
   warpFirefox?: WarpFirefox
   /** On Firefox VPN with Psiphon chosen inside it: whether it runs, or didn't connect and Firefox VPN is used alone. */
   firefoxPsiphon?: 'on' | 'failed'
-  /** On Opera, VeePN, Tor or the combined tunnel: the tunnels it goes through, the outer one first. */
+  /** On Psiphon, Opera, VeePN, Tor or the advanced connection: the tunnels it goes through, the outer one first; while connecting, the ones being tried. */
   hops?: Hop[]
+  /** The relays (or the computer's own line, 'none') that didn't answer before the one in use did. */
+  relaysFailed?: (WayKind | 'none')[]
 }
 
-/** Opera's or VeePN's locations, as the network named them last. */
+/** The networks that say where they can leave from. */
+export type PlacesKind = 'opera' | 'veepn' | 'vpngate'
+
+/** Opera's, VeePN's or VPN Gate's locations, as the network named them last. */
 export interface WayPlace {
   code: string
   country?: string
@@ -629,17 +637,17 @@ export interface BridgeApi {
   setFirefoxLocation(code: string): Promise<void>
   /** Psiphon inside Firefox VPN: '' is off, 'auto' any country, or a country code. Reconnects if it is in use. */
   setFirefoxPsiphon(choice: string): Promise<void>
-  /** Adds Opera, VeePN or Tor (once) and selects it. Location: '' lets the network pick. Reconnects if it is in use. */
-  useFreeWay(kind: FreeKind, location?: string): Promise<void>
-  /** Sets the combined tunnel (the outer hop first) and selects it. */
-  useCombined(hops: Hop[]): Promise<void>
-  /** Opera's and VeePN's locations. Asks the network when none are known yet. */
-  freePlaces(kind: 'opera' | 'veepn'): Promise<WayPlace[]>
+  /** Adds Psiphon, Opera, VeePN or Tor (once) and selects it. Location: '' lets the network pick. Reconnects if it is in use. */
+  useFreeWay(kind: FreeKind, location?: string, relay?: Relay): Promise<void>
+  /** Sets the advanced connection and selects it: two hops (the outer one first), or one with its relay. */
+  useAdvanced(hops: Hop[], relay?: Relay): Promise<void>
+  /** Opera's, VeePN's and VPN Gate's locations. Asks the network when none are known yet. */
+  freePlaces(kind: PlacesKind): Promise<WayPlace[]>
   getTorBridges(): Promise<TorBridges>
   setTorBridges(text: string): Promise<TorBridges>
   /** Each bridge's real handshake, fastest first. */
   testTorBridges(): Promise<TorBridges>
-  /** The full test: opens every way in with real traffic (while disconnected) and selects the best. Progress arrives through onWayTest. */
+  /** The full test: opens every free way, alone and inside each other, with real traffic (while disconnected) and selects the best. Progress arrives through onWayTest. */
   testWays(): Promise<WayTest>
   stopWayTest(): Promise<void>
   getWayTest(): Promise<WayTest | undefined>

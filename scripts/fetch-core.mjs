@@ -254,7 +254,7 @@ function buildHello() {
   console.log(`Hidden-name helper -> ${helloDir}`)
 }
 
-// Opera's free VPN, VeePN's free locations, and what finds a way into Tor (see src/main/free.ts): Bridge's
+// Opera's free VPN, VeePN's free locations, VPN Gate, and what finds a way into Tor (see src/main/ways.ts): Bridge's
 // own bridge-free.exe, built here from native/free.
 const freeDir = join(root, 'resources', 'free')
 
@@ -267,13 +267,21 @@ function buildFree() {
     env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' },
     stdio: 'inherit'
   })
+  // gVisor's own copy of the Apache License, from the module the build just used.
+  const gvisor = execFileSync(goTool(), ['list', '-m', '-f', '{{.Dir}}', 'gvisor.dev/gvisor'], { cwd: join(root, 'native', 'free'), encoding: 'utf8' }).trim()
+  cpSync(join(gvisor, 'LICENSE'), join(freeDir, 'LICENSE-Apache-2.0.txt'))
   writeFileSync(
     join(freeDir, 'SOURCE.txt'),
     [
       'bridge-free.exe: part of Bridge (GPL-3.0-or-later), source in native/free.',
       "How Opera's and VeePN's services are spoken to follows opera-proxy (github.com/Snawoot/opera-proxy and",
       '  github.com/Alexey71/opera-proxy, MIT) and VPeeN (github.com/SirBNL/VPeeN, MIT).',
-      'Not made, owned, sponsored or endorsed by Opera, VeePN or the Tor Project.',
+      "VPN Gate's servers are found through the list it publishes for clients of one's own (vpngate.net),",
+      '  and reached with an OpenVPN client of Bridge\'s own, written for it.',
+      'Built on gVisor (gvisor.dev) and github.com/google/btree, both Apache-2.0 (Copyright The gVisor Authors,',
+      '  Copyright Google Inc.; license text in LICENSE-Apache-2.0.txt), and golang.org/x/sys and x/time',
+      '  (BSD-3-Clause, Copyright The Go Authors).',
+      'Not made, owned, sponsored or endorsed by Opera, VeePN, the VPN Gate project or the Tor Project.',
       ''
     ].join('\r\n')
   )

@@ -15,10 +15,10 @@ import { answerAddresses } from '../src/main/dnsrelay'
 import { hasInternetIpv6, proxyCleanupCommand } from '../src/main/system'
 import { findPathMtu, recommendMtu } from '../src/main/mtu'
 import { adapterDialer, averageMbps } from '../src/main/speedtest'
-import { fastestTry, fastWay, speedFindTries } from '../src/main/warp'
+import { fastestTry, fastWay, newWarpServer, speedFindTries } from '../src/main/warp'
 import { Store } from '../src/main/store'
-import { bridgeLines, torrc } from '../src/main/ways'
-import { bestWay, canNest, wayScore, type WayTry } from '../src/shared/ways'
+import { bridgeLines, newWayServer, torrc } from '../src/main/ways'
+import { bestWay, canNest, relayOrder, wayScore, waysToTest, wayTitle, type WayTry } from '../src/shared/ways'
 import type { DirectDns } from '../src/main/resolve'
 import type { AppRule, ConnectionMode, ServerProfile, Settings } from '../src/shared/types'
 
@@ -498,12 +498,33 @@ console.log('MTU finder')
 
     console.log('\nFree ways and the full test:')
     const same = (name: string, got: unknown, want: unknown) => (JSON.stringify(got) === JSON.stringify(want) ? ok(name) : fail(name, JSON.stringify(got)))
-    same('no network inside itself, Psiphon only inside', [canNest({ kind: 'warp' }, { kind: 'warp' }), canNest({ kind: 'psiphon' }, { kind: 'warp' }), canNest({ kind: 'opera' }, { kind: 'warp' })], [false, false, true])
+    same('no network inside itself, any inside another', [canNest({ kind: 'warp' }, { kind: 'warp' }), canNest({ kind: 'psiphon' }, { kind: 'warp' }), canNest({ kind: 'firefox' }, { kind: 'opera' })], [false, true, true])
+    same('relays: your own internet first, never itself or Firefox VPN', relayOrder('opera'), ['none', 'warp', 'veepn', 'tor'])
+    same('relays: the last one that worked next, the one that died last', [relayOrder('tor', 'opera'), relayOrder('tor', 'opera', 'none')], [['none', 'opera', 'warp', 'veepn'], ['opera', 'warp', 'veepn', 'none']])
+    same('relays: Psiphon by itself first too', relayOrder('psiphon').slice(0, 2), ['none', 'warp'])
+    same('the Discord activity names the tunnels', [wayTitle([{ kind: 'firefox' }, { kind: 'opera' }]), wayTitle([{ kind: 'warp' }, { kind: 'tor', location: 'DE' }], true), wayTitle([{ kind: 'veepn' }]), wayTitle([{ kind: 'server', serverId: 'x' }, { kind: 'warp' }])], ['Opera inside Firefox VPN', 'Tor through WARP', 'VeePN', 'WARP inside own server'])
+    const tested = waysToTest(true)
+    same('the full test: each alone and each inside each other, none of your own servers', [tested.length, tested.some((w) => w.some((h) => h.kind === 'server')), tested.some((w) => w.map((h) => h.kind).join() === 'firefox,opera'), waysToTest(false).some((w) => w.some((h) => h.kind === 'firefox'))], [41, false, true, false])
+    const pairs = (kind: string) => tested.filter((w) => w.length === 2 && w.some((h) => h.kind === kind)).map((w) => w.map((h) => h.kind).join('>'))
+    same('the full test: VPN Gate alone and inside the fast ways only, never outside', pairs('vpngate'), ['warp>vpngate', 'firefox>vpngate', 'opera>vpngate', 'veepn>vpngate'])
+    same('relays: never VPN Gate, whose servers belong to volunteers', relayOrder('opera').includes('vpngate'), false)
+    {
+      const file = join(dir, 'old-state.json')
+      const moved = (warpPsiphon: string) => {
+        writeFileSync(file, JSON.stringify({ servers: [{ ...newWarpServer(), id: 'w' }, newWayServer('c', [{ kind: 'warp' }, { kind: 'opera' }])], selectedServerId: 'w', settings: { settingsVersion: 3, warpPsiphon } }))
+        const s = new Store(file).state
+        const on = s.servers.find((x) => x.id === s.selectedServerId)
+        return [on?.protocol, on?.way?.hops[0].location ?? '', s.settings.warpPsiphon]
+      }
+      same('Psiphon inside WARP becomes Psiphon with its country', moved('DE'), ['psiphon', 'DE', ''])
+      same('Psiphon from any country', moved('auto'), ['psiphon', '', ''])
+      same("WARP's own choices stay", [moved(''), moved('IR'), moved('fast:DE'), moved('firefox')], [['warp', '', ''], ['warp', '', 'IR'], ['warp', '', 'fast:DE'], ['warp', '', 'firefox']])
+    }
     same('two of your own servers, not the same one twice', [canNest({ kind: 'server', serverId: 'a' }, { kind: 'server', serverId: 'b' }), canNest({ kind: 'server', serverId: 'a' }, { kind: 'server', serverId: 'a' })], [true, false])
     const sites = (n: number): WayTry['sites'] => [0, 1, 2, 3, 4].map((i) => ({ name: String(i), state: i < n ? 'ok' : 'dead' }))
     const way = (x: Partial<WayTry>): WayTry => ({ hops: [{ kind: 'warp' }], state: 'ok', pingMs: 100, mbps: 40, sites: sites(5), udp: true, probes: 20, lost: 0, ...x })
     same('one that was cut is never the best', bestWay([way({ state: 'cut', mbps: 900 }), way({ state: 'fail' }), way({ mbps: 2 })]), 2)
-    same('nothing held: no best', bestWay([way({ state: 'cut' }), way({ state: 'answered' })]), undefined)
+    same('nothing held: no best', bestWay([way({ state: 'cut' }), way({ state: 'skipped' })]), undefined)
     same('opening the sites beats a little more speed', bestWay([way({ mbps: 50, sites: sites(2) }), way({ mbps: 30 })]), 1)
     same('losing requests costs', wayScore(way({ lost: 5 })) < wayScore(way({})) / 2, true)
     same('only whole Tor bridge lines are taken', bridgeLines('Bridge obfs4 192.0.2.4:443 ABCD cert=x iat-mode=0\n# note\nobfs4 example.com:443 AB\nwebtunnel [2001:db8::1]:443 AB url=https://a.example/x\nobfs4 192.0.2.4:443 ABCD cert=x iat-mode=0'), ['obfs4 192.0.2.4:443 ABCD cert=x iat-mode=0', 'webtunnel [2001:db8::1]:443 AB url=https://a.example/x'])

@@ -533,9 +533,9 @@ export const WARP_FIREFOX_REST_MS = 5 * 60 * 1000
 export const WARP_CUTS_TO_AVOID = 2
 export const WARP_CUTS_WINDOW_MS = 10 * 60 * 1000
 
-/** Psiphon alone, dialling out through a local SOCKS proxy (Firefox VPN). `data` is where it keeps its files. */
-export function psiphonArgs(port: number, proxyPort: number, data: string, bin: string, region?: string): string[] {
-  return ['--psiphon-only', '--bind', `127.0.0.1:${port}`, '--upstream', `socks5://127.0.0.1:${proxyPort}`, '--psiphon-bin', bin, '--psiphon-dir', data, '--config', `${data}.toml`, ...(region ? ['--psiphon-region', region] : [])]
+/** Psiphon alone, on the computer's own line or through a local SOCKS proxy (another tunnel). `data` is where it keeps its files. */
+export function psiphonArgs(port: number, proxyPort: number | undefined, data: string, bin: string, region?: string): string[] {
+  return ['--psiphon-only', '--bind', `127.0.0.1:${port}`, ...(proxyPort ? ['--upstream', `socks5://127.0.0.1:${proxyPort}`] : []), '--psiphon-bin', bin, '--psiphon-dir', data, '--config', `${data}.toml`, ...(region ? ['--psiphon-region', region] : [])]
 }
 
 export interface PsiphonChain {

@@ -46,7 +46,7 @@ const api: BridgeApi = {
   onFirefoxInfo: subscribe('firefoxInfo'),
   onWarpSpeed: subscribe('warpSpeed'),
   useFreeWay: invoke('useFreeWay'),
-  useCombined: invoke('useCombined'),
+  useAdvanced: invoke('useAdvanced'),
   freePlaces: invoke('freePlaces'),
   getTorBridges: invoke('getTorBridges'),
   setTorBridges: invoke('setTorBridges'),

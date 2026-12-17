@@ -21,6 +21,9 @@ type Config struct {
 	// this range (sing-box's fake IPs), and connections to them go to this inbound, which knows
 	// the name behind each address.
 	Sites *SitesRule `json:"sites,omitempty"`
+	// The VPN carries TCP only (Opera, VeePN, Tor), so QUIC is refused at once. "quic off" and
+	// "quic on" on stdin change it later, when Bridge switches servers.
+	NoQuic bool `json:"noQuic,omitempty"`
 }
 
 type SitesRule struct {

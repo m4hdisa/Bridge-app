@@ -1,8 +1,8 @@
 // The free ways in that Bridge can open, alone or one inside another (a combined tunnel).
 // Shared by the main process, which opens them, and the window, which draws them.
 
-/** `server` is one of the user's own servers; `psiphon` only runs inside another way. */
-export type WayKind = 'warp' | 'firefox' | 'opera' | 'veepn' | 'tor' | 'psiphon' | 'server'
+/** `server` is one of the user's own servers. */
+export type WayKind = 'warp' | 'firefox' | 'opera' | 'veepn' | 'vpngate' | 'tor' | 'psiphon' | 'server'
 
 /** One tunnel. `location` is a country code (for Opera and VeePN, their own location code); missing lets the network pick. */
 export interface Hop {
@@ -12,7 +12,7 @@ export interface Hop {
 }
 
 /** The networks that are a card of their own on the Servers page. */
-export const FREE_KINDS = ['opera', 'veepn', 'tor'] as const
+export const FREE_KINDS = ['psiphon', 'opera', 'veepn', 'vpngate', 'tor'] as const
 export type FreeKind = (typeof FREE_KINDS)[number]
 
 /** Names of networks and programs, the same in every language. */
@@ -21,14 +21,15 @@ export const WAY_NAMES: Record<Exclude<WayKind, 'server'>, string> = {
   firefox: 'Firefox VPN',
   opera: 'Opera',
   veepn: 'VeePN',
+  vpngate: 'VPN Gate',
   tor: 'Tor',
   psiphon: 'Psiphon'
 }
 
 /** What can be the outer tunnel, the one the internet provider sees. */
-export const OUTER_KINDS: WayKind[] = ['warp', 'firefox', 'opera', 'veepn', 'tor', 'server']
+export const OUTER_KINDS: WayKind[] = ['warp', 'firefox', 'psiphon', 'opera', 'veepn', 'vpngate', 'tor', 'server']
 /** What can run inside it: the sites see this one. */
-export const INNER_KINDS: WayKind[] = ['warp', 'psiphon', 'firefox', 'opera', 'veepn', 'tor', 'server']
+export const INNER_KINDS: WayKind[] = ['warp', 'psiphon', 'firefox', 'opera', 'veepn', 'vpngate', 'tor', 'server']
 
 /** Whether `inner` can run inside `outer`. A network inside itself adds nothing. */
 export function canNest(outer: Hop, inner: Hop): boolean {
@@ -47,6 +48,42 @@ export const WAY_PRESETS: { outer: WayKind; inner: WayKind; why: string }[] = [
   { outer: 'warp', inner: 'tor', why: 'Most private; slow' }
 ]
 
+/**
+ * What carries a single way to its network: `auto` starts on the computer's own line and moves to
+ * another free way when that doesn't answer, `none` stays on the own line.
+ */
+export type Relay = 'auto' | 'none'
+
+/**
+ * The relays `auto` may use, in this order; the first is the computer's own line. Never Firefox VPN,
+ * which spends the user's monthly data, so that one is only used when chosen; nor VPN Gate, whose
+ * servers belong to volunteers who may log who connects.
+ */
+const RELAYS: (WayKind | 'none')[] = ['none', 'warp', 'opera', 'veepn', 'tor']
+
+/**
+ * The order to try relays in. A way picked by itself goes by itself: the computer's own line always has the
+ * first go, then the relay that worked last. Only one that just died, also the own line, waits for the end.
+ */
+export function relayOrder(inner: WayKind, last?: WayKind | 'none', dead?: WayKind | 'none'): (WayKind | 'none')[] {
+  const all = RELAYS.filter((r) => r !== inner)
+  const rank = (r: WayKind | 'none') => (r === dead ? 3 : r === 'none' ? 0 : r === last ? 1 : 2)
+  return all.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).map((x) => x.r)
+}
+
+/**
+ * VPN Gate is only tried by itself and inside the fast ways that carry it best: as the outer tunnel the
+ * internet provider would see plain OpenVPN, and the test would grow by a third for little.
+ */
+const ONLY_INSIDE: Partial<Record<WayKind, WayKind[]>> = { vpngate: ['warp', 'firefox', 'opera', 'veepn'] }
+
+/** What the full test tries: each free way alone, and each inside each other. */
+export function waysToTest(firefox: boolean): Hop[][] {
+  const kinds: WayKind[] = ['warp', ...(firefox ? (['firefox'] as const) : []), ...FREE_KINDS]
+  const fits = (outer: WayKind, inner: WayKind) => outer !== inner && !ONLY_INSIDE[outer] && (ONLY_INSIDE[inner]?.includes(outer) ?? true)
+  return [...kinds.map((k): Hop[] => [{ kind: k }]), ...kinds.flatMap((outer) => kinds.filter((k) => fits(outer, k)).map((inner): Hop[] => [{ kind: outer }, { kind: inner }]))]
+}
+
 /** `refused`: the site answered, but doesn't serve this exit. `dead`: nothing came back. */
 export interface SiteCheck {
   name: string
@@ -56,13 +93,8 @@ export interface SiteCheck {
 /** One way the full test tried. */
 export interface WayTry {
   hops: Hop[]
-  /** The name of the user's own server, for a `server` hop. */
-  name?: string
-  /**
-   * `cut`: it carried traffic, then stopped within half a minute. `answered`: one of the user's own
-   * servers that answered, but wasn't among the fastest, which alone get the long test.
-   */
-  state: 'waiting' | 'connecting' | 'measuring' | 'holding' | 'ok' | 'answered' | 'cut' | 'fail'
+  /** `cut`: it carried traffic, then stopped while it was watched. `skipped`: enough good ways were found before its turn. */
+  state: 'waiting' | 'connecting' | 'measuring' | 'holding' | 'ok' | 'cut' | 'fail' | 'skipped'
   /** How long it took to open. */
   readyMs?: number
   /** A request's time through it (the middle of several), and how much that varies. */
@@ -75,7 +107,9 @@ export interface WayTry {
   sites?: SiteCheck[]
   /** Calls and games: whether UDP passes. */
   udp?: boolean
-  /** Requests over the half minute it was watched, and how many got no answer. */
+  /** Its speed wasn't measured: even a fast line couldn't have made it one of the best. */
+  slower?: boolean
+  /** Requests over the time it was watched, and how many got no answer. */
   probes?: number
   lost?: number
   /** The way that opened, when there are several into the same network (WARP over HTTP/3 or HTTP/2, Tor over bridges). */
@@ -90,13 +124,23 @@ export interface WayTest {
   startedAt: number
   finishedAt?: number
   tries: WayTry[]
-  /** What the test does besides the ways themselves: checking the user's own servers first, opening the winner once more at the end. */
-  step?: 'servers' | 'confirm'
+  /** What the test does besides opening the ways: watching the best few, then opening the winner once more. */
+  step?: 'hold' | 'confirm'
   /** The best way was closed, opened again from nothing, and still worked. */
   confirmed?: boolean
   /** Index in `tries` of the one Bridge chose. */
   best?: number
   error?: string
+}
+
+/**
+ * A way in words, for where the app's own drawing can't go (the Discord activity): the tunnels really in
+ * use, the one sites see first. `relayed`: the outer one was Bridge's pick to get there, not the user's.
+ */
+export function wayTitle(hops: Hop[], relayed = false): string {
+  const name = (h: Hop) => (h.kind === 'server' ? 'own server' : WAY_NAMES[h.kind])
+  const [inner, ...outer] = [...hops].reverse()
+  return [name(inner), ...outer.map(name)].join(relayed ? ' through ' : ' inside ')
 }
 
 export function hopsKey(hops: Hop[]): string {

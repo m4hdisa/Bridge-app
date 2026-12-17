@@ -4,7 +4,9 @@ import { AppWindow, Globe, Zap } from 'lucide-react'
 import * as Flags from 'country-flag-icons/react/3x2'
 import { BRIDGE_HOLE_R, BRIDGE_HOLES, BRIDGE_RECTS, LOGO_COLOR, LOGO_TILE } from '../../../shared/logo'
 import { WARP_FIREFOX, warpFullSpeedRegion, type AppRoute } from '../../../shared/types'
-import { Emoji } from './Emoji'
+import firefox from '@/assets/logos/firefox.svg'
+import veepn from '@/assets/logos/veepn.svg'
+import tor from '@/assets/logos/tor.svg'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
@@ -101,10 +103,10 @@ export function Flag({ code, className }: { code?: string; className?: string })
 /** RoundFlag's stand-in "code" for Fastest: a lightning bolt instead of a flag. */
 export const FASTEST = 'fastest'
 
-/** RoundFlag's stand-in "code" for WARP through Firefox VPN: its fox. */
+/** RoundFlag's stand-in "code" for WARP through Firefox VPN: Firefox's logo. */
 export const FOX = 'fox'
 
-/** A country's flag cut to a circle; a globe without a country, a lightning bolt for Fastest, a fox for Firefox VPN. */
+/** A country's flag cut to a circle; a globe without a country, a lightning bolt for Fastest, Firefox's logo for Firefox VPN. */
 export function RoundFlag({ code, className }: { code?: string; className?: string }) {
   if (code === FASTEST) {
     return (
@@ -113,7 +115,7 @@ export function RoundFlag({ code, className }: { code?: string; className?: stri
       </span>
     )
   }
-  if (code === FOX) return <Emoji name="fox" className={cn('size-3.5 shrink-0', className)} />
+  if (code === FOX) return <FirefoxMark className={cn('size-3.5', className)} />
   const Svg = flagSvg(code)
   return (
     <span className={cn('relative inline-flex size-3.5 shrink-0 items-center justify-center overflow-hidden rounded-full', Svg && 'shadow-[0_0_0_1px] shadow-white/15', className)}>
@@ -175,6 +177,30 @@ export function BridgeLogo({ className }: { className?: string }) {
       <rect width="100" height="100" fill="white" mask={`url(#${id}-cut)`} />
     </svg>
   )
+}
+
+// Each network's own logo, only to say which one is meant; they belong to their owners.
+
+export function FirefoxMark({ className }: { className?: string }) {
+  return <img src={firefox} alt="" aria-hidden draggable={false} className={cn('inline-block size-5 shrink-0 select-none', className)} />
+}
+
+export function VeepnMark({ className }: { className?: string }) {
+  return <img src={veepn} alt="" aria-hidden draggable={false} className={cn('inline-block size-5 shrink-0 select-none', className)} />
+}
+
+/** White in its own app; here it takes the text's colour. */
+export function PsiphonMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="-3.2 0 24.7 24.7" fill="currentColor" className={cn('text-foreground size-5 shrink-0', className)} aria-hidden>
+      <path d="M13.9786 3.3727V2.18475C13.9786 0.978035 13.0006 0 11.7939 0H6.55424C5.34753 0 4.36949 0.978035 4.36949 2.18475V3.3727C4.36949 3.63655 4.26395 3.88986 4.07749 4.07749C3.89103 4.26395 3.63773 4.36949 3.3727 4.36949H2.18475C0.978035 4.36949 0 5.34753 0 6.55424C0 7.76213 0.978035 8.74016 2.18475 8.74016C3.39146 8.74016 4.36949 7.76213 4.36949 6.55541V5.36629C4.36949 5.10243 4.47504 4.84913 4.6615 4.6615C4.84796 4.47504 5.10126 4.36949 5.36629 4.36949H12.9818C13.2457 4.36949 13.499 4.47504 13.6866 4.6615C13.8731 4.84796 13.9786 5.10243 13.9786 5.36629V12.4353C13.9786 12.6992 13.8731 12.9537 13.6866 13.1401C13.5002 13.3266 13.2469 13.4321 12.9818 13.4321H2.18592C0.979208 13.4321 0.00117295 14.4102 0.00117295 15.6169V22.4936C0.00117295 23.7003 0.979208 24.6784 2.18592 24.6784C3.39263 24.6784 4.37067 23.7003 4.37067 22.4936V18.7973C4.37067 18.2473 4.81629 17.8005 5.36747 17.8005H11.7951C13.0018 17.8005 13.9798 16.8224 13.9798 15.6157V14.4278C13.9798 14.1639 14.0853 13.9106 14.2718 13.723C14.4583 13.5365 14.7116 13.431 14.9766 13.431H16.0367C17.3138 13.431 18.3493 12.3955 18.3493 11.1184V6.55307C18.3493 5.34636 17.3713 4.36832 16.1645 4.36832H14.9766C14.7127 4.36832 14.4594 4.26278 14.2718 4.07632C14.0853 3.88986 13.9798 3.63655 13.9798 3.37152L13.9786 3.3727Z" />
+    </svg>
+  )
+}
+
+/** Tor Browser's logo, a purple circle with half rings; the mark belongs to The Tor Project. */
+export function TorMark({ className }: { className?: string }) {
+  return <img src={tor} alt="" aria-hidden draggable={false} className={cn('inline-block size-5 shrink-0 select-none', className)} />
 }
 
 /** Shown instead of a country flag when the VPN is Cloudflare WARP: the exit is Cloudflare's network. */

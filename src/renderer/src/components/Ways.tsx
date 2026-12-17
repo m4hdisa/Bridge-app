@@ -1,38 +1,40 @@
 // The free ways in, drawn the same everywhere: an icon and a name per network, the path a connection
-// takes, the rows of the Servers page, and the combined tunnel. The full test is in WayTest.tsx.
+// takes, and the rows of the Servers page. The full test is in WayTest.tsx, the advanced connection in Advanced.tsx.
 import { useEffect, useState, type ReactNode } from 'react'
-import { Check, ChevronDown, Globe, LoaderCircle, Monitor, Server, ShieldCheck, Waypoints } from 'lucide-react'
-import { PSIPHON_REGIONS, type ServerProfile, type TorBridges, type WayPlace } from '../../../shared/types'
-import { canNest, INNER_KINDS, OUTER_KINDS, WAY_NAMES, WAY_PRESETS, type FreeKind, type Hop, type WayKind } from '../../../shared/ways'
+import { Check, ChevronDown, Globe, LoaderCircle, Monitor, Server } from 'lucide-react'
+import { PSIPHON_REGIONS, type HealthCheck, type ServerProfile, type TorBridges, type WayPlace } from '../../../shared/types'
+import { WAY_NAMES, type FreeKind, type Hop, type WayKind, type WayTest, type WayTry } from '../../../shared/ways'
 import { api, type PageProps } from '../App'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
-import { CloudflareMark, countryName, FASTEST, RoundFlag } from '@/components/common'
-import { Emoji } from '@/components/Emoji'
+import { CloudflareMark, countryName, FASTEST, FirefoxMark, PsiphonMark, RoundFlag, TorMark, VeepnMark } from '@/components/common'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 // ---------- names and icons ----------
 
-/** A colour per network, so a tunnel keeps its colour from one end to the other. */
-const COLOR: Record<WayKind, string> = {
+/** Of the box a network's icon stands in. */
+export const COLOR: Record<WayKind, string> = {
   warp: '#F38020',
-  firefox: '#E8509B',
+  firefox: '#9059FF',
   opera: '#FA3A4B',
-  veepn: '#22B8CF',
+  veepn: '#20DF9E',
+  vpngate: '#2BB3C0',
   tor: '#A06BE0',
-  psiphon: '#4C8DFF',
-  server: '#3FB97F'
+  psiphon: '#A3A9B5',
+  server: '#4C8DFF'
 }
 
-/** Simple marks of Bridge's own, not the networks' logos (except Cloudflare's, from Simple Icons). */
+/** The networks' logos; for Opera and VPN Gate, which have none to use here, simple marks of Bridge's own. */
 export function WayIcon({ kind, small, className }: { kind: WayKind; small?: boolean; className?: string }) {
   const size = small ? 'size-4' : 'size-5'
-  if (kind === 'warp') return <CloudflareMark className={cn(small ? 'h-2.5 w-4' : 'h-4 w-6', className)} />
-  if (kind === 'firefox') return <Emoji name="fox" className={cn(small ? 'size-4' : 'size-6', className)} />
+  if (kind === 'warp') return <CloudflareMark className={cn(small ? 'h-2.5! w-4!' : 'h-4! w-6!', className)} />
+  if (kind === 'firefox') return <FirefoxMark className={cn(small ? 'size-4' : 'size-6', className)} />
+  if (kind === 'veepn') return <VeepnMark className={cn(small ? 'size-4' : 'size-6', className)} />
+  if (kind === 'psiphon') return <PsiphonMark className={cn(small ? 'size-4' : 'size-5', className)} />
+  if (kind === 'tor') return <TorMark className={cn(small ? 'size-4' : 'size-5', className)} />
   const props = { className: cn(size, 'shrink-0', className), style: { color: COLOR[kind] } }
   if (kind === 'opera')
     return (
@@ -40,31 +42,37 @@ export function WayIcon({ kind, small, className }: { kind: WayKind; small?: boo
         <ellipse cx="12" cy="12" rx="8" ry="9" fill="none" stroke="currentColor" strokeWidth="4" />
       </svg>
     )
-  if (kind === 'tor')
+  if (kind === 'vpngate')
     return (
-      // An onion's layers.
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden {...props}>
-        <circle cx="12" cy="12" r="9.5" />
-        <path d="M12 6a6 6 0 0 1 0 12M12 9.6a2.4 2.4 0 0 1 0 4.8" strokeLinecap="round" />
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden {...props}>
+        <path d="M3.5 5.5h17M6 9.5h12M8 5.5V20M16 5.5V20" />
       </svg>
     )
-  const Icon = kind === 'veepn' ? ShieldCheck : kind === 'psiphon' ? Waypoints : Server
-  return <Icon {...props} />
+  return <Server {...props} />
 }
 
-export function hopName(hop: Hop, servers?: ServerProfile[], fallback?: string): string {
+/** An icon in a box tinted with its network's colour: the same on the Servers page and in the Dashboard's list. */
+export function IconTile({ color, className, children }: { color: string; className?: string; children: ReactNode }) {
+  return (
+    <span className={cn('grid size-10 shrink-0 place-items-center rounded-lg', className)} style={{ background: `color-mix(in oklab, ${color} 14%, transparent)` }}>
+      {children}
+    </span>
+  )
+}
+
+export function hopName(hop: Hop, servers?: ServerProfile[]): string {
   if (hop.kind !== 'server') return WAY_NAMES[hop.kind]
-  return servers?.find((s) => s.id === hop.serverId)?.name ?? fallback ?? t('Your server')
+  return servers?.find((s) => s.id === hop.serverId)?.name ?? t('Your server')
 }
 
 /** "WARP → Opera", left to right in both languages, like the order the traffic takes. */
-export function HopsLabel({ hops, servers, name }: { hops: Hop[]; servers?: ServerProfile[]; name?: string }) {
+export function HopsLabel({ hops, servers }: { hops: Hop[]; servers?: ServerProfile[] }) {
   return (
     <span dir="ltr" className="inline-flex min-w-0 items-center gap-1.5">
       {hops.map((h, i) => (
         <span key={i} className="inline-flex min-w-0 items-center gap-1.5">
           {i > 0 && <span className="text-muted-foreground">→</span>}
-          <span className="truncate">{hopName(h, servers, name)}</span>
+          <span className="truncate">{hopName(h, servers)}</span>
         </span>
       ))}
     </span>
@@ -75,146 +83,227 @@ export function HopsLabel({ hops, servers, name }: { hops: Hop[]; servers?: Serv
 
 export type PathState = 'idle' | 'connecting' | 'on'
 
-/** One stretch of the path. Every tunnel still around the traffic there is a layer of the tube, the outer one outermost. */
-function Tube({ colors, state, compact }: { colors: string[]; state: PathState; compact?: boolean }) {
-  return (
-    // Reaches into the space beside the icons, so it runs from one icon to the next.
-    <div className={cn('relative flex h-11 min-w-3 flex-1', compact ? '-mx-1' : '-mx-3 @min-[34rem]:-mx-[1.875rem]')} aria-hidden>
-      {colors.length ? (
-        colors.map((color, i) => {
-          const thick = 8 + (colors.length - 1 - i) * 12
-          return (
-            <span
-              key={i}
-              className={cn('absolute inset-x-0.5 rounded-full transition-opacity duration-300', state === 'idle' && 'opacity-70')}
-              style={{
-                height: thick,
-                top: `calc(50% - ${thick / 2}px)`,
-                background: `color-mix(in oklab, ${color} ${i === colors.length - 1 ? 45 : 18}%, transparent)`,
-                boxShadow: `inset 0 0 0 1px color-mix(in oklab, ${color} 55%, transparent)`
-              }}
-            />
-          )
-        })
-      ) : (
-        <span className="border-muted-foreground/40 absolute inset-x-1 top-1/2 border-t border-dashed" />
-      )}
-      {state !== 'idle' && (
-        <span className="absolute inset-x-0.5 top-1/2 -mt-px h-0.5 overflow-hidden rounded-full">
-          <span className={cn('animate-path-flow bg-foreground absolute inset-y-0 w-4 rounded-full', state === 'connecting' && 'opacity-50')} />
-        </span>
-      )}
-    </div>
-  )
+/** One stop on the way: its picture, its name (or a choice) and one line on what it is. */
+export interface PathStop {
+  icon: ReactNode
+  name: ReactNode
+  note?: ReactNode
+  /** How many tunnels traffic is in on the stretch that leads here. */
+  depth?: number
+  /** Traffic enters or leaves a tunnel here. */
+  tunnel?: boolean
+  /** Not settled yet, or not there. */
+  dashed?: boolean
 }
 
-function PathNode({ icon, name, note, on, compact }: { icon: ReactNode; name: ReactNode; note?: string; on?: boolean; compact?: boolean }) {
+/**
+ * One stretch of the way, in Bridge's blue: traffic is the bright line, and a tunnel around another one a
+ * sleeve around it. Outside any tunnel it is dotted.
+ */
+function Leg({ depth, state }: { depth: number; state: PathState }) {
+  if (!depth) return <span className="text-muted-foreground/60 absolute inset-x-0 top-1/2 -mt-px h-0.5 bg-[radial-gradient(circle,currentColor_1px,transparent_1.2px)] bg-[length:7px_2px] bg-repeat-x" />
   return (
-    <div className={cn('flex shrink-0 flex-col items-center gap-1.5 text-center', compact ? 'w-14' : 'w-[4.5rem] @min-[34rem]:w-28')}>
-      <span className={cn('grid size-11 place-items-center rounded-xl border transition-colors', on ? 'border-brand/50 bg-primary/10' : 'bg-muted/60')}>{icon}</span>
-      <span className="flex w-full flex-col leading-tight">
-        <span className="truncate text-xs font-medium">{name}</span>
-        {note && !compact && <span className="text-muted-foreground mt-0.5 text-[0.6875rem] text-balance">{note}</span>}
+    <>
+      {depth > 1 && <span className={cn('bg-brand/15 absolute inset-x-0 top-1/2 h-3 -translate-y-1/2 rounded-full transition-opacity duration-300', state === 'idle' && 'opacity-60')} />}
+      <span className={cn('absolute inset-x-1 top-1/2 h-0.5 -translate-y-1/2 overflow-hidden rounded-full transition-colors duration-300', state === 'on' ? 'bg-brand' : 'bg-brand/45')}>
+        {/* Moving away from this computer. */}
+        {state !== 'idle' && [0, 0.8].map((delay) => <span key={delay} className="animate-path-flow absolute inset-y-0 w-4 rounded-full bg-white/90" style={{ animationDelay: `-${delay}s` }} />)}
       </span>
-    </div>
+    </>
   )
 }
 
-/** This computer, each tunnel's far end and the internet, with the tunnels between them drawn one inside the other. */
-export function PathDiagram({ hops, servers, state = 'idle', exit, compact, className }: { hops: Hop[]; servers?: ServerProfile[]; state?: PathState; exit?: string; compact?: boolean; className?: string }) {
-  const colors = hops.map((h) => COLOR[h.kind])
-  const on = state === 'on'
+/**
+ * The way from this computer to the sites. Every picture of it is this one: with names on the Dashboard and
+ * in the full test, with choices in the advanced connection. `direct` is what doesn't go through the tunnels,
+ * written on the line over the top.
+ */
+export function Path({ stops, state, direct, className }: { stops: PathStop[]; state: PathState; direct?: { on: boolean; label: ReactNode }; className?: string }) {
   return (
     <div className={cn('@container', className)}>
-      <div className="flex items-start" role="img" aria-label={[t('You'), ...hops.map((h) => hopName(h, servers)), t('Internet')].join(' → ')}>
-        <PathNode compact={compact} icon={<Monitor className="size-5" />} name={t('You')} />
-        {hops.map((h, i) => (
-          <div key={i} className="contents">
-            <Tube compact={compact} colors={colors.slice(i)} state={state} />
-            <PathNode
-              compact={compact}
-              on={on}
-              icon={<WayIcon kind={h.kind} />}
-              name={hopName(h, servers)}
-              note={hops.length > 1 && i > 0 ? t('Sites see this') : t('Your provider sees only this')}
-            />
+      <div className="[--gap:0.5rem] @min-[34rem]:[--gap:1rem]">
+        {direct && (
+          // From over the first picture to over the last, with square shoulders like every box here.
+          <div className="relative h-11" style={{ marginInline: `calc((100% - ${stops.length - 1} * var(--gap)) / ${stops.length * 2})` }}>
+            <span className={cn('border-muted-foreground absolute inset-x-0 top-3.5 bottom-2 rounded-t-xl border border-b-0 border-dashed transition-opacity', direct.on ? 'opacity-35' : 'opacity-12')} aria-hidden />
+            <span className="absolute inset-x-0 top-0 flex justify-center">{direct.label}</span>
           </div>
-        ))}
-        <Tube compact={compact} colors={[]} state={state} />
-        <PathNode compact={compact} icon={exit ? <RoundFlag code={exit} className="size-5" /> : <Globe className="size-5" />} name={exit ? countryName(exit) : t('Internet')} />
+        )}
+        <div className="grid items-start gap-x-(--gap)" style={{ gridTemplateColumns: `repeat(${stops.length}, minmax(0, 1fr))` }}>
+          {stops.map((s, i) => (
+            <div key={i} className="relative flex min-w-0 flex-col items-center text-center">
+              {/* From the edge of the picture before this one to the edge of this one. */}
+              {i > 0 && (
+                <span className="absolute start-[calc(-50%-var(--gap)+2rem)] end-[calc(50%+2rem)] top-0 h-12" aria-hidden>
+                  <Leg depth={s.depth ?? 0} state={state} />
+                </span>
+              )}
+              <span className={cn('grid size-12 shrink-0 place-items-center rounded-xl transition-colors duration-300', s.tunnel && state === 'on' ? 'bg-brand/12' : s.dashed ? 'bg-muted/35' : 'bg-muted/70')}>{s.icon}</span>
+              <span className="mt-3 flex h-9 w-full text-sm font-medium @max-[34rem]:text-xs">
+                {/* A name that can't be chosen stands in the same box, fainter. */}
+                {typeof s.name === 'string' ? <span className="bg-muted/30 flex w-full min-w-0 items-center justify-center rounded-lg px-2"><span className="truncate">{s.name}</span></span> : s.name}
+              </span>
+              {s.note && <span className="text-muted-foreground mt-2 text-xs leading-snug text-balance">{s.note}</span>}
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   )
+}
+
+/** On the line over the top: what goes straight to the sites. Its background is the panel's, to break the line. */
+export const directLabel = 'bg-card flex h-7 items-center gap-2 rounded-lg px-3 text-xs'
+
+/** Under the last stop: what it is, and how long a request takes to get there and back, as it is now. */
+export function ExitNote({ ping }: { ping?: HealthCheck }) {
+  if (!ping) return <>{t('Exit location')}</>
+  const ms = ping.latency ?? 0
+  return (
+    <>
+      {t('Exit location')}
+      <span className="@max-[34rem]:hidden"> · </span>
+      <span className={cn('tabular font-medium @max-[34rem]:block', !ping.ok || ms >= 800 ? 'text-destructive' : ms >= 300 ? 'text-warning' : 'text-success')}>
+        {ping.ok ? (
+          <bdi dir="ltr">
+            {ms} {t('ms')}
+          </bdi>
+        ) : (
+          t('Not answering')
+        )}
+      </span>
+    </>
+  )
+}
+
+/** The way through these tunnels, outer first, only to look at. */
+export function PathDiagram({ hops, servers, state = 'idle', exit, ping, direct, className }: { hops: Hop[]; servers?: ServerProfile[]; state?: PathState; exit?: string; /** While connected: the last check through the VPN. */ ping?: HealthCheck; direct?: ReactNode; className?: string }) {
+  const stops: PathStop[] = [
+    { icon: <Monitor className="size-5" />, name: t('You'), note: t('This computer') },
+    ...hops.map((h, i) => ({
+      icon: <WayIcon kind={h.kind} />,
+      name: hopName(h, servers),
+      note: i < hops.length - 1 ? t('Relay') : h.kind === 'server' ? t('Server') : t('Tunnel'),
+      depth: hops.length - i,
+      tunnel: true
+    })),
+    { icon: exit ? <RoundFlag code={exit} className="size-5" /> : <Globe className="size-5" />, name: exit ? countryName(exit) : t('Sites'), note: <ExitNote ping={ping} /> }
+  ]
+  return <Path stops={stops} state={state} direct={direct ? { on: true, label: <span className={directLabel}>{direct}</span> } : undefined} className={className} />
 }
 
 // ---------- one row per way ----------
 
-/** Whether a row shows its details, remembered between visits. */
-export function useOpen(id: string): [boolean, (open: boolean) => void] {
-  const key = `bridge.open.${id}`
-  const [open, set] = useState(() => localStorage.getItem(key) === '1')
-  return [
-    open,
-    (v) => {
-      localStorage.setItem(key, v ? '1' : '0')
-      set(v)
-    }
-  ]
+/** Which free way shows its details on the Servers page; one at a time. */
+export interface OpenWay {
+  id?: string
+  toggle: (id?: string) => void
 }
 
-/** A way on the Servers page: what it is, where it leaves from, whether it is in use, and its details on demand. */
+/** What the last full test found for a way by itself. */
+export function useTested(): (kind: WayKind) => WayTry | undefined {
+  const [test, setTest] = useState<WayTest>()
+  useEffect(() => {
+    void api.getWayTest().then((x) => setTest((cur) => cur ?? x))
+    return api.onWayTest(setTest)
+  }, [])
+  return (kind) => test?.tries.find((x) => x.hops.length === 1 && x.hops[0].kind === kind && (x.state === 'ok' || x.state === 'cut' || x.state === 'fail'))
+}
+
+/** The first few flags, overlapping, and how many more there are. */
+function FlagRow({ codes }: { codes: string[] }) {
+  const shown = codes.slice(0, 5)
+  return (
+    <span className="flex items-center">
+      {shown.map((code) => (
+        <RoundFlag key={code} code={code} className="ring-card -me-1 size-4.5 ring-2" />
+      ))}
+      {codes.length > shown.length && <span className="text-muted-foreground tabular ms-2.5 text-xs">+{codes.length - shown.length}</span>}
+    </span>
+  )
+}
+
+/**
+ * A free way in the Servers page's list: what it is, how it did in the last full test, where it leaves from,
+ * and whether it is in use. Pressing the row opens its locations and the rest under it.
+ */
 export function WayRow(props: {
+  id: string
   icon: ReactNode
+  /** Of the box its icon stands in. */
+  color: string
   title: string
   description: ReactNode
   badge?: ReactNode
-  location?: ReactNode
+  /** The place chosen, or the places there are. */
+  place?: { code?: string; name: string }
+  flags?: string[]
+  /** Instead of flags. */
+  where?: string
+  tested?: WayTry
   selected: boolean
   onUse?: () => void
   useLabel?: string
-  open: boolean
-  onOpen: (open: boolean) => void
-  children?: ReactNode
+  open: OpenWay
+  children: ReactNode
 }) {
-  const { icon, title, description, badge, location, selected, onUse, useLabel, open, onOpen, children } = props
+  const { id, icon, color, title, description, badge, place, flags, where, tested, selected, onUse, useLabel, open, children } = props
+  const isOpen = open.id === id
   return (
-    <div className={cn('transition-colors', selected && 'bg-primary/6')}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-3">
-        <button type="button" className="flex min-w-56 flex-1 cursor-pointer items-center gap-3 text-start outline-none focus-visible:underline" aria-expanded={open} onClick={() => onOpen(!open)}>
-          <span className="bg-muted/60 grid size-10 shrink-0 place-items-center rounded-lg border">{icon}</span>
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-2 text-sm font-medium">
-              {title}
-              {badge}
-            </span>
-            <span className="text-muted-foreground mt-0.5 block text-xs leading-relaxed">{description}</span>
-          </span>
-        </button>
-        <div className="ms-auto flex items-center gap-2">
-          {location}
-          <div className="flex w-20 justify-end">
-            {selected ? (
-              <Badge variant="primary">
-                <Check />
-                {t('In use')}
-              </Badge>
-            ) : (
-              onUse && (
-                <Button size="sm" variant="outline" className="w-full" onClick={onUse}>
-                  {useLabel ?? t('Use')}
-                </Button>
-              )
-            )}
+    <div className={cn('relative', selected && 'bg-primary/6')}>
+      {selected && <span className="bg-brand absolute inset-y-0 start-0 w-0.5" aria-hidden />}
+      <div className={cn('relative flex items-center gap-4 px-5 py-3.5 transition-colors', !selected && 'hover:bg-muted/30')}>
+        {/* The whole row opens the details; its button lies above this. */}
+        <button type="button" aria-expanded={isOpen} aria-label={title} onClick={() => open.toggle(id)} className="absolute inset-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset" />
+        <IconTile color={color}>{icon}</IconTile>
+        <div className="min-w-0 flex-1 leading-tight">
+          <div className="flex items-center gap-2">
+            <span className="truncate font-semibold tracking-[-0.01em]">{title}</span>
+            {badge}
           </div>
-          <Button variant="ghost" size="icon-sm" aria-expanded={open} aria-label={`${title}: ${open ? t('Collapse') : t('Expand')}`} onClick={() => onOpen(!open)}>
-            <ChevronDown className={cn('transition-transform', !open && '-rotate-90 rtl:rotate-90')} />
-          </Button>
+          <div className="text-muted-foreground mt-1 truncate text-xs">{description}</div>
         </div>
+        {tested && (
+          <span className={cn('hidden w-32 shrink-0 text-end text-xs @min-[46rem]:block', tested.state === 'ok' ? 'text-success' : 'text-muted-foreground')}>
+            {tested.state === 'ok' ? <bdi dir="ltr" className="tabular">{[tested.mbps !== undefined && `↓ ${tested.mbps}`, tested.pingMs !== undefined && `${tested.pingMs} ms`].filter(Boolean).join(' · ')}</bdi> : t("Didn't work in the last test")}
+          </span>
+        )}
+        {/* As wide in every row, so the places and the buttons stand in columns. */}
+        <span className="hidden w-36 shrink-0 items-center justify-end @min-[38rem]:flex">
+          {place ? (
+            <span className="flex min-w-0 items-center gap-2 text-xs font-medium">
+              <RoundFlag code={place.code} className="size-4.5" />
+              <span className="truncate">{place.name}</span>
+            </span>
+          ) : flags ? (
+            <FlagRow codes={flags} />
+          ) : (
+            <span className="text-muted-foreground text-end text-xs">{where}</span>
+          )}
+        </span>
+        <span className="flex w-24 shrink-0 justify-end">
+          {selected ? (
+            <Badge variant="primary">
+              <Check />
+              {t('In use')}
+            </Badge>
+          ) : (
+            onUse && (
+              <Button size="sm" variant="outline" className="relative w-full" onClick={onUse}>
+                {useLabel ?? t('Use')}
+              </Button>
+            )
+          )}
+        </span>
+        <ChevronDown className={cn('text-muted-foreground size-4 shrink-0 transition-transform', isOpen && 'rotate-180')} />
       </div>
-      {open && <div className="@container flex flex-col gap-4 px-5 pt-1 pb-5 sm:ps-[4.5rem]">{children}</div>}
+      {isOpen && <div className="@container flex flex-col gap-4 border-t border-dashed px-5 pt-4 pb-5">{children}</div>}
     </div>
   )
 }
+
+/** Radix' Select takes no empty value. */
+const ANY = 'any'
 
 export interface Place {
   value: string
@@ -222,16 +311,54 @@ export interface Place {
   /** RoundFlag's code; missing shows a globe. */
   code?: string
   note?: string
+  /** Its own mark instead of the note, such as a ping. */
+  end?: ReactNode
 }
 
-/** Radix' Select takes no empty value. */
-const ANY = 'any'
+/** The locations, each with its flag. The first group, what picks for you, is set apart from the countries under it. */
+export function PlaceGrid({ groups, value, onPick }: { groups: Place[][]; /** Missing while another way is in use, so only one location on the page looks picked. */ value?: string; onPick: (value: string) => void }) {
+  return (
+    <div role="radiogroup" aria-label={t('Location')} className="flex flex-col">
+      {groups
+        .filter((g) => g.length)
+        .map((group, i, all) => (
+          <div key={i} className={cn('grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-1', i < all.length - 1 && 'mb-3 border-b pb-3')}>
+            {group.map((p) => {
+              const on = value === p.value
+              return (
+                <button
+                  key={p.value || ANY}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => !on && onPick(p.value)}
+                  className={cn(
+                    'flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                    on ? 'border-brand/50 bg-primary/8' : 'hover:bg-muted/40 border-transparent'
+                  )}
+                >
+                  <RoundFlag code={p.code} className="size-5" />
+                  <span className="flex min-w-0 flex-1 flex-col leading-tight">
+                    <span className="truncate text-sm font-medium">{p.name}</span>
+                    {p.note && <span className="text-muted-foreground truncate text-xs">{p.note}</span>}
+                  </span>
+                  {p.end}
+                  {on && <Check className="text-brand size-4 shrink-0" />}
+                </button>
+              )
+            })}
+          </div>
+        ))}
+    </div>
+  )
+}
 
-export function PlaceSelect({ groups, value, onChange, className }: { groups: Place[][]; value: string; onChange: (value: string) => void; className?: string }) {
+export function PlaceSelect({ groups, value, onChange, className, plain, shown }: { groups: Place[][]; value: string; onChange: (value: string) => void; className?: string; /** Only the name, without its flag. */ plain?: boolean; shown?: string }) {
+  const name = shown ?? groups.flat().find((p) => p.value === value)?.name ?? t('Fastest')
   return (
     <Select value={value || ANY} onValueChange={(v) => onChange(v === ANY ? '' : v)}>
       <SelectTrigger aria-label={t('Location')} className={cn('h-8 w-44', className)}>
-        <SelectValue />
+        {plain ? <span className="truncate">{name}</span> : <SelectValue />}
       </SelectTrigger>
       <SelectContent align="end">
         {groups.map((g, i) => (
@@ -252,7 +379,7 @@ export function PlaceSelect({ groups, value, onChange, className }: { groups: Pl
   )
 }
 
-// ---------- Opera, VeePN and Tor ----------
+// ---------- Psiphon, Opera, VeePN, VPN Gate and Tor ----------
 
 /** Countries with many Tor exits. */
 const TOR_COUNTRIES = ['DE', 'NL', 'US', 'FR', 'SE', 'CH', 'AT', 'GB', 'PL', 'RO', 'FI', 'CA']
@@ -263,6 +390,10 @@ const OPERA_PLACES: WayPlace[] = [
 ]
 
 const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
+  psiphon: {
+    description: 'Made to get around filtering, with the country of your choice. No account.',
+    more: "On networks where Psiphon doesn't answer by itself, Bridge reaches it through WARP, Opera, VeePN or Tor. Your traffic passes through the Psiphon network. Not made or endorsed by Psiphon, which may stop it working at any time."
+  },
   opera: {
     description: 'The VPN built into the Opera browser. No account, usually fast.',
     more: "Bridge signs in as a guest, as the Opera browser does, tries every server and keeps the fastest; if one fails, the next takes over. If Opera's sign-in is blocked on your network, Bridge signs in through Tor. Not made or endorsed by Opera, which may stop it working at any time."
@@ -271,47 +402,82 @@ const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
     description: "VeePN's free locations. No account.",
     more: "The free locations of VeePN's browser extension. Bridge tries every server and keeps the fastest. If VeePN's sign-in is blocked on your network, Bridge signs in through Tor. Not made or endorsed by VeePN, which may stop it working at any time."
   },
+  vpngate: {
+    description: 'Servers that volunteers around the world lend for free, mostly in Japan and Korea. No account; calls and games work too.',
+    more: "VPN Gate is a research project of the University of Tsukuba in Japan: volunteers run its servers on their own internet. Bridge tries many at once, keeps the fastest and moves to the next when one stops; inside another tunnel it uses the ones that work over TCP. Each server belongs to a volunteer, who may keep a record of who connected and when: don't use it for anything private. Not made or endorsed by the VPN Gate project."
+  },
   tor: {
     description: 'Private and hard to block, but slower.',
     more: 'Traffic passes three relays, so no single one knows both you and the site. Bridge tries Tor directly, through tested bridges and through snowflake side by side, and keeps the first that carries traffic; next time it starts with that one. Some sites refuse Tor users or ask them extra questions. Not endorsed by the Tor Project.'
   }
 }
 
-const hasPlaces = (kind: WayKind) => kind === 'opera' || kind === 'veepn' || kind === 'tor' || kind === 'psiphon'
+export const hasPlaces = (kind: WayKind) => kind === 'opera' || kind === 'veepn' || kind === 'vpngate' || kind === 'tor' || kind === 'psiphon'
 
-/** Where a hop leaves from: what the network picks by itself, then its places. */
-function HopPlace({ hop, onChange, className }: { hop: Hop; onChange: (location: string) => void; className?: string }) {
-  const [found, setFound] = useState<WayPlace[]>([])
+/** Where a network can leave from: what it picks by itself, then its places. `loading` while VeePN or VPN Gate is asked for its list. */
+function usePlaces(hop: Hop): { groups: Place[][]; loading: boolean } {
+  const [found, setFound] = useState<WayPlace[]>()
   useEffect(() => {
-    if (hop.kind === 'veepn') void api.freePlaces('veepn').then(setFound, () => undefined)
+    if (hop.kind === 'veepn' || hop.kind === 'vpngate') void api.freePlaces(hop.kind).then(setFound, () => setFound([]))
   }, [hop.kind])
   const byCountry = hop.kind === 'tor' || hop.kind === 'psiphon'
   const any: Place = byCountry ? { value: '', name: t('Any country') } : { value: '', name: t('Fastest'), code: FASTEST }
   const places: Place[] = byCountry
     ? (hop.kind === 'tor' ? TOR_COUNTRIES : PSIPHON_REGIONS).map((code) => ({ value: code, code, name: countryName(code) }))
-    : (hop.kind === 'opera' ? OPERA_PLACES : found).map((p) => ({ value: p.code, code: p.country, name: p.country ? countryName(p.country) : t(p.name), note: p.country && p.country !== 'SG' ? p.name : undefined }))
+    : (hop.kind === 'opera' ? OPERA_PLACES : (found ?? [])).map((p) => ({ value: p.code, code: p.country, name: p.country ? countryName(p.country) : t(p.name), note: hop.kind === 'veepn' && p.country && p.country !== 'SG' ? t(p.name) : undefined }))
   const value = hop.location ?? ''
   // The chosen one stays visible while the network's own list isn't here yet.
   if (value && !places.some((p) => p.value === value)) places.push({ value, name: value })
-  return <PlaceSelect className={className} groups={places.length ? [[any], places] : [[any]]} value={value} onChange={onChange} />
+  return { groups: [[any], places], loading: (hop.kind === 'veepn' || hop.kind === 'vpngate') && !found }
 }
 
-export function FreeRow({ kind, server, selected, run }: { kind: FreeKind; server?: ServerProfile; selected: boolean; run: PageProps['run'] }) {
-  const [open, setOpen] = useOpen(kind)
+export function HopPlace({ hop, onChange, className, shown }: { hop: Hop; onChange: (location: string) => void; className?: string; /** Instead of the place chosen: where it really leaves. */ shown?: string }) {
+  return <PlaceSelect className={className} plain shown={shown} groups={usePlaces(hop).groups} value={hop.location ?? ''} onChange={onChange} />
+}
+
+/** A network's locations as the grid. Mounted only while its row is open, so VeePN and VPN Gate are asked for their lists only then. */
+function FreePlaces({ hop, selected, run }: { hop: Hop; selected: boolean; run: PageProps['run'] }) {
+  const { groups, loading } = usePlaces(hop)
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="text-sm font-medium">{t('Location')}</div>
+      <PlaceGrid groups={groups} value={selected ? (hop.location ?? '') : undefined} onPick={(location) => void run(() => api.useFreeWay(hop.kind as FreeKind, location))} />
+      {loading && (
+        <div className="text-muted-foreground flex items-center gap-2 px-3 text-xs">
+          <LoaderCircle className="size-3.5 animate-spin" />
+          {t('Getting the locations…')}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** VeePN's free locations, as a hint on its row; opened, it asks for the real list. */
+const VEEPN_COUNTRIES = ['NL', 'FR', 'GB', 'US', 'SG']
+
+export function FreeRow({ kind, server, selected, tested, open, run }: { kind: FreeKind; server?: ServerProfile; selected: boolean; tested?: WayTry; open: OpenWay; run: PageProps['run'] }) {
   const hop: Hop = server?.way?.hops[0] ?? { kind }
+  // VeePN's codes start with the country's; Opera's are regions, without a flag.
+  const region = kind === 'opera' ? OPERA_PLACES.find((p) => p.code === hop.location)?.name : undefined
+  const country = kind !== 'opera' ? hop.location?.slice(0, 2).toUpperCase() : undefined
   return (
     <WayRow
+      id={kind}
       icon={<WayIcon kind={kind} />}
+      color={COLOR[kind]}
       title={WAY_NAMES[kind]}
       description={t(FREE_TEXT[kind].description)}
-      location={<HopPlace hop={hop} onChange={(location) => run(() => api.useFreeWay(kind, location))} />}
+      place={country ? { code: country, name: countryName(country) } : region ? { name: t(region) } : undefined}
+      flags={kind === 'psiphon' ? PSIPHON_REGIONS : kind === 'tor' ? TOR_COUNTRIES : kind === 'veepn' ? VEEPN_COUNTRIES : undefined}
+      where={OPERA_PLACES.map((p) => t(p.name)).join(t(', '))}
+      tested={tested}
       selected={selected}
       onUse={() => run(() => api.useFreeWay(kind, hop.location))}
       open={open}
-      onOpen={setOpen}
     >
-      <p className="text-muted-foreground max-w-[75ch] text-xs leading-relaxed">
-        {t(FREE_TEXT[kind].more)} {t('Calls and games that need UDP may not work.')}
+      <FreePlaces hop={hop} selected={selected} run={run} />
+      <p className="text-muted-foreground max-w-[85ch] text-xs leading-relaxed">
+        {t(FREE_TEXT[kind].more)} {kind !== 'psiphon' && kind !== 'vpngate' && t("Calls and games that need UDP don't work.")}
       </p>
       {kind === 'tor' && <BridgesPanel run={run} />}
     </WayRow>
@@ -383,139 +549,5 @@ function BridgesPanel({ run }: { run: PageProps['run'] }) {
         </div>
       )}
     </div>
-  )
-}
-
-// ---------- the combined tunnel ----------
-
-const hopValue = (h: Hop) => (h.kind === 'server' ? `server:${h.serverId}` : h.kind)
-const hopOf = (value: string): Hop => (value.startsWith('server:') ? { kind: 'server', serverId: value.slice(7) } : { kind: value as WayKind })
-
-function HopSelect({ hop, kinds, own, allowed, label, onChange }: { hop: Hop; kinds: WayKind[]; own: ServerProfile[]; allowed: (h: Hop) => boolean; label: string; onChange: (h: Hop) => void }) {
-  return (
-    <Select value={hopValue(hop)} onValueChange={(v) => onChange(hopOf(v))}>
-      <SelectTrigger className="min-w-0 flex-1" aria-label={label}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectGroup>
-          {kinds
-            .filter((k) => k !== 'server')
-            .map((k) => (
-              <SelectItem key={k} value={k} disabled={!allowed({ kind: k })}>
-                <span className="flex items-center gap-2">
-                  <span className="grid w-5 place-items-center">
-                    <WayIcon kind={k} small />
-                  </span>
-                  {hopName({ kind: k })}
-                </span>
-              </SelectItem>
-            ))}
-        </SelectGroup>
-        {own.length > 0 && (
-          <SelectGroup className="mt-1 border-t pt-1">
-            {own.map((s) => (
-              <SelectItem key={s.id} value={`server:${s.id}`} disabled={!allowed({ kind: 'server', serverId: s.id })}>
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="grid w-5 place-items-center">
-                    <WayIcon kind="server" small />
-                  </span>
-                  <span className="truncate">{s.name}</span>
-                </span>
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        )}
-      </SelectContent>
-    </Select>
-  )
-}
-
-export function CombinedCard({ server, servers, selected, state, exit, run }: { server?: ServerProfile; servers: ServerProfile[]; selected: boolean; state: PathState; exit?: string; run: PageProps['run'] }) {
-  const saved = server?.way?.hops
-  const [draft, setDraft] = useState<Hop[]>()
-  const hops: Hop[] = draft ?? saved ?? [{ kind: 'warp' }, { kind: 'opera' }]
-  const [outer, inner] = hops
-  const own = servers.filter((s) => !s.way && !s.firefox && s.engine !== 'aether' && !s.publicConfig)
-  const inUse = selected && (!draft || JSON.stringify(draft) === JSON.stringify(saved))
-  const setOuter = (h: Hop) => setDraft([h, canNest(h, inner) ? inner : { kind: INNER_KINDS.find((k) => k !== 'server' && canNest(h, { kind: k }))! }])
-  const use = () =>
-    run(
-      () => api.useCombined(hops),
-      () => {
-        setDraft(undefined)
-        return t('Combined tunnel selected')
-      }
-    )
-  return (
-    <Card className={cn(inUse && 'border-brand/50')}>
-      <CardHeader>
-        <CardTitle>{t('Combined tunnel')}</CardTitle>
-        <CardDescription className="max-w-[65ch]">{t("One tunnel inside another. Filtering sees only the outer one; sites see only the inner one's exit.")}</CardDescription>
-        <CardAction>
-          {inUse ? (
-            <Badge variant="primary">
-              <Check />
-              {t('In use')}
-            </Badge>
-          ) : (
-            <Button size="sm" disabled={!canNest(outer, inner)} onClick={use}>
-              {t('Use')}
-            </Button>
-          )}
-        </CardAction>
-      </CardHeader>
-      <CardContent className="@container flex flex-col gap-5">
-        <PathDiagram hops={hops} servers={servers} state={inUse ? state : 'idle'} exit={inUse ? exit : undefined} className="mx-auto w-full max-w-2xl" />
-        <div className="grid gap-4 @min-[34rem]:grid-cols-2">
-          <div className="flex flex-col gap-1.5">
-            <div className="text-xs font-medium">{t('Outer: what your provider sees')}</div>
-            <div className="flex gap-2">
-              <HopSelect hop={outer} kinds={OUTER_KINDS} own={own} allowed={() => true} label={t('Outer: what your provider sees')} onChange={setOuter} />
-            </div>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <div className="text-xs font-medium">{t('Inner: what sites see')}</div>
-            <div className="flex gap-2">
-              {/* Only sing-box can run a server inside another tunnel; Hysteria2 and TUIC need UDP, which most outer ones don't carry. */}
-              <HopSelect
-                hop={inner}
-                kinds={INNER_KINDS}
-                own={own.filter((s) => s.engine !== 'xray' && s.protocol !== 'hysteria2' && s.protocol !== 'tuic')}
-                allowed={(h) => canNest(outer, h)}
-                label={t('Inner: what sites see')}
-                onChange={(h) => setDraft([outer, h])}
-              />
-              {hasPlaces(inner.kind) && <HopPlace className="h-9 w-36" hop={inner} onChange={(location) => setDraft([outer, { ...inner, location: location || undefined }])} />}
-            </div>
-          </div>
-        </div>
-        <div className="flex flex-col gap-2">
-          <div className="text-xs font-medium">{t('Good combinations')}</div>
-          <div className="grid gap-2 @min-[30rem]:grid-cols-2 @min-[46rem]:grid-cols-3">
-            {WAY_PRESETS.map((p) => {
-              const on = outer.kind === p.outer && inner.kind === p.inner
-              return (
-                <button
-                  key={`${p.outer}-${p.inner}`}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => setDraft([{ kind: p.outer }, { kind: p.inner }])}
-                  className={cn(
-                    'flex cursor-pointer flex-col items-start gap-1 rounded-lg border px-3 py-2 text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-                    on ? 'border-brand/50 bg-primary/8' : 'hover:bg-muted/40'
-                  )}
-                >
-                  <span className="text-sm font-medium">
-                    <HopsLabel hops={[{ kind: p.outer }, { kind: p.inner }]} />
-                  </span>
-                  <span className="text-muted-foreground text-xs leading-relaxed">{t(p.why)}</span>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      </CardContent>
-    </Card>
   )
 }

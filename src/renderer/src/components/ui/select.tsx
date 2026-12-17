@@ -2,8 +2,12 @@ import * as React from 'react'
 import * as SelectPrimitive from '@radix-ui/react-select'
 import { CheckIcon, ChevronDownIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { isRtl } from '@/i18n'
 
-const Select = SelectPrimitive.Root
+/** Radix reads left to right unless told otherwise, whatever the page does. */
+function Select(props: React.ComponentProps<typeof SelectPrimitive.Root>) {
+  return <SelectPrimitive.Root dir={isRtl() ? 'rtl' : 'ltr'} {...props} />
+}
 const SelectGroup = SelectPrimitive.Group
 const SelectValue = SelectPrimitive.Value
 

@@ -46,6 +46,8 @@ type Resolver struct {
 	seen map[string]answer
 	// through, when set, carries every connection instead of this computer's own line.
 	through dialer
+	// alone: inside a tunnel, where Windows' own answer would be the one of the line outside.
+	alone bool
 }
 
 type answer struct {
@@ -125,7 +127,14 @@ func (r *Resolver) Lookup(ctx context.Context, host string) ([]string, error) {
 			results <- result{ips, err}
 		}()
 	}
+	asked := len(dohServers)
+	if !r.alone {
+		asked++
+	}
 	go func() {
+		if r.alone {
+			return
+		}
 		// Windows' own answer only when the others are slow or blocked.
 		select {
 		case <-time.After(1500 * time.Millisecond):
@@ -144,7 +153,7 @@ func (r *Resolver) Lookup(ctx context.Context, host string) ([]string, error) {
 		results <- result{ips, err}
 	}()
 	var last error
-	for range len(dohServers) + 1 {
+	for range asked {
 		got := <-results
 		if len(got.ips) > 0 {
 			r.mu.Lock()

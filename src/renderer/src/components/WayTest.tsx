@@ -8,7 +8,7 @@ import { ago } from '../format'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
 import { RoundFlag } from '@/components/common'
-import { hopName, HopsLabel, WayIcon } from '@/components/Ways'
+import { hopName, HopsLabel, PathDiagram, WayIcon } from '@/components/Ways'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -33,10 +33,10 @@ function outcome(x: WayTry): string {
       return t('Measuring the speed…')
     case 'holding':
       return t('Checking that it stays up…')
-    case 'answered':
-      return t('Answers; only your fastest servers get the long test')
+    case 'skipped':
+      return t('Skipped: enough good ways were found')
     case 'ok':
-      return x.lost ? t('{n} of {total} requests got lost', { n: x.lost, total: x.probes ?? 0 }) : t('Steady for half a minute')
+      return x.lost ? t('{n} of {total} requests got lost', { n: x.lost, total: x.probes ?? 0 }) : x.slower ? t('Works, but slower than the others') : t('Works and stays up')
     case 'cut':
       return t('Connected, then was cut')
     case 'fail': {
@@ -68,7 +68,7 @@ function Sites({ x }: { x: WayTry }) {
   )
 }
 
-function TryRow({ x, best, confirmed, servers, onUse }: { x: WayTry; best: boolean; confirmed: boolean; servers: ServerProfile[]; onUse?: () => void }) {
+function TryRow({ x, best, confirmed, connected, servers, onUse }: { x: WayTry; best: boolean; confirmed: boolean; connected: boolean; servers: ServerProfile[]; onUse: () => void }) {
   const bad = x.state === 'fail' || x.state === 'cut'
   const measured = x.state === 'ok' || x.state === 'holding' || x.state === 'measuring'
   return (
@@ -83,7 +83,7 @@ function TryRow({ x, best, confirmed, servers, onUse }: { x: WayTry; best: boole
         </span>
         <span className="flex min-w-0 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-2 text-sm font-medium">
-            <HopsLabel hops={x.hops} servers={servers} name={x.name} />
+            <HopsLabel hops={x.hops} servers={servers} />
             {best && <Badge variant="success">{confirmed ? t('Best, confirmed') : t('Best')}</Badge>}
           </span>
           <span className={cn('text-xs', bad ? 'text-destructive' : 'text-muted-foreground')}>{outcome(x)}</span>
@@ -113,15 +113,14 @@ function TryRow({ x, best, confirmed, servers, onUse }: { x: WayTry; best: boole
           <span className="w-4">{x.exit && <RoundFlag code={x.exit} className="size-4" />}</span>
         </span>
       )}
-      {onUse && (
-        <span className="flex w-16 justify-end">
-          {x.state === 'ok' && (
-            <Button size="sm" variant="ghost" onClick={onUse}>
-              {t('Use')}
-            </Button>
-          )}
-        </span>
-      )}
+      {/* Also while the test runs: connecting ends it. */}
+      <span className="flex w-20 justify-end">
+        {(x.state === 'ok' || x.state === 'holding') && (
+          <Button size="sm" variant={best ? 'default' : 'outline'} onClick={onUse}>
+            {connected ? t('Use') : t('Connect')}
+          </Button>
+        )}
+      </span>
     </div>
   )
 }
@@ -129,8 +128,7 @@ function TryRow({ x, best, confirmed, servers, onUse }: { x: WayTry; best: boole
 /** Puts a way the test found in use, whichever entry it belongs to. */
 async function choose(x: WayTry): Promise<void> {
   const [h] = x.hops
-  if (x.hops.length > 1) return api.useCombined(x.hops)
-  if (h.kind === 'server') return api.selectServer(h.serverId!)
+  if (x.hops.length > 1) return api.useAdvanced(x.hops)
   if (h.kind === 'firefox') return api.addFirefoxServer()
   if (h.kind !== 'warp') return api.useFreeWay(h.kind as FreeKind, h.location)
   // What was tested is WARP alone.
@@ -153,8 +151,10 @@ export function FullTestCard({ servers, connected, run }: { servers: ServerProfi
   const done = tries.filter((x) => x.state !== 'waiting' && !RUNNING.includes(x.state)).length
   const best = test?.best === undefined ? undefined : tries[test.best]
   // While it runs the order stays put; afterwards the best is on top and the ones that didn't work at the end.
-  const rank = (x: WayTry) => (x === best ? 1e6 : x.state === 'ok' ? 1000 + wayScore(x) : x.state === 'answered' ? 900 - (x.pingMs ?? 0) / 100 : x.state === 'cut' ? 1 : 0)
+  const rank = (x: WayTry) => (x === best ? 1e6 : x.state === 'ok' ? 1000 + wayScore(x) : x.state === 'cut' ? 2 : x.state === 'skipped' ? 1 : 0)
   const rows = running ? tries : [...tries].sort((a, b) => rank(b) - rank(a))
+  // Drawn above the list: the way opened last while it runs, the best one afterwards.
+  const drawn = running ? ([...tries].reverse().find((x) => x.state === 'connecting') ?? [...tries].reverse().find((x) => RUNNING.includes(x.state)) ?? best) : best
   const start = () => {
     setOpen(true)
     void run(
@@ -168,14 +168,12 @@ export function FullTestCard({ servers, connected, run }: { servers: ServerProfi
         <CardTitle>{t('Find the best way')}</CardTitle>
         <CardDescription className="max-w-[60ch]">
           {running
-            ? test!.step === 'servers'
-              ? t('Checking your own servers…')
-              : test!.step === 'confirm'
+            ? test!.step === 'confirm'
                 ? t('Opening the best one again, to be sure…')
                 : t('Testing: {n} of {total} done', { n: done, total: tries.length })
             : best && test?.finishedAt
-              ? t('Last test {when}. Best: {name}', { when: ago(test.finishedAt), name: best.hops.map((h) => hopName(h, servers, best.name)).join(' + ') })
-              : t('Opens every way on your internet and checks blocked sites, speed, calls, and that it stays up. Then it picks the best.')}
+              ? t('Last test {when}. Best: {name}', { when: ago(test.finishedAt), name: best.hops.map((h) => hopName(h, servers)).join(' + ') })
+              : t('Opens every free way, alone and one inside another, and checks blocked sites, speed and calls. Then it picks the best.')}
         </CardDescription>
         <CardAction className="flex items-center gap-1">
           {running ? (
@@ -195,7 +193,7 @@ export function FullTestCard({ servers, connected, run }: { servers: ServerProfi
                 </span>
               </TooltipTrigger>
               <TooltipContent className="max-w-64">
-                {connected ? t('Disconnect first: the test opens each way on your own internet.') : t('Takes about two to five minutes and up to 150 MB. Public configs are not part of it.')}
+                {connected ? t('Disconnect first: the test opens each way on your own internet.') : t('Takes about a minute, a little more where much is blocked. Your own servers and public configs are not part of it.')}
               </TooltipContent>
             </Tooltip>
           )}
@@ -211,10 +209,27 @@ export function FullTestCard({ servers, connected, run }: { servers: ServerProfi
           <div className="bg-brand h-full rounded-full transition-[width] duration-500" style={{ width: `${Math.max(4, (done / Math.max(1, tries.length)) * 100)}%` }} />
         </div>
       )}
+      {open && drawn && (
+        <div className="bg-muted/25 mx-5 mt-4 rounded-xl border px-4 py-5">
+          <PathDiagram hops={drawn.hops} servers={servers} state={!running || drawn.state !== 'connecting' ? 'on' : 'connecting'} exit={drawn.exit} className="mx-auto max-w-2xl" />
+          <p className="text-muted-foreground mt-3 text-center text-xs">
+            {running ? (
+              outcome(drawn)
+            ) : (
+              <>
+                {test?.confirmed ? t('Best, confirmed') : t('Best')} ·{' '}
+                <bdi dir="ltr" className="tabular text-foreground font-medium">
+                  {[drawn.mbps !== undefined && `↓ ${drawn.mbps} Mbps`, drawn.pingMs !== undefined && `${drawn.pingMs} ms`].filter(Boolean).join(' · ')}
+                </bdi>
+              </>
+            )}
+          </p>
+        </div>
+      )}
       {open && rows.length > 0 && (
         <div className="mt-4 divide-y border-t">
           {rows.map((x, i) => (
-            <TryRow key={i} x={x} best={x === best} confirmed={!!test?.confirmed} servers={servers} onUse={running || connected ? undefined : () => void run(() => choose(x))} />
+            <TryRow key={i} x={x} best={x === best} confirmed={!!test?.confirmed} servers={servers} connected={connected} onUse={() => void run(async () => (await choose(x), connected || (await api.connect())))} />
           ))}
         </div>
       )}

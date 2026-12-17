@@ -7,8 +7,11 @@ import { ago, bytes } from '../format'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
 import { FREE_KINDS } from '../../../shared/ways'
-import { CloudflareMark, countryName, FASTEST, Flag, FOX, LatencyPill, PageHeader, RoundFlag, warpLocation, warpUsesPsiphon } from '@/components/common'
-import { CombinedCard, FreeRow, PlaceSelect, useOpen, WayIcon, WayRow, type Place } from '@/components/Ways'
+import { CloudflareMark, countryName, FASTEST, Flag, FOX, LatencyPill, PageHeader, RoundFlag, warpLocation, warpUsesPsiphon, FirefoxMark } from '@/components/common'
+import { AdvancedCard } from '@/components/Advanced'
+import { FoldButton, foldedCard, foldedHeader, foldTitle, useFolded } from '@/components/Fold'
+import { COLOR, FreeRow, PlaceGrid, useTested, WayIcon, WayRow, type OpenWay, type Place } from '@/components/Ways'
+import type { WayTry } from '../../../shared/ways'
 import { FullTestCard } from '@/components/WayTest'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -29,38 +32,6 @@ const DAY = 86400_000
 function importMessage(r: ImportResult): string {
   return r.errors.length ? t('{added} added · {skipped} not supported', { added: r.added, skipped: r.errors.length }) : t(r.added === 1 ? '{n} server added' : '{n} servers added', { n: r.added })
 }
-
-/** Whether a card on this page is folded down to its title, remembered per card between visits. */
-function useFolded(id: string): [boolean, () => void] {
-  const key = `bridge.folded.${id}`
-  const [folded, setFolded] = useState(() => localStorage.getItem(key) === '1')
-  const toggle = () =>
-    setFolded((v) => {
-      localStorage.setItem(key, v ? '0' : '1')
-      return !v
-    })
-  return [folded, toggle]
-}
-
-/** The arrow at the end of a card's header that folds the card. */
-function FoldButton({ folded, onToggle }: { folded: boolean; onToggle: () => void }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-expanded={!folded} aria-label={folded ? t('Expand') : t('Collapse')} onClick={onToggle}>
-          <ChevronDown className={cn('transition-transform', folded && '-rotate-90 rtl:rotate-90')} />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>{folded ? t('Expand') : t('Collapse')}</TooltipContent>
-    </Tooltip>
-  )
-}
-
-/** A card title that folds the card when clicked, like its arrow. */
-const foldTitle = 'flex cursor-pointer items-center gap-2 select-none'
-/** A folded card is just its header: one row, title and buttons centred on each other. */
-const foldedCard = 'py-3'
-const foldedHeader = 'grid-rows-1 items-center *:data-[slot=card-action]:row-span-1 *:data-[slot=card-action]:self-center'
 
 /** Lowest ping first, then the ones not tested yet, then the ones that didn't answer; otherwise as they came. */
 export function byPing<T extends { latency?: number; pingMs?: number }>(list: T[]): T[] {
@@ -86,13 +57,19 @@ export function Servers({ state, status, run }: PageProps) {
   const warp = state.servers.find((s) => s.engine === 'aether' && !s.warp?.peer)
   const warpConfigs = state.servers.filter((s) => s.engine === 'aether' && !!s.warp?.peer)
   const firefox = state.servers.find((s) => s.firefox)
-  const combined = state.servers.find((s) => s.way?.hops.length === 2)
   const manual = byPing(state.servers.filter((s) => !s.subscriptionId && s.engine !== 'aether' && !s.firefox && !s.way))
   const publicSub = state.subscriptions.find((s) => s.public)
   const ownSubs = state.subscriptions.filter((s) => !s.public)
   // With Auto on the highlighted server is only the one Auto uses now; the built-in ways are never Auto's.
   const pickedId = state.settings.autoServer ? undefined : state.selectedServerId
   const connected = status.state !== 'stopped'
+  const tested = useTested()
+  // The way in use shows its locations at first.
+  const [openId, setOpenId] = useState<string | undefined>(() => {
+    const s = state.servers.find((x) => x.id === pickedId)
+    return s?.engine === 'aether' ? 'warp' : s?.firefox ? 'firefox' : s?.way && s.protocol !== 'chain' ? s.protocol : undefined
+  })
+  const openWay: OpenWay = { id: openId, toggle: (id) => setOpenId(id === openId ? undefined : id) }
 
   return (
     <>
@@ -101,7 +78,7 @@ export function Servers({ state, status, run }: PageProps) {
         description={
           state.settings.autoServer
             ? t('Auto is on: Bridge uses the server with the best ping (highlighted). Picking a server here turns Auto off.')
-            : t('Pick how Bridge connects: a free way, two tunnels combined, or a server of your own.')
+            : t('Pick how Bridge connects: a free way, one tunnel inside another, or a server of your own.')
         }
         actions={
           <>
@@ -137,19 +114,17 @@ export function Servers({ state, status, run }: PageProps) {
 
       <div className="flex flex-col gap-4">
         <FullTestCard servers={state.servers} connected={connected} run={run} />
+        <AdvancedCard state={state} status={status} run={run} />
 
-        <Card className="gap-0 overflow-hidden pb-0">
-          <CardHeader className="pb-4">
-            <CardTitle>{t('Free ways to connect')}</CardTitle>
-            <CardDescription>{t('Pick one and press Connect on the Dashboard. No server of your own needed.')}</CardDescription>
-          </CardHeader>
-          <div className="divide-y border-t">
-            <WarpRow server={warp} configs={warpConfigs} plus={!!state.warpPlus} psiphon={state.settings.warpPsiphon} firefox={!!firefox} selectedId={pickedId} connected={connected} run={run} />
-            <FirefoxRow server={firefox} selectedId={pickedId} connected={connected} run={run} />
+        <h2 className="mt-3 text-base font-semibold tracking-[-0.01em]">{t('Free ways to connect')}</h2>
+        <Card className="@container gap-0 overflow-hidden py-0">
+          <div className="divide-y">
+            <WarpRow server={warp} configs={warpConfigs} plus={!!state.warpPlus} psiphon={state.settings.warpPsiphon} firefox={!!firefox} selectedId={pickedId} connected={connected} tested={tested('warp')} open={openWay} run={run} />
             {FREE_KINDS.map((kind) => {
-              const server = state.servers.find((s) => s.way?.hops.length === 1 && s.way.hops[0].kind === kind)
-              return <FreeRow key={kind} kind={kind} server={server} selected={!!server && server.id === pickedId} run={run} />
+              const server = state.servers.find((s) => s.protocol === kind)
+              return <FreeRow key={kind} kind={kind} server={server} selected={!!server && server.id === pickedId} tested={tested(kind)} open={openWay} run={run} />
             })}
+            <FirefoxRow server={firefox} selectedId={pickedId} connected={connected} tested={tested('firefox')} open={openWay} run={run} />
             <PublicRow
               sub={publicSub}
               servers={publicSub ? byPing(state.servers.filter((s) => s.subscriptionId === publicSub.id)) : []}
@@ -159,19 +134,11 @@ export function Servers({ state, status, run }: PageProps) {
               testing={testing === publicSub?.id}
               onTest={(ids) => publicSub && test(publicSub.id, ids)}
               onAdd={() => setPublicOpen(true)}
+              open={openWay}
               run={run}
             />
           </div>
         </Card>
-
-        <CombinedCard
-          server={combined}
-          servers={state.servers}
-          selected={!!combined && combined.id === pickedId}
-          state={status.hops?.length === 2 && status.state === 'running' ? 'on' : status.state === 'starting' ? 'connecting' : 'idle'}
-          exit={status.state === 'running' ? status.exit?.countryCode : undefined}
-          run={run}
-        />
 
         <h2 className="mt-3 text-base font-semibold tracking-[-0.01em]">{t('Your own servers')}</h2>
 
@@ -209,7 +176,7 @@ export function Servers({ state, status, run }: PageProps) {
         {manual.length > 0 && (
           <Card className={cn(manualFolded && foldedCard)}>
             <CardHeader className={cn(manualFolded && foldedHeader)}>
-              <CardTitle className={foldTitle} onClick={foldManual}>
+              <CardTitle className={foldTitle} onClick={() => foldManual()}>
                 <Emoji name="memo" className="size-6" />
                 {t('Manual configs')}
               </CardTitle>
@@ -219,7 +186,7 @@ export function Servers({ state, status, run }: PageProps) {
                   <Zap />
                   {t('Test')}
                 </Button>
-                <FoldButton folded={manualFolded} onToggle={foldManual} />
+                <FoldButton folded={manualFolded} onToggle={() => foldManual()} />
               </CardAction>
             </CardHeader>
             {!manualFolded && (
@@ -266,13 +233,16 @@ function PublicRow(props: {
   testing: boolean
   onTest: (ids: string[]) => void
   onAdd: () => void
+  open: OpenWay
   run: PageProps['run']
 }) {
-  const { sub, servers, selectedId, pinging, status, testing, onTest, onAdd, run } = props
+  const { sub, servers, selectedId, pinging, status, testing, onTest, onAdd, open, run } = props
   const responding = servers.filter((s) => s.latency !== undefined && s.latency >= 0).length
-  const [open, setOpen] = useOpen('public')
   return (
     <WayRow
+      id="public"
+      color="var(--muted-foreground)"
+      open={open}
       icon={<Emoji name="compass" className="size-6" />}
       title={t('Public configs')}
       badge={<Badge variant="warning">{t('Unknown servers')}</Badge>}
@@ -291,8 +261,6 @@ function PublicRow(props: {
       selected={servers.some((s) => s.id === selectedId)}
       onUse={sub ? (servers.length ? () => run(() => api.selectServer(servers[0].id)) : undefined) : onAdd}
       useLabel={sub ? undefined : t('Find')}
-      open={open}
-      onOpen={setOpen}
     >
       <Alert>
         <TriangleAlert />
@@ -385,7 +353,7 @@ function SubscriptionCard(props: {
   return (
     <Card className={cn((sub.lastError || expired) && 'border-destructive/40', folded && foldedCard)}>
       <CardHeader className={cn(folded && foldedHeader)}>
-        <CardTitle className={foldTitle} onClick={fold}>
+        <CardTitle className={foldTitle} onClick={() => fold()}>
           <Emoji name="inbox" className="size-6" />
           {sub.name || t('Subscription')}
         </CardTitle>
@@ -434,7 +402,7 @@ function SubscriptionCard(props: {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <FoldButton folded={folded} onToggle={fold} />
+          <FoldButton folded={folded} onToggle={() => fold()} />
         </CardAction>
       </CardHeader>
 
@@ -619,6 +587,8 @@ function WarpRow({
   firefox,
   selectedId,
   connected,
+  tested,
+  open,
   run
 }: {
   /** Missing until Free WARP is used for the first time. */
@@ -630,6 +600,8 @@ function WarpRow({
   firefox: boolean
   selectedId?: string
   connected: boolean
+  tested?: WayTry
+  open: OpenWay
   run: PageProps['run']
 }) {
   const [finding, setFinding] = useState(false)
@@ -643,10 +615,9 @@ function WarpRow({
     )
     setFinding(false)
   }
-  // Fastest and Iran are WARP alone; any other location is Psiphon carried inside WARP
-  // (Settings.warpPsiphon). Picking one also puts Free WARP in use, unless one of its saved configs already is.
+  // Settings.warpPsiphon: Fastest and Iran are WARP alone, the other countries start it through Psiphon.
+  // Picking one also puts Free WARP in use, unless one of its saved configs already is.
   const inUse = selected || configs.some((c) => c.id === selectedId)
-  const [open, setOpen] = useOpen('warp')
   const use = () => (s ? api.selectServer(s.id) : api.addWarpServer())
   const locate = (v: string) =>
     run(async () => {
@@ -656,36 +627,39 @@ function WarpRow({
   // The ones that pick for you on top, the countries under them.
   const groups: Place[][] = [
     [
-      { value: '', code: FASTEST, name: t('Fastest') },
-      { value: 'auto', name: t('Any country'), note: t('through Psiphon') },
+      { value: '', code: FASTEST, name: t('Fastest'), note: t('Whatever works now') },
       ...(firefox || psiphon === WARP_FIREFOX ? [{ value: WARP_FIREFOX, code: FOX, name: t('Firefox VPN'), note: t('WARP through Firefox VPN') }] : [])
     ],
     [
       { value: 'IR', code: 'IR', name: countryName('IR'), note: t('WARP only') },
       ...WARP_FULL_SPEED_REGIONS.map((code) => ({ value: WARP_FULL_SPEED + code, code, name: countryName(code), note: t('full speed, HTTP/3') }))
-    ],
-    PSIPHON_REGIONS.map((code) => ({ value: code, code, name: countryName(code), note: t('through Psiphon') }))
+    ]
   ]
   const hint = psiphon === WARP_FIREFOX
     ? `${t("WARP's connection starts inside Firefox VPN, where filtering can't see it, and then runs on your own internet at full speed. Where UDP is blocked, all of it goes through Firefox VPN: slower, and it uses your Mozilla account's monthly data. Needs a signed-in Mozilla account.")} ${t("If it doesn't get through on your network at the time, Bridge connects with Fastest instead.")}`
     : warpFullSpeedRegion(psiphon)
     ? `${t('Only the start of the connection goes through Psiphon in this country; then the tunnel moves to your own internet, so it runs at full speed while the exit stays there. Needs UDP (HTTP/3), and connecting can take up to three minutes.')} ${t("If it doesn't get through on your network at the time, Bridge connects with Fastest instead.")}`
-    : warpUsesPsiphon(psiphon)
-    ? `${t('WARP from Iran usually exits in Iran, even with two hops. Psiphon, carried inside WARP, leaves from another country, so sites that refuse Iranian users open. It is slower, connecting takes up to a minute and a half longer, and calls and games that use UDP may not work. The traffic passes through the Psiphon network.')} ${t("If Psiphon doesn't connect on your network at the time, Bridge connects with Fastest instead.")}`
-    : t('Tries every fast way at once and keeps the fastest that works. The exit is usually registered in Iran: filtering is bypassed, but sites that block Iranian users may refuse.') + (firefox ? ` ${t('If nothing gets through on your network, try Firefox VPN here.')}` : '')
+    : t('Tries every fast way at once and keeps the fastest that works. The exit is usually registered in Iran: filtering is bypassed, but sites that block Iranian users may refuse.') + ` ${t('For another country, use Psiphon, Opera or VeePN.')}` + (firefox ? ` ${t('If nothing gets through on your network, try Firefox VPN here.')}` : '')
   return (
     <WayRow
+      id="warp"
       icon={<WayIcon kind="warp" />}
+      color={COLOR.warp}
       title={t('Free WARP')}
       badge={plus ? <Badge variant="success">WARP+</Badge> : undefined}
       description={t('Cloudflare’s network. No account, gets through on most connections.')}
-      location={<PlaceSelect groups={groups} value={psiphon} onChange={locate} />}
+      place={psiphon ? { code: warpLocation(psiphon), name: psiphon === WARP_FIREFOX ? t('Firefox VPN') : countryName(warpFullSpeedRegion(psiphon) ?? psiphon) } : undefined}
+      flags={['IR', ...WARP_FULL_SPEED_REGIONS]}
+      tested={tested}
       selected={inUse}
       onUse={() => run(use)}
       open={open}
-      onOpen={setOpen}
     >
-      <p className="text-muted-foreground max-w-[75ch] text-xs leading-relaxed">{hint}</p>
+      <div className="flex flex-col gap-1.5">
+        <div className="text-sm font-medium">{t('Location')}</div>
+        <PlaceGrid groups={groups} value={inUse ? psiphon : undefined} onPick={locate} />
+      </div>
+      <p className="text-muted-foreground max-w-[85ch] text-xs leading-relaxed">{hint}</p>
       <div className="flex flex-wrap gap-2">
         <Tooltip>
           <TooltipTrigger asChild>
@@ -1012,11 +986,10 @@ function cityOf(l: { code: string; name: string; city?: string }): string | unde
  * Firefox VPN: Mozilla's free proxies, through Arman VPN's core that ships with Bridge. Each Mozilla
  * account the user signs in with has its own monthly data; the core moves on to the next when one runs out.
  */
-function FirefoxRow({ server: s, selectedId, connected, run }: { server?: ServerProfile; selectedId?: string; connected: boolean; run: PageProps['run'] }) {
+function FirefoxRow({ server: s, selectedId, connected, tested, open, run }: { server?: ServerProfile; selectedId?: string; connected: boolean; tested?: WayTry; open: OpenWay; run: PageProps['run'] }) {
   const [info, setInfo] = useState<FirefoxInfo>()
   const [error, setError] = useState<string>()
   const [signingIn, setSigningIn] = useState(false)
-  const [open, setOpen] = useOpen('firefox')
   const selected = !!s && s.id === selectedId
   const location = s?.firefox?.location ?? ''
   const added = !!s
@@ -1040,8 +1013,8 @@ function FirefoxRow({ server: s, selectedId, connected, run }: { server?: Server
       if (!selected) await api.addFirefoxServer()
     })
   const places: Place[][] = [
-    [{ value: '', name: t('Recommended'), code: FASTEST }],
-    byPing(info?.locations ?? []).map((l) => ({ value: l.code, code: l.code, name: countryName(l.code), note: [cityOf(l), l.pingMs === undefined ? undefined : l.pingMs < 0 ? t('Timeout') : `${l.pingMs} ms`].filter(Boolean).join(' · ') || undefined }))
+    [{ value: '', name: t('Recommended'), code: FASTEST, note: t('Picked by Mozilla') }],
+    byPing(info?.locations ?? []).map((l) => ({ value: l.code, code: l.code, name: countryName(l.code), note: cityOf(l), end: l.pingMs !== undefined && <LatencyPill ms={l.pingMs} className="shrink-0" /> }))
   ]
   // Connected or not: without a connection the core measures with the signed-in account. Opening
   // the card also measures by itself when the last measurement is old (info.pinging meanwhile).
@@ -1054,23 +1027,27 @@ function FirefoxRow({ server: s, selectedId, connected, run }: { server?: Server
   }
 
   return (
+    <>
     <WayRow
+      id="firefox"
       icon={<WayIcon kind="firefox" />}
+      color={COLOR.firefox}
       title={t('Firefox VPN')}
       description={t('Mozilla’s free proxies. Needs a free Mozilla account, with its own monthly data.')}
-      location={ready && <PlaceSelect groups={places} value={location} onChange={locate} />}
+      place={location ? { code: location, name: countryName(location) } : undefined}
+      where={accounts.length ? t('Picked by Mozilla') : t('Needs a Mozilla account')}
+      tested={tested}
+      open={open}
       selected={selected && ready}
       onUse={() =>
         run(async () => {
           if (ready) return api.selectServer(s!.id)
           if (!s) await api.addFirefoxServer()
-          setOpen(true)
+          if (open.id !== 'firefox') open.toggle('firefox')
           setSigningIn(true)
         })
       }
       useLabel={ready ? undefined : t('Sign in')}
-      open={open}
-      onOpen={setOpen}
     >
           {!s && <p className="text-muted-foreground text-xs leading-relaxed">{t('Sign in with a Mozilla account to connect. No account yet? Make one free at accounts.firefox.com.')}</p>}
           {error && (
@@ -1107,6 +1084,13 @@ function FirefoxRow({ server: s, selectedId, connected, run }: { server?: Server
               ) : (
                 accounts.map((a) => <FirefoxAccountRow key={a.id} account={a} onRemove={() => run(async () => (await api.firefoxRemoveAccount(a.id), await load()))} />)
               )}
+            </div>
+          )}
+
+          {s && info && (
+            <div className="flex flex-col gap-1.5">
+              <div className="text-sm font-medium">{t('Location')}</div>
+              <PlaceGrid groups={places} value={selected ? location : undefined} onPick={locate} />
             </div>
           )}
 
@@ -1165,15 +1149,16 @@ function FirefoxRow({ server: s, selectedId, connected, run }: { server?: Server
             {connected && selected ? `${t('Changing the location reconnects.')} ` : ''}
             {t('Mozilla refuses connections from Iran, so the core goes through a shared relay first. Not made or endorsed by Mozilla, and Mozilla may stop it working at any time.')}
           </p>
-      <FirefoxSignInDialog
-        open={signingIn}
-        onOpenChange={setSigningIn}
-        onDone={() => {
-          void load()
-          if (!selected) void run(() => api.addFirefoxServer())
-        }}
-      />
     </WayRow>
+    <FirefoxSignInDialog
+      open={signingIn}
+      onOpenChange={setSigningIn}
+      onDone={() => {
+        void load()
+        if (!selected) void run(() => api.addFirefoxServer())
+      }}
+    />
+    </>
   )
 }
 
@@ -1342,7 +1327,7 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Emoji name="fox" className="size-7" />
+            <FirefoxMark className="size-6" />
             {t('Sign in to Firefox VPN')}
           </DialogTitle>
           <DialogDescription>{t('With your Mozilla account. Your password goes only to Mozilla, from the Firefox VPN core on this computer.')}</DialogDescription>

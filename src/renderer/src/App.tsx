@@ -313,7 +313,7 @@ export function App() {
           </div>
         </aside>
 
-        <main className="min-w-0 flex-1 overflow-y-auto">
+        <main className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
           <div key={page} className="animate-page-in mx-auto max-w-5xl px-8 pt-5 pb-7">
             {page === 'home' && <Home {...props} />}
             {page === 'servers' && <Servers {...props} />}

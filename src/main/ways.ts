@@ -1,25 +1,26 @@
-// Opera's free VPN, VeePN's free locations, and Tor: three networks that each end as a local SOCKS5
-// port, for sing-box to use or for another tunnel to run inside or around (see openHop in core.ts).
+// Opera's free VPN, VeePN's free locations, VPN Gate's volunteer servers, and Tor: networks that each end
+// as a local SOCKS5 port, for sing-box to use or for another tunnel to run inside or around (see openHop
+// in core.ts).
 //
-// Opera and VeePN run in bridge-free.exe (native/free). Tor is the Tor Project's own tor.exe with its
+// Opera, VeePN and VPN Gate run in bridge-free.exe (native/free). Tor is the Tor Project's own tor.exe with its
 // lyrebird.exe for bridges. All are separate programs; none is made, sponsored or endorsed by the
 // companies and the project behind those networks.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { ServerProfile } from '../shared/types'
-import { WAY_NAMES, type FreeKind, type Hop } from '../shared/ways'
+import type { PlacesKind, ServerProfile } from '../shared/types'
+import { WAY_NAMES, type FreeKind, type Hop, type Relay } from '../shared/ways'
 import { quickPing } from './speedtest'
 import { freePort } from './system'
 
-/** A combined tunnel's link, and the ones of the three networks: only a mark, they can't be shared. */
-const LINKS: Record<FreeKind | 'chain', string> = { opera: 'opera://vpn', veepn: 'veepn://vpn', tor: 'tor://network', chain: 'bridge://combined' }
+/** The advanced connection's link, and the ones of the networks: only a mark, they can't be shared. */
+const LINKS: Record<FreeKind | 'chain', string> = { psiphon: 'psiphon://network', opera: 'opera://vpn', veepn: 'veepn://vpn', vpngate: 'vpngate://network', tor: 'tor://network', chain: 'bridge://combined' }
 
-/** The server entry of one of the three networks, or (with two hops) of the combined tunnel. */
-export function newWayServer(id: string, hops: Hop[]): ServerProfile {
-  const kind = hops.length > 1 ? 'chain' : (hops[0].kind as FreeKind)
-  const name = kind === 'chain' ? 'Combined tunnel' : WAY_NAMES[kind]
-  return { id, name, protocol: kind, server: name, port: 0, link: LINKS[kind], outbound: { type: kind }, way: { hops } }
+/** The server entry of one of these networks, or the advanced connection's (`chain`, always with two hops). */
+export function newWayServer(id: string, hops: Hop[], relay?: Relay, chain = hops.length > 1): ServerProfile {
+  const kind = chain ? 'chain' : (hops[0].kind as FreeKind)
+  const name = kind === 'chain' ? 'Advanced connection' : WAY_NAMES[kind]
+  return { id, name, protocol: kind, server: name, port: 0, link: LINKS[kind], outbound: { type: kind }, way: { hops, relay } }
 }
 
 export function isWay(s: ServerProfile): boolean {
@@ -48,6 +49,8 @@ export interface OpenOptions {
   /** What that tunnel is. */
   inside?: string
   cancelled: () => boolean
+  /** Set for a Tor that only carries a sign-in: it keeps its files apart, since another Tor may be running. */
+  apart?: string
   progress?: (text: string) => void
 }
 
@@ -132,7 +135,7 @@ export class FreeWays {
     private readonly kill: (child?: ChildProcess) => Promise<void>
   ) {}
 
-  installed(kind: FreeKind): boolean {
+  installed(kind: Exclude<FreeKind, 'psiphon'>): boolean {
     const exe = kind === 'tor' ? this.torExe : this.exe
     return !!exe && existsSync(exe)
   }
@@ -169,13 +172,13 @@ export class FreeWays {
     })
   }
 
-  // ---------- Opera and VeePN ----------
+  // ---------- Opera, VeePN and VPN Gate ----------
 
-  private places: Partial<Record<FreeKind, FreePlace[]>> = {}
+  private places: Partial<Record<PlacesKind, FreePlace[]>> = {}
   onPlaces?: () => void
 
   /** The locations a network offered last; empty until it has been asked once. */
-  knownPlaces(kind: 'opera' | 'veepn'): FreePlace[] {
+  knownPlaces(kind: PlacesKind): FreePlace[] {
     if (!this.places[kind]) {
       try {
         this.places[kind] = (JSON.parse(readFileSync(join(this.dataDir, `${kind}.json`), 'utf8')) as { places?: FreePlace[] }).places ?? []
@@ -187,7 +190,7 @@ export class FreeWays {
   }
 
   /** Asks a network for its locations, when none are known yet. */
-  async findPlaces(kind: 'opera' | 'veepn'): Promise<FreePlace[]> {
+  async findPlaces(kind: PlacesKind): Promise<FreePlace[]> {
     const known = this.knownPlaces(kind)
     if (known.length || !this.installed(kind)) return known
     await new Promise<void>((resolve) => {
@@ -197,7 +200,7 @@ export class FreeWays {
     return this.places[kind] ?? []
   }
 
-  async openNetwork(kind: 'opera' | 'veepn', location: string | undefined, o: OpenOptions): Promise<Opened> {
+  async openNetwork(kind: PlacesKind, location: string | undefined, o: OpenOptions): Promise<Opened> {
     try {
       return await this.startNetwork(kind, location, o)
     } catch (e) {
@@ -205,7 +208,7 @@ export class FreeWays {
       // Only signing in is blocked: do that one thing through Tor, then go straight to the servers.
       this.log(`${WAY_NAMES[kind]}: its sign-in is blocked on this network (${e.message}), so Bridge signs in through Tor`, 'warn')
       o.progress?.(`Signing in to ${WAY_NAMES[kind]} through Tor`)
-      const tor = await this.openTor(undefined, { ...o, progress: undefined })
+      const tor = await this.openTor(undefined, { ...o, progress: undefined, apart: `sign-in-${kind}` })
       try {
         return await this.startNetwork(kind, location, o, tor.port)
       } finally {
@@ -214,7 +217,7 @@ export class FreeWays {
     }
   }
 
-  private async startNetwork(kind: 'opera' | 'veepn', location: string | undefined, o: OpenOptions, signInThrough?: number): Promise<Opened> {
+  private async startNetwork(kind: PlacesKind, location: string | undefined, o: OpenOptions, signInThrough?: number): Promise<Opened> {
     mkdirSync(this.dataDir, { recursive: true })
     const port = await freePort()
     const args = [kind, '--bind', `127.0.0.1:${port}`, '--dir', this.dataDir]
@@ -387,7 +390,7 @@ export class FreeWays {
     if (bridges && !bridges.length) throw new Error('no bridge answered')
     const port = await freePort()
     // One folder belongs to one running tor.
-    const data = join(this.torDir, o.through ? `inside-${o.inside ?? 'tunnel'}` : way)
+    const data = join(this.torDir, ...(o.apart ? [o.apart] : []), o.through ? `inside-${o.inside ?? 'tunnel'}` : way)
     mkdirSync(data, { recursive: true })
     const file = join(data, 'bridge.torrc')
     writeFileSync(file, torrc({ port, data, geoip: join(dirname(this.torExe!), 'geoip'), country, through: o.through, bridges }))

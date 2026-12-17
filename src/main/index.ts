@@ -15,10 +15,10 @@ import { checkForUpdate, downloadInstaller, runInstaller } from './updater'
 import { isWarp, isWarpConfig, newWarpConfig, newWarpServer } from './warp'
 import { isFirefox, newFirefoxServer } from './firefox'
 import { isWay, newWayServer } from './ways'
-import { canNest, FREE_KINDS, hopsKey, type FreeKind, type Hop } from '../shared/ways'
+import { canNest, FREE_KINDS, hopsKey, INNER_KINDS, waysToTest, wayTitle, type FreeKind, type Hop, type Relay } from '../shared/ways'
 import { normalizeSite } from '../shared/sites'
 import { AUTO_SERVER, PSIPHON_REGIONS, usesTun } from '../shared/types'
-import type { AppRule, AppState, CoreStatus, Engine, ImportResult, LogLine, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, Subscription, UpdateStatus, WarpOptions } from '../shared/types'
+import type { AppRule, AppState, CoreStatus, Engine, ImportResult, LogLine, PlacesKind, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, Subscription, UpdateStatus, WarpOptions } from '../shared/types'
 
 if (!app.requestSingleInstanceLock()) app.quit()
 
@@ -114,7 +114,21 @@ function discordActivity(): DiscordActivity | null {
   const server = store.state.servers.find((x) => x.id === s.serverId)
   const warp = !!server && isWarp(server)
   const firefox = !!server && isFirefox(server)
-  const name = server ? (warp ? 'Free WARP (Cloudflare)' : firefox ? 'Firefox VPN (free)' : server.name) : 'a VPN server'
+  // Psiphon, Opera, VeePN, Tor and the advanced connection: the tunnels really in use, once they are open.
+  const way = server?.way && (s.state === 'running' && s.hops?.length ? s.hops : server.way.hops)
+  const name = !server
+    ? 'a VPN server'
+    : way
+      ? wayTitle(way, server.protocol !== 'chain' || server.way!.hops.length === 1)
+      : warp
+        ? s.warpFirefox
+          ? 'Free WARP inside Firefox VPN'
+          : 'Free WARP (Cloudflare)'
+        : firefox
+          ? s.firefoxPsiphon === 'on'
+            ? 'Psiphon inside Firefox VPN'
+            : 'Firefox VPN (free)'
+          : server.name
   const mode = { 'per-app': 'Per-App', tun: 'Full VPN', 'system-proxy': 'System Proxy', 'proxy-only': 'Proxy only' }[s.mode ?? 'per-app'] ?? 'VPN'
   // Firefox VPN: until the exit is looked up (or if the lookup fails), the location picked in the app.
   const picked = firefox ? server?.firefox?.location : undefined
@@ -128,7 +142,7 @@ function discordActivity(): DiscordActivity | null {
           small_text: exit ? `Firefox VPN · Exit in ${exit.city ? `${exit.city}, ` : ''}${exit.country}` : 'Firefox VPN · Location picked by Mozilla'
         }
       : exit
-      ? { small_image: flagImage(exit.countryCode), small_text: exit.city ? `${exit.city}, ${exit.country}` : exit.country }
+      ? { small_image: flagImage(exit.countryCode), small_text: way ? `${name} · Exit in ${exit.city ? `${exit.city}, ` : ''}${exit.country}` : exit.city ? `${exit.city}, ${exit.country}` : exit.country }
       : {}
   return {
     details: s.state === 'starting' ? `Connecting to ${name}` : `Connected to ${name}`,
@@ -527,6 +541,7 @@ function recoverTunnel(name: string): void {
   warpRecoveredAt = Date.now()
   core.log(`${name} stopped carrying traffic, so Bridge connects it again${warpRecoveries > 1 ? ` (try ${warpRecoveries})` : ''}`, 'warn')
   if (core.status.warp) core.markDeadWarpName()
+  core.relayDied()
   void connect()
     .catch((e) => core.log(`${name}: connecting again failed: ${e instanceof Error ? e.message : e}`, 'error'))
     .finally(() => {
@@ -689,6 +704,11 @@ async function reconnectIfRunning(): Promise<void> {
   if (core.status.state === 'running') await connect()
 }
 
+/** Another way was picked: also while still connecting, instead of finishing with the old one. */
+async function connectToPicked(): Promise<void> {
+  if (core.status.state === 'running' || core.status.state === 'starting') await connect()
+}
+
 // ---------- IPC ----------
 
 const iconCache = new Map<string, string>()
@@ -782,7 +802,7 @@ handle('addWarpServer', async () => {
     s.settings.autoServer = false
   })
   pushState()
-  await reconnectIfRunning()
+  await connectToPicked()
 })
 handle('firefoxInfo', async () => {
   const info = await core.firefox.info()
@@ -830,20 +850,20 @@ handle('setFirefoxPsiphon', async (choice: string) => {
 
 // ---------- Opera, VeePN, Tor and the combined tunnel (see ways.ts) ----------
 
-/** Puts this way in use: its server entry is made the first time, and changed after that. */
-async function selectWay(hops: Hop[]): Promise<void> {
-  const same = (s: ServerProfile) => !!s.way && s.way.hops.length === hops.length && (hops.length > 1 || s.way.hops[0].kind === hops[0].kind)
+/** Puts this way in use: its server entry is made the first time, and changed after that. The advanced connection has an entry of its own. */
+async function selectWay(hops: Hop[], relay?: Relay, chain = hops.length > 1): Promise<void> {
+  const same = (s: ServerProfile) => s.protocol === (chain ? 'chain' : hops[0].kind) && !!s.way
   const before = store.state.servers.find(same)
-  const unchanged = !!before && before.id === store.state.selectedServerId && !store.state.settings.autoServer && hopsKey(before.way!.hops) === hopsKey(hops)
+  const unchanged = !!before && before.id === store.state.selectedServerId && !store.state.settings.autoServer && hopsKey(before.way!.hops) === hopsKey(hops) && before.way!.relay === relay
   store.update((s) => {
     let server = s.servers.find(same)
-    if (server) server.way = { hops }
-    else s.servers.unshift((server = newWayServer(randomUUID(), hops)))
+    if (server) server.way = { hops, relay }
+    else s.servers.unshift((server = newWayServer(randomUUID(), hops, relay, chain)))
     s.selectedServerId = server.id
     s.settings.autoServer = false
   })
   pushState()
-  if (!unchanged) await reconnectIfRunning()
+  if (!unchanged) await connectToPicked()
 }
 
 /** A hop from the window, with nothing in it that Bridge doesn't know. */
@@ -852,16 +872,19 @@ function cleanHop(h: Hop): Hop {
   return { kind: h?.kind, location, serverId: h?.kind === 'server' ? String(h.serverId ?? '') : undefined }
 }
 
-handle('useFreeWay', (kind: FreeKind, location?: string) => {
+const cleanRelay = (r: unknown): Relay | undefined => (r === 'auto' || r === 'none' ? r : undefined)
+
+handle('useFreeWay', (kind: FreeKind, location?: string, relay?: Relay) => {
   if (!FREE_KINDS.includes(kind)) throw new Error('Unknown network')
-  return selectWay([cleanHop({ kind, location })])
+  const now = store.state.servers.find((s) => s.protocol === kind)?.way?.relay
+  return selectWay([cleanHop({ kind, location })], cleanRelay(relay) ?? now)
 })
-handle('useCombined', (hops: Hop[]) => {
+handle('useAdvanced', (hops: Hop[], relay?: Relay) => {
   const clean = (Array.isArray(hops) ? hops : []).map(cleanHop)
-  if (clean.length !== 2 || !canNest(clean[0], clean[1])) throw new Error('These two can not run one inside the other')
-  return selectWay(clean)
+  if (clean.length === 2 ? !canNest(clean[0], clean[1]) : clean.length !== 1 || !INNER_KINDS.includes(clean[0].kind)) throw new Error('These two can not run one inside the other')
+  return selectWay(clean, clean.length === 1 ? (cleanRelay(relay) ?? 'auto') : undefined, true)
 })
-handle('freePlaces', (kind: 'opera' | 'veepn') => (kind === 'opera' || kind === 'veepn' ? core.free.findPlaces(kind) : []))
+handle('freePlaces', (kind: PlacesKind) => (kind === 'opera' || kind === 'veepn' || kind === 'vpngate' ? core.free.findPlaces(kind) : []))
 handle('getTorBridges', () => ({ own: core.free.ownBridges }))
 handle('setTorBridges', (text: string) => ({ own: core.free.setOwnBridges(String(text ?? '')) }))
 handle('testTorBridges', async () => {
@@ -869,34 +892,12 @@ handle('testTorBridges', async () => {
   return { own: core.free.ownBridges, answered }
 })
 
-const MAX_TESTED_SERVERS = 60
-
-/** What the full test tries: every free way, the combined tunnels worth it, and the user's own servers. Never a public config. */
-async function waysToTest(): Promise<{ hops: Hop[]; name?: string }[]> {
-  const one = (kind: Hop['kind']): { hops: Hop[] } => ({ hops: [{ kind }] })
-  const two = (outer: Hop['kind'], inner: Hop['kind']): { hops: Hop[] } => ({ hops: [{ kind: outer }, { kind: inner }] })
-  const firefox = store.state.servers.some(isFirefox) && (await core.firefox.info().then((i) => i.accounts.some((a) => a.status === 'ready' || a.active), () => false))
-  const own = ownServers()
-    .filter((s) => !isBuiltIn(s))
-    .slice(0, MAX_TESTED_SERVERS)
-  return [
-    one('warp'),
-    two('warp', 'opera'),
-    two('warp', 'psiphon'),
-    one('opera'),
-    two('opera', 'warp'),
-    ...(firefox ? [one('firefox'), two('firefox', 'warp')] : []),
-    one('veepn'),
-    one('tor'),
-    two('tor', 'warp'),
-    ...own.map((s) => ({ hops: [{ kind: 'server' as const, serverId: s.id }], name: s.name }))
-  ]
-}
-
 handle('getWayTest', () => core.waysTested)
 handle('stopWayTest', () => core.stopWayTest())
 handle('testWays', async () => {
-  const test = await core.testWays(await waysToTest(), (t) => send('wayTest', t))
+  // Firefox VPN only for someone who is signed in to it. Never their own servers or public configs.
+  const firefox = store.state.servers.some(isFirefox) && (await core.firefox.info().then((i) => i.accounts.some((a) => a.status === 'ready' || a.active), () => false))
+  const test = await core.testWays(waysToTest(firefox), (t) => send('wayTest', t))
   const best = test.best === undefined ? undefined : test.tries[test.best]
   // Not when Bridge was told to connect meanwhile: that choice stays.
   if (best && core.status.state === 'stopped') await useHops(best.hops)
@@ -906,9 +907,9 @@ handle('testWays', async () => {
 /** Selects a way the test found, whichever entry it belongs to. */
 async function useHops(hops: Hop[]): Promise<void> {
   const [first] = hops
-  if (hops.length === 1 && (first.kind === 'warp' || first.kind === 'firefox' || first.kind === 'server')) {
+  if (hops.length === 1 && (first.kind === 'warp' || first.kind === 'firefox')) {
     store.update((s) => {
-      let server = s.servers.find((x) => (first.kind === 'server' ? x.id === first.serverId : first.kind === 'warp' ? isWarp(x) && !isWarpConfig(x) : isFirefox(x)))
+      let server = s.servers.find((x) => (first.kind === 'warp' ? isWarp(x) && !isWarpConfig(x) : isFirefox(x)))
       if (!server && first.kind === 'warp') s.servers.unshift((server = newWarpServer()))
       if (!server) return
       // What was tested is WARP alone.

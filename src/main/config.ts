@@ -64,6 +64,14 @@ export interface BuildOptions {
 
 /** The SOCKS inbound the Per-App driver hands connections to sites on the VPN to. */
 export const SITES_INBOUND = 'sites-in'
+
+/**
+ * sing-box's mode while the server in use carries TCP only (Opera, VeePN, Tor, Psiphon): QUIC is then
+ * refused at once and not offered to browsers. Left alone they keep trying it, and YouTube and
+ * Instagram never open. It is a mode so it can follow the server when Bridge switches without a restart.
+ */
+export const TCP_ONLY_MODE = 'tcp-only'
+export const NORMAL_MODE = 'rule'
 /** A domain no lookup can ask for, so an empty sites rule-set file is still valid. */
 const NO_SITE = 'no-site.invalid'
 
@@ -173,7 +181,8 @@ function buildDns(o: BuildOptions, useTun: boolean, iranRules: boolean): Json {
     : o.localDns
       ? { type: o.localDns.type, tag: 'dns-local', server: o.localDns.server }
       : { type: 'local', tag: 'dns-local' }
-  const rules: Json[] = []
+  // "HTTPS" answers are where a browser learns that a site speaks HTTP/3.
+  const rules: Json[] = [{ clash_mode: TCP_ONLY_MODE, query_type: ['HTTPS'], action: 'predefined', rcode: 'NOERROR' }]
   if (o.settings.bypassIran) {
     rules.push({ domain_suffix: ['.ir'], server: 'dns-local' })
     if (iranRules) rules.push({ rule_set: ['geosite-ir'], server: 'dns-local' })
@@ -237,6 +246,21 @@ export function buildConfig(o: BuildOptions): Json {
   }
 
   const routeRules: Json[] = [
+    // Before sniffing: only there does the VPN adapter answer "port unreachable" instead of going silent.
+    ...(useTun
+      ? [
+          {
+            type: 'logical',
+            mode: 'and',
+            rules: [
+              { clash_mode: TCP_ONLY_MODE, inbound: ['tun-in'], network: 'udp', port: 443 },
+              settings.mode === 'per-app' ? { rule_set: ['apps-proxy'] } : { rule_set: ['apps-direct', 'apps-other'], invert: true }
+            ],
+            action: 'reject',
+            no_drop: true
+          }
+        ]
+      : []),
     { action: 'sniff' },
     { protocol: 'dns', action: 'hijack-dns' },
     ...(o.dnsListen ? [{ inbound: ['dns-in'], action: 'hijack-dns' }] : []),
@@ -292,7 +316,7 @@ export function buildConfig(o: BuildOptions): Json {
   else route.auto_detect_interface = true
 
   const experimental: Json = {
-    clash_api: { external_controller: `127.0.0.1:${o.clashApi.port}`, secret: o.clashApi.secret }
+    clash_api: { external_controller: `127.0.0.1:${o.clashApi.port}`, secret: o.clashApi.secret, default_mode: NORMAL_MODE }
   }
   // store_fakeip keeps fake IP mappings across reconnects, so apps that cached one keep working.
   if (o.cacheFile) experimental.cache_file = { enabled: true, path: o.cacheFile, store_fakeip: (useTun && settings.dnsMode === 'fakeip') || !!(o.redirect && o.dnsListen) }

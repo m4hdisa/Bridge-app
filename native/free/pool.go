@@ -44,7 +44,13 @@ const (
 	// At least this long between two searches after connections failed on every server.
 	researchWait = 30 * time.Second
 	warmConns    = 3
-	warmLife     = 25 * time.Second
+	// Opera's servers answer 509 once a guest holds about 120 connections open on one of them
+	// (measured), while the others still take more. A browser, Telegram and Discord together get
+	// there, so new connections move to the next server a little before.
+	maxOpen = 100
+	// How long a server that said it is full is left alone.
+	fullFor  = 15 * time.Second
+	warmLife = 25 * time.Second
 )
 
 // Pool keeps the servers that work, fastest first.
@@ -67,6 +73,11 @@ type Pool struct {
 	warming    bool
 	lastSearch time.Time
 	again      chan struct{}
+
+	open   map[string]int       // connections open now, by server address
+	full   map[string]time.Time // servers that said they are full, until when
+	noted  time.Time            // when refusals were last logged
+	denied int                  // refusals since then
 }
 
 type warmConn struct {
@@ -82,7 +93,7 @@ type saved struct {
 }
 
 func newPool(network Network, region, file string, route *Route) *Pool {
-	p := &Pool{network: network, region: region, file: file, route: route, again: make(chan struct{}, 1)}
+	p := &Pool{network: network, region: region, file: file, route: route, again: make(chan struct{}, 1), open: map[string]int{}, full: map[string]time.Time{}}
 	var s saved
 	if raw, err := os.ReadFile(file); err == nil && json.Unmarshal(raw, &s) == nil {
 		p.id, p.places, p.last = s.ID, s.Places, s.Servers
@@ -324,44 +335,167 @@ type refusal struct{ status string }
 
 func (r *refusal) Error() string { return "the server answered " + r.status }
 
+// busy is a server that takes no more connections for now; the others may.
+type busy struct{ status string }
+
+func (b *busy) Error() string { return "the server is full: " + b.status }
+
+// hiccup is a failure that can be the server's own or the site's: one more server tells.
+type hiccup struct{ status string }
+
+func (h *hiccup) Error() string { return "the server answered " + h.status }
+
+// order is the servers to try now: the fastest first, then others of its location, so sites keep
+// seeing one country, and the full ones last.
+func (p *Pool) order() []Server {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	out := append([]Server(nil), p.servers...)
+	if len(out) == 0 {
+		return out
+	}
+	home := out[0].Region
+	rank := func(s Server) int {
+		switch {
+		case p.open[s.Address] >= maxOpen || now.Before(p.full[s.Address]):
+			return 2
+		case s.Region != home:
+			return 1
+		}
+		return 0
+	}
+	sort.SliceStable(out, func(i, j int) bool { return rank(out[i]) < rank(out[j]) })
+	return out
+}
+
 // Dial opens a connection to address through the best server that takes it.
 func (p *Pool) Dial(ctx context.Context, address string) (net.Conn, error) {
-	if conn, s, ok := p.takeWarm(); ok {
-		if c, err := connect(conn, s, address); err == nil {
-			go p.warmUp(s)
-			return c, nil
-		}
-		_ = conn.Close()
-	}
-	p.mu.Lock()
-	servers := append([]Server(nil), p.servers...)
-	p.mu.Unlock()
+	servers := p.order()
 	last := errors.New("no server works now")
+	failed, doubts := 0, 0
 	for i, s := range servers {
-		if i == dialTries {
-			break
-		}
-		conn, err := p.open(ctx, s)
-		if err == nil {
+		var err error
+		if i == 0 {
+			if conn, ok := p.takeWarm(s); ok {
+				var c net.Conn
+				if c, err = p.ask(conn, s, address); err == nil {
+					return c, nil
+				}
+				// A spare connection may have died while it waited; an answer is an answer.
+				if !answered(err) {
+					err = nil
+				}
+			}
+			if err == nil {
+				var c net.Conn
+				if c, err = p.through(ctx, s, address); err == nil {
+					return c, nil
+				}
+			}
+		} else {
 			var c net.Conn
-			if c, err = connect(conn, s, address); err == nil {
-				go p.warmUp(s)
+			if c, err = p.through(ctx, s, address); err == nil {
 				return c, nil
 			}
-			_ = conn.Close()
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		var about *refusal
-		if errors.As(err, &about) {
-			return nil, err
-		}
 		last = err
-		p.demote(s)
+		var about *refusal
+		var full *busy
+		var doubt *hiccup
+		switch {
+		case errors.As(err, &about):
+			return nil, err
+		case errors.As(err, &full):
+			p.mu.Lock()
+			p.full[s.Address] = time.Now().Add(fullFor)
+			p.mu.Unlock()
+			p.note(err)
+		case errors.As(err, &doubt):
+			p.note(err)
+			if doubts++; doubts == 2 {
+				return nil, &refusal{doubt.status}
+			}
+		default:
+			p.demote(s)
+			if failed++; failed == dialTries {
+				p.searchAgain()
+				return nil, last
+			}
+		}
 	}
-	p.searchAgain()
+	if failed > 0 || len(servers) == 0 {
+		p.searchAgain()
+	}
 	return nil, last
+}
+
+func answered(err error) bool {
+	var about *refusal
+	var full *busy
+	var doubt *hiccup
+	return errors.As(err, &about) || errors.As(err, &full) || errors.As(err, &doubt)
+}
+
+// through opens a new connection to a server and asks it for address.
+func (p *Pool) through(ctx context.Context, s Server, address string) (net.Conn, error) {
+	conn, err := p.dial(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	return p.ask(conn, s, address)
+}
+
+// ask hands address to an open server and counts the connection until it is closed.
+func (p *Pool) ask(conn net.Conn, s Server, address string) (net.Conn, error) {
+	c, err := connect(conn, s, address)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	go p.warmUp(s)
+	p.mu.Lock()
+	p.open[s.Address]++
+	p.mu.Unlock()
+	return &counted{buffered: c, done: func() {
+		p.mu.Lock()
+		p.open[s.Address]--
+		p.mu.Unlock()
+	}}, nil
+}
+
+// counted tells the pool once when it is closed.
+type counted struct {
+	*buffered
+	once sync.Once
+	done func()
+}
+
+func (c *counted) Close() error {
+	c.once.Do(c.done)
+	return c.buffered.Close()
+}
+
+// note logs what servers answer instead of connecting, at most once a minute.
+func (p *Pool) note(err error) {
+	p.mu.Lock()
+	p.denied++
+	n := p.denied
+	due := time.Since(p.noted) > time.Minute
+	open := 0
+	for _, c := range p.open {
+		open += c
+	}
+	if due {
+		p.noted, p.denied = time.Now(), 0
+	}
+	p.mu.Unlock()
+	if due {
+		warnf("%v; trying another server (%d such answer(s), %d connection(s) open)", err, n, open)
+	}
 }
 
 // demote moves a server that failed behind the others.
@@ -380,18 +514,18 @@ func (p *Pool) demote(s Server) {
 }
 
 // A few connections wait with their TLS handshake done, so opening a site takes fewer round trips.
-func (p *Pool) takeWarm() (net.Conn, Server, bool) {
+func (p *Pool) takeWarm(s Server) (net.Conn, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for len(p.warm) > 0 {
 		w := p.warm[len(p.warm)-1]
 		p.warm = p.warm[:len(p.warm)-1]
-		if time.Since(w.at) < warmLife && len(p.servers) > 0 && p.servers[0].Address == w.server.Address {
-			return w.conn, w.server, true
+		if time.Since(w.at) < warmLife && s.Address == w.server.Address {
+			return w.conn, true
 		}
 		_ = w.conn.Close()
 	}
-	return nil, Server{}, false
+	return nil, false
 }
 
 func (p *Pool) warmUp(s Server) {
@@ -423,7 +557,7 @@ func (p *Pool) warmUp(s Server) {
 		if full {
 			return
 		}
-		conn, err := p.open(context.Background(), s)
+		conn, err := p.dial(context.Background(), s)
 		if err != nil {
 			return
 		}
@@ -433,8 +567,8 @@ func (p *Pool) warmUp(s Server) {
 	}
 }
 
-// open connects to a server and checks its certificate.
-func (p *Pool) open(ctx context.Context, s Server) (net.Conn, error) {
+// dial connects to a server and checks its certificate.
+func (p *Pool) dial(ctx context.Context, s Server) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
 	raw, err := p.route.resolver.DialContext(ctx, "tcp", s.Address)
@@ -463,7 +597,7 @@ func (p *Pool) open(ctx context.Context, s Server) (net.Conn, error) {
 }
 
 // connect asks an open server for a connection to address.
-func connect(conn net.Conn, s Server, address string) (net.Conn, error) {
+func connect(conn net.Conn, s Server, address string) (*buffered, error) {
 	_ = conn.SetDeadline(time.Now().Add(dialTimeout))
 	auth := base64.StdEncoding.EncodeToString([]byte(s.User + ":" + s.Password))
 	if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\nProxy-Authorization: Basic %s\r\n\r\n", address, address, auth); err != nil {
@@ -475,11 +609,17 @@ func connect(conn net.Conn, s Server, address string) (net.Conn, error) {
 		return nil, err
 	}
 	if res.StatusCode != http.StatusOK {
-		switch res.StatusCode {
-		case http.StatusProxyAuthRequired, http.StatusUnauthorized, http.StatusTooManyRequests:
-			return nil, fmt.Errorf("the server refused the guest: %s", res.Status)
+		status := fmt.Sprintf("%d %s", res.StatusCode, http.StatusText(res.StatusCode))
+		switch {
+		case res.StatusCode == http.StatusProxyAuthRequired || res.StatusCode == http.StatusUnauthorized:
+			return nil, fmt.Errorf("the server refused the guest: %s", status)
+		// 509 (not in the standard) is what Opera's say; see maxOpen.
+		case res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusServiceUnavailable || res.StatusCode == 509:
+			return nil, &busy{status}
+		case res.StatusCode >= 500:
+			return nil, &hiccup{status}
 		}
-		return nil, &refusal{res.Status}
+		return nil, &refusal{status}
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return &buffered{Conn: conn, r: r}, nil
@@ -505,7 +645,7 @@ func (b *buffered) CloseWrite() error {
 func (p *Pool) probe(ctx context.Context, s Server) (int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	conn, err := p.open(ctx, s)
+	conn, err := p.dial(ctx, s)
 	if err != nil {
 		return 0, err
 	}

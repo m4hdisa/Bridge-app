@@ -1,23 +1,24 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
-import { AppWindow, ArrowRight, ArrowDown, ArrowUp, Copy, Globe, MonitorCog, Plug, Plus, Power, RefreshCw, ShieldAlert, ShieldCheck, Split, TriangleAlert, Wifi, X, Zap } from 'lucide-react'
-import { AUTO_SERVER, HEALTH_INTERVAL_MS, usesTun, type AppRule, type ConnectionMode, type CoreStatus, type HealthCheck, type ServerProfile, type WarpFirefox } from '../../../shared/types'
+import { AppWindow, ArrowRight, ArrowDown, ArrowUp, Copy, Globe, MonitorCog, Plug, Plus, Power, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, Split, TriangleAlert, Wifi, X, Zap } from 'lucide-react'
+import { AUTO_SERVER, HEALTH_INTERVAL_MS, usesTun, warpFullSpeedRegion, type AppRule, type AppState, type ConnectionMode, type CoreStatus, type HealthCheck, type ServerProfile, type TrafficStats, type WarpFirefox } from '../../../shared/types'
 import { api, connectionSummary, type PageProps } from '../App'
 import { ago, bytes, duration, speed } from '../format'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
 import { ConnectButton } from '@/components/ConnectButton'
 import { AppsTable, busiestApps } from '@/components/AppsTable'
-import { AppIcon, CloudflareMark, countryName, Flag, LatencyPill, StatusDot, WarpMark, warpLocation } from '@/components/common'
+import { AppIcon, FirefoxMark, countryName, Flag, LatencyPill, RoundFlag, StatusDot, WarpMark, warpLocation } from '@/components/common'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/misc'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { Emoji } from '@/components/Emoji'
-import { HopsLabel, PathDiagram, WayIcon } from '@/components/Ways'
-import type { Hop } from '../../../shared/ways'
+import { AdvancedPath, leaveAdvanced } from '@/components/Advanced'
+import { COLOR, HopsLabel, IconTile, PathDiagram, WayIcon } from '@/components/Ways'
+import { FREE_KINDS, WAY_NAMES, type FreeKind, type Hop } from '../../../shared/ways'
 
 const MODES: {
   id: ConnectionMode
@@ -54,12 +55,16 @@ const MODES: {
 /** Steps that have a sentence of their own. */
 const SAID_WHOLE = { 'Connecting WARP through Firefox VPN': 1, 'Connecting Psiphon through Firefox VPN': 1 }
 
-/** The tunnels traffic is in, outer first, when there is more than one. */
-function tunnelsOf(status: CoreStatus): Hop[] | undefined {
-  if (status.hops) return status.hops.length > 1 ? status.hops : undefined
+/** The tunnels traffic is in, outer first. */
+function tunnelsOf(status: CoreStatus, { servers, selectedServerId }: AppState): Hop[] {
+  if (status.hops) return status.hops
   if (status.warpFirefox === 'all') return [{ kind: 'firefox' }, { kind: 'warp' }]
   if (status.firefoxPsiphon === 'on') return [{ kind: 'firefox' }, { kind: 'psiphon' }]
-  return undefined
+  // Off: the one it would use.
+  const id = status.state === 'running' || status.state === 'starting' ? status.serverId : selectedServerId
+  const server = servers.find((s) => s.id === id)
+  if (server?.way) return server.way.hops
+  return [status.warp || server?.engine === 'aether' ? { kind: 'warp' } : server?.firefox ? { kind: 'firefox' } : { kind: 'server', serverId: id }]
 }
 
 /** A connecting step from the core (English, sometimes with a number or a method name in it), translated. */
@@ -70,9 +75,11 @@ function progressText(text: string): string {
   if (tor) return t('Connecting to Tor ({n}%)', { n: tor[1] })
   const signIn = text.match(/^Signing in to (.+) through Tor$/)
   if (signIn) return t('Signing in to {name} through Tor', { name: signIn[1] })
+  const moved = text.match(/^Switching the relay: connecting (.+) through (.+)$/)
+  if (moved) return t('No answer; trying {inner} through {outer}', { inner: moved[1], outer: moved[2] })
   const inside = text.match(/^Connecting (.+) through ([^ ]+(?: VPN)?)$/)
   if (inside && !(text in SAID_WHOLE)) return t('Connecting {inner} through {outer}', { inner: inside[1], outer: inside[2] })
-  const to = text.match(/^Connecting to (Opera|VeePN|Tor|WARP)$/)
+  const to = text.match(/^Connecting to (Psiphon|Opera|VeePN|VPN Gate|Tor|WARP)$/)
   if (to) return t('Connecting to {name}', { name: to[1] })
   const method = text.match(/^Connecting with (.+)$/)
   if (method) return t('Connecting with {method}', { method: t(method[1]) })
@@ -124,8 +131,8 @@ export function Home({ state, status, stats, run, go }: PageProps) {
         {/* Connection hero, no box: the big power button with the status and key numbers under it
             on the left, the controls on the right. Columns follow the space the page really has (a
             container query), not the window size, and stack when it gets narrow. */}
-        <section className="@container pb-2">
-          <div className="grid items-center gap-8 @min-[640px]:grid-cols-[20rem_minmax(0,1fr)] @min-[640px]:gap-8">
+        <section className="@container">
+          <div className="grid gap-x-4 gap-y-6 @min-[640px]:grid-cols-2">
             <div className="flex min-w-0 flex-col items-center gap-4 text-center">
               <ConnectButton
                 look={state.settings.buttonStyle}
@@ -135,7 +142,7 @@ export function Home({ state, status, stats, run, go }: PageProps) {
                 disabled={status.state === 'stopping' || (!running && !busy && (!server || needsAdmin))}
                 onClick={() => run(() => (running || status.state === 'starting' ? api.disconnect() : api.connect()))}
               />
-              <div className="flex w-full min-w-0 flex-col items-center gap-4">
+              <div className="flex w-full min-w-0 flex-1 flex-col items-center gap-4">
                 <div>
                   {/* One line, the dot beside the words: longer labels ("Server not responding") get a smaller size instead of wrapping. */}
                   <div className="flex items-center justify-center gap-2.5 whitespace-nowrap">
@@ -152,16 +159,15 @@ export function Home({ state, status, stats, run, go }: PageProps) {
                         {status.connectingAt && <span className="tabular text-muted-foreground/70"> · {Math.max(0, Math.round((Date.now() - status.connectingAt) / 1000))} s</span>}
                       </span>
                     ) : (
-                      <span>{server ? t('Press the button to connect') : t('Add a server to get started')}</span>
+                      <span>{server ? t('Press the button to connect') : t('Choose a server')}</span>
                     )}
                   </div>
                 </div>
-                {running && <ConnectionPanel status={status} servers={state.servers} viaWarp={viaWarp} warpCode={warpLocation(state.settings.warpPsiphon)} down={stats?.downSpeed} up={stats?.upSpeed} />}
               </div>
             </div>
 
             {/* Controls: one column, each with a small label, read top to bottom. */}
-            <div className="mx-auto flex w-full max-w-xl flex-col gap-6 text-start">
+            <div className="flex w-full min-w-0 flex-col gap-6 text-start @max-[639px]:order-1">
               <ControlSection label={t('Mode')}>
                 <ToggleGroup
                   type="single"
@@ -193,45 +199,34 @@ export function Home({ state, status, stats, run, go }: PageProps) {
                   subscriptions={state.subscriptions}
                   auto={state.settings.autoServer}
                   selectedId={state.selectedServerId}
-                  onChange={(id) => run(() => api.selectServer(id))}
-                  onManage={() => go('servers')}
+                  psiphon={state.settings.warpPsiphon}
+                  onChange={(id) =>
+                    run(async () => {
+                      if (!id.startsWith(NOT_ADDED)) return api.selectServer(id)
+                      const kind = id.slice(NOT_ADDED.length)
+                      if (kind === 'warp') return api.addWarpServer()
+                      if (kind !== 'firefox') return api.useFreeWay(kind as FreeKind)
+                      // It needs a Mozilla account first; its card asks for one.
+                      await api.addFirefoxServer()
+                      go('servers')
+                    })
+                  }
                 />
               </ControlSection>
+            </div>
 
-              {state.settings.mode === 'per-app' && (
-                <ControlSection label={t('Apps on VPN')}>
-                  <VpnAppsCard rules={state.appRules} onAdd={() => go('apps')} />
-                </ControlSection>
-              )}
-
-              <div className="text-muted-foreground flex items-center gap-1.5 border-t pt-4 text-xs">
-                <Plug className="size-3.5" />
-                <span>{t('Local SOCKS5 / HTTP proxy')}</span>
-                <code className="bg-muted text-foreground ms-auto rounded px-1.5 py-0.5 font-mono">{proxyAddress}</code>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="size-6"
-                      onClick={() =>
-                        run(
-                          () => navigator.clipboard.writeText(proxyAddress),
-                          () => `Copied ${proxyAddress}`
-                        )
-                      }
-                    >
-                      <Copy className="size-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{t('Copy address')}</TooltipContent>
-                </Tooltip>
-              </div>
+            {/* As tall as each other, with their lines meeting. */}
+            <ExitCard status={status} viaWarp={viaWarp} warpCode={warpLocation(state.settings.warpPsiphon)} down={stats?.downSpeed} up={stats?.upSpeed} />
+            <div className="bg-card/60 grid auto-rows-fr divide-y rounded-xl border shadow-[inset_0_1px_0_oklch(1_0_0/4%)] @max-[639px]:order-2">
+              {state.settings.mode === 'per-app' && <VpnAppsRow rules={state.appRules} onAdd={() => go('apps')} />}
+              <ProxyRow address={proxyAddress} run={run} />
             </div>
           </div>
         </section>
 
         {status.state === 'stopped' && status.error && <ConnectError error={status.error} firefox={state.servers.some((s) => s.firefox)} onRetry={() => run(() => api.connect())} onLogs={() => go('logs')} onNames={() => go('tools')} />}
+
+        {state.servers.length > 0 && <ConnectionPanel state={state} status={status} run={run} />}
 
         {running && status.otherTunnels?.length ? (
           <OtherTunnelsAlert
@@ -266,49 +261,98 @@ export function Home({ state, status, stats, run, go }: PageProps) {
 }
 
 /** Where traffic exits and how fast it moves, as one panel under the connect button. */
-function ConnectionPanel({ status, servers, viaWarp, warpCode, down, up }: { status: CoreStatus; servers: ServerProfile[]; viaWarp: boolean; warpCode?: string; down?: number; up?: number }) {
-  const exit = status.exit
-  const tunnels = tunnelsOf(status)
+function ExitCard({ status, viaWarp, warpCode, down, up }: { status: CoreStatus; viaWarp: boolean; warpCode?: string; down?: number; up?: number }) {
+  const on = status.state === 'running'
+  const exit = on ? status.exit : undefined
   return (
-    <div className="bg-card/60 w-full max-w-xs overflow-hidden rounded-xl border text-start text-sm shadow-[inset_0_1px_0_oklch(1_0_0/4%)]">
-      <div className="flex min-w-0 items-center gap-2.5 px-3.5 py-2.5">
-        {exit || viaWarp ? (
+    <div className="bg-card/60 flex min-w-0 flex-col overflow-hidden rounded-xl border text-start text-sm shadow-[inset_0_1px_0_oklch(1_0_0/4%)]">
+      <div className="flex min-h-15 min-w-0 flex-1 items-center gap-3 px-3.5">
+        {on && (exit || viaWarp) ? (
           <>
             {/* WARP: the real exit's flag once known, the chosen location until then. */}
             {viaWarp ? <WarpMark large code={exit?.countryCode ?? warpCode} /> : <Flag code={exit?.countryCode} className="h-4 w-6 shrink-0" />}
             <div className="min-w-0 flex-1 leading-tight">
-              <div className="truncate font-medium">{viaWarp ? t('Cloudflare WARP') : exit?.country}</div>
+              <div className="truncate font-medium">{viaWarp ? t('Cloudflare WARP') : countryName(exit!.countryCode)}</div>
               <div className="text-muted-foreground truncate text-xs">
-                {exit ? (viaWarp ? t('Exit in {country}', { country: exit.country }) : (exit.city ?? t('Exit location'))) : t('Finding where your traffic exits…')}
+                {exit ? (viaWarp ? t('Exit in {country}', { country: countryName(exit.countryCode) }) : (exit.city ?? t('Exit location'))) : t('Finding where your traffic exits…')}
               </div>
             </div>
             {exit && <span className="text-muted-foreground font-mono text-xs">{exit.ip}</span>}
           </>
         ) : (
           <>
-            <Globe className="text-muted-foreground size-4 animate-pulse" />
-            <span className="text-muted-foreground">{t('Finding where your traffic exits…')}</span>
+            <Globe className={cn('text-muted-foreground mx-0.5 size-5', on && 'animate-pulse')} />
+            <span className="text-muted-foreground">{on ? t('Finding where your traffic exits…') : status.state === 'starting' ? t('Connecting') : t('Not connected')}</span>
           </>
         )}
       </div>
-      {tunnels && <PathDiagram compact hops={tunnels} servers={servers} state="on" exit={exit?.countryCode} className="border-t px-2 py-3" />}
       {(status.warpFirefox || status.firefoxPsiphon) && <FirefoxLine use={status.warpFirefox ?? 'all'} psiphon={status.firefoxPsiphon} />}
-      <div className="grid grid-cols-2 border-t">
-        <div className="flex items-center gap-2 px-3.5 py-2.5">
+      <div className="grid min-h-15 flex-1 grid-cols-2 border-t">
+        <div className="flex items-center gap-3 px-3.5">
           <ArrowDown className="text-brand size-4" />
           <div className="leading-tight">
-            <div className="tabular font-medium">{down !== undefined ? speed(down) : '-'}</div>
+            <div className="tabular font-medium">{on && down !== undefined ? speed(down) : '-'}</div>
             <div className="text-muted-foreground text-xs">{t('Download')}</div>
           </div>
         </div>
-        <div className="flex items-center gap-2 border-s px-3.5 py-2.5">
+        <div className="flex items-center gap-3 border-s px-3.5">
           <ArrowUp className="text-muted-foreground size-4" />
           <div className="leading-tight">
-            <div className="tabular font-medium">{up !== undefined ? speed(up) : '-'}</div>
+            <div className="tabular font-medium">{on && up !== undefined ? speed(up) : '-'}</div>
             <div className="text-muted-foreground text-xs">{t('Upload')}</div>
           </div>
         </div>
       </div>
+    </div>
+  )
+}
+
+/**
+ * The way the connection takes, drawn across the page. While connecting that is the way being tried, which
+ * changes as Bridge moves from relay to relay. In professional mode each part of it can be changed right
+ * here; choosing one makes the advanced connection the server in use.
+ */
+function ConnectionPanel({ state, status, run }: { state: AppState; status: CoreStatus; run: PageProps['run'] }) {
+  const { servers, settings } = state
+  const [pro, setPro] = useState(false)
+  const advanced = !settings.autoServer && servers.find((s) => s.id === state.selectedServerId)?.protocol === 'chain'
+  const editing = pro || advanced
+  const on = status.state === 'running'
+  const perApp = settings.mode === 'per-app'
+  return (
+    <div className="bg-card rounded-xl border p-5 text-start shadow-[inset_0_1px_0_oklch(1_0_0/4%)]">
+      <div className="mb-4 flex items-center justify-between gap-4">
+        <span className="font-semibold tracking-[-0.01em]">{t('Connection path')}</span>
+        <label className="text-muted-foreground flex cursor-pointer items-center gap-2.5 text-xs" title={t('Change each part of the way right here')}>
+          {t('Professional')}
+          <Switch
+            checked={editing}
+            onCheckedChange={(v) => {
+              setPro(v)
+              if (!v && advanced) void run(() => leaveAdvanced(state))
+            }}
+          />
+        </label>
+      </div>
+      {editing ? (
+        <AdvancedPath state={state} status={status} run={run} />
+      ) : (
+        <PathDiagram
+          hops={tunnelsOf(status, state)}
+          servers={servers}
+          state={on ? 'on' : status.state === 'starting' ? 'connecting' : 'idle'}
+          exit={on ? status.exit?.countryCode : undefined}
+          ping={on ? status.health?.server : undefined}
+          direct={
+            (perApp || settings.bypassIran) && (
+              <>
+                {settings.bypassIran && <RoundFlag code="IR" className="size-4" />}
+                {perApp ? (settings.bypassIran ? t('Other apps and Iranian sites: directly') : t('Other apps: directly')) : t('Iranian sites go directly')}
+              </>
+            )
+          }
+        />
+      )}
     </div>
   )
 }
@@ -336,7 +380,7 @@ function FirefoxLine({ use, psiphon }: { use: WarpFirefox; psiphon?: CoreStatus[
   }, [use])
   return (
     <div className="flex items-center gap-2.5 border-t px-3.5 py-2.5">
-      <Emoji name="fox" className="size-5 shrink-0" />
+      <FirefoxMark />
       <div className="min-w-0 flex-1 text-xs leading-snug">
         <div className="font-medium">{psiphon === 'on' ? t('Psiphon inside Firefox VPN') : psiphon ? t("Psiphon didn't connect; Firefox VPN alone") : use === 'all' ? t('All of it through Firefox VPN') : t('Started through Firefox VPN')}</div>
         <div className="text-muted-foreground">{use === 'start' ? t("Runs on your own internet; hardly uses your Mozilla account's data") : left ? t('Monthly data left: {left}', { left }) : t("Uses your Mozilla account's monthly data")}</div>
@@ -438,14 +482,39 @@ function ControlSection({ label, action, children }: { label: string; action?: R
   )
 }
 
+/** Where apps that take a proxy can be pointed. */
+function ProxyRow({ address, run }: { address: string; run: PageProps['run'] }) {
+  return (
+    <div className="flex min-h-15 items-center gap-3 px-3.5">
+      <span className="bg-muted text-muted-foreground grid size-8 shrink-0 place-items-center rounded-full">
+        <Plug className="size-4" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm font-medium">{t('Local SOCKS5 / HTTP proxy')}</div>
+        <div dir="ltr" className="text-muted-foreground truncate font-mono text-xs rtl:text-right">
+          {address}
+        </div>
+      </div>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label={t('Copy address')} onClick={() => run(() => navigator.clipboard.writeText(address), () => t('Copied {text}', { text: address }))}>
+            <Copy />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{t('Copy address')}</TooltipContent>
+      </Tooltip>
+    </div>
+  )
+}
+
 /** The apps that use the VPN in Per-App mode: their icons, names, and a way to add more. */
-function VpnAppsCard({ rules, onAdd }: { rules: AppRule[]; onAdd: () => void }) {
+function VpnAppsRow({ rules, onAdd }: { rules: AppRule[]; onAdd: () => void }) {
   const apps = rules.filter((r) => r.enabled && r.action === 'proxy')
   // Three icons at most, each on its own disc so overlapping ones stay readable; the rest is a count.
   const shown = apps.slice(0, 3)
   const extra = apps.length - shown.length
   return (
-    <div className="bg-card/70 flex w-full items-center gap-3 rounded-xl border px-3.5 py-3 text-start">
+    <div className="flex w-full min-h-15 items-center gap-3 px-3.5 text-start">
       <div className="flex shrink-0 items-center -space-x-2.5">
         {shown.map((a) => (
           <span key={a.id} className="bg-muted ring-card grid size-8 place-items-center rounded-full ring-2">
@@ -471,14 +540,33 @@ function VpnAppsCard({ rules, onAdd }: { rules: AppRule[]; onAdd: () => void }) 
   )
 }
 
+/** A free way that isn't in the server list yet: this and its name instead of an id. */
+const NOT_ADDED = 'add:'
+
+/** One line of the server list: its mark, its name, what it is, and how it answers. */
+function PickerLine({ icon, color = 'var(--brand)', name, note, end }: { icon: ReactNode; color?: string; name: ReactNode; note?: ReactNode; end?: ReactNode }) {
+  return (
+    <span className="flex min-w-0 flex-1 items-center gap-3 text-start">
+      <IconTile color={color} className="size-9">
+        {icon}
+      </IconTile>
+      <span className="flex min-w-0 flex-1 flex-col leading-tight">
+        <span className="truncate font-medium">{name}</span>
+        {note && <span className="text-muted-foreground truncate text-xs">{note}</span>}
+      </span>
+      {end}
+    </span>
+  )
+}
+
 function ServerPicker({
   servers,
   pinging,
   subscriptions,
   auto,
   selectedId,
-  onChange,
-  onManage
+  psiphon,
+  onChange
 }: {
   servers: ServerProfile[]
   pinging?: string[]
@@ -486,76 +574,74 @@ function ServerPicker({
   /** Auto (best ping) is on; selectedId is then the server it picked. */
   auto: boolean
   selectedId?: string
+  /** Settings.warpPsiphon: Free WARP's location. */
+  psiphon: string
   onChange: (id: string) => void
-  onManage: () => void
 }) {
-  if (!servers.length) {
-    return (
-      <Button variant="outline" onClick={onManage} className="w-fit">
-        {t('Add a server')}
-      </Button>
-    )
-  }
   const isWarp = (s: ServerProfile) => s.engine === 'aether'
-  // Free WARP, Firefox VPN, Opera, VeePN, Tor and the combined tunnel: no ping to show, a Free badge instead.
   const isFree = (s: ServerProfile) => isWarp(s) || !!s.firefox || !!s.way
+  // Every free way is always here, used before or not, and says which country was picked for it.
+  const free = (['warp', ...FREE_KINDS, 'firefox'] as const).map((kind) => {
+    const s = servers.find((x) => (kind === 'warp' ? isWarp(x) && !x.warp?.peer : x.protocol === kind))
+    const place = kind === 'warp' ? (warpFullSpeedRegion(psiphon) ?? (psiphon === 'IR' ? psiphon : undefined)) : kind === 'firefox' ? s?.firefox?.location : kind === 'opera' ? undefined : s?.way?.hops[0].location?.slice(0, 2).toUpperCase()
+    return { id: s?.id ?? NOT_ADDED + kind, icon: <WayIcon kind={kind} />, color: COLOR[kind], name: kind === 'warp' ? t('Free WARP') : WAY_NAMES[kind], end: place && <RoundFlag code={place} className="size-4" /> }
+  })
+  const own = (s: ServerProfile) => ({
+    id: s.id,
+    icon: isWarp(s) ? <WayIcon kind="warp" /> : s.way ? <SlidersHorizontal className="text-brand size-5" /> : s.publicConfig?.exit ? <RoundFlag code={s.publicConfig.exit} className="size-5" /> : <WayIcon kind="server" />,
+    color: isWarp(s) ? COLOR.warp : undefined,
+    name: s.way ? <HopsLabel hops={s.way.hops} servers={servers} /> : s.name,
+    note: s.way ? t('Advanced connection') : isWarp(s) ? t('Saved WARP config') : `${s.protocol.toUpperCase()}${s.engine === 'xray' ? ' · Xray' : ''}`,
+    end: !isFree(s) && <LatencyPill ms={s.latency} pinging={pinging?.includes(s.id)} className="shrink-0" />
+  })
   const groups = [
-    { label: t('Free'), items: servers.filter(isFree) },
-    ...subscriptions.map((s) => ({
-      label: s.public ? t('Public configs') : s.name || t('Subscription'),
-      items: servers.filter((x) => x.subscriptionId === s.id)
-    })),
-    {
-      label: t('Manual'),
-      items: servers.filter((x) => !x.subscriptionId && !isFree(x))
-    }
+    { label: t('Advanced connection'), items: servers.filter((s) => s.protocol === 'chain' && s.way) },
+    { label: t('Saved WARP configs'), items: servers.filter((s) => isWarp(s) && s.warp?.peer) },
+    ...subscriptions.map((s) => ({ label: s.public ? t('Public configs') : s.name || t('Subscription'), items: servers.filter((x) => x.subscriptionId === s.id) })),
+    { label: t('Your own servers'), items: servers.filter((x) => !x.subscriptionId && !isFree(x)) }
   ].filter((g) => g.items.length)
   const picked = servers.find((s) => s.id === selectedId)
+  const shown = picked && (free.find((f) => f.id === picked.id) ?? own(picked))
+  // Fills its row, so what stands at the end lines up.
+  const line = 'py-1.5 *:[span]:last:min-w-0 *:[span]:last:flex-1'
+  const heading = 'px-2 pt-1 pb-1.5 text-xs font-medium'
 
   return (
-    <Select value={auto ? AUTO_SERVER : selectedId} onValueChange={onChange}>
-      <SelectTrigger className="bg-card/70 h-12 w-full rounded-xl px-4">
-        <SelectValue placeholder={t('Choose a server')} />
+    <Select value={auto ? AUTO_SERVER : (selectedId ?? '')} onValueChange={onChange}>
+      <SelectTrigger className="bg-card/70 h-15 w-full rounded-xl px-3">
+        <SelectValue placeholder={t('Choose a server')}>
+          {auto ? (
+            <PickerLine icon={<Zap className="text-brand size-5" />} name={t('Auto')} note={picked?.name ?? t('Best ping, switches if a server fails')} end={picked && <LatencyPill ms={picked.latency} pinging={pinging?.includes(picked.id)} />} />
+          ) : (
+            shown && <PickerLine icon={shown.icon} color={shown.color} name={shown.name} note={'note' in shown ? shown.note : t('Free')} end={shown.end} />
+          )}
+        </SelectValue>
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent className="rounded-xl">
         <SelectGroup>
-          <SelectItem value={AUTO_SERVER}>
-            <span className="flex min-w-0 items-center gap-2">
-              <Zap className="text-brand size-4 shrink-0" />
-              <span className="font-medium">{t('Auto')}</span>
-              {auto && picked ? (
-                <>
-                  <span className="text-muted-foreground truncate">{picked.name}</span>
-                  <LatencyPill ms={picked.latency} pinging={pinging?.includes(picked.id)} />
-                </>
-              ) : (
-                <span className="text-muted-foreground truncate">{t('Best ping, switches if a server fails')}</span>
-              )}
-            </span>
+          <SelectItem value={AUTO_SERVER} className={line}>
+            <PickerLine icon={<Zap className="text-brand size-5" />} name={t('Auto')} note={t('Best ping, switches if a server fails')} />
           </SelectItem>
+        </SelectGroup>
+        <SelectSeparator />
+        <SelectGroup>
+          <SelectLabel className={heading}>{t('Free ways to connect')}</SelectLabel>
+          {/* Two beside each other, so they don't read as one long list with the servers under them. */}
+          <div className="grid grid-cols-2 gap-0.5">
+            {free.map((f) => (
+              <SelectItem key={f.id} value={f.id} className={line}>
+                <PickerLine {...f} />
+              </SelectItem>
+            ))}
+          </div>
         </SelectGroup>
         {groups.map((g) => (
           <SelectGroup key={g.label}>
-            <SelectLabel>{g.label}</SelectLabel>
-            {g.items.map((s) => (
-              <SelectItem key={s.id} value={s.id}>
-                <span className="flex min-w-0 items-center gap-2">
-                  {isWarp(s) && <CloudflareMark />}
-                  {s.firefox && <Emoji name="fox" className="size-4" />}
-                  {s.way && <WayIcon kind={s.way.hops[0].kind} small />}
-                  {s.way && s.way.hops.length > 1 ? <HopsLabel hops={s.way.hops} servers={servers} /> : <span className="truncate">{s.name}</span>}
-                  {isFree(s) ? (
-                    <Badge variant="success">{t('Free')}</Badge>
-                  ) : (
-                    <>
-                      <Badge variant="outline" className="uppercase">
-                        {s.protocol}
-                      </Badge>
-                      {s.engine === 'xray' && <Badge variant="warning">{t('Xray')}</Badge>}
-                      <LatencyPill ms={s.latency} pinging={pinging?.includes(s.id)} />
-                    </>
-                  )}
-                </span>
+            <SelectSeparator />
+            <SelectLabel className={heading}>{g.label}</SelectLabel>
+            {g.items.map(own).map(({ id, ...s }) => (
+              <SelectItem key={id} value={id} className={line}>
+                <PickerLine {...s} note={g.label === s.note ? undefined : s.note} />
               </SelectItem>
             ))}
           </SelectGroup>

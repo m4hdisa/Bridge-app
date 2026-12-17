@@ -7,6 +7,7 @@ import * as CollapsiblePrimitive from '@radix-ui/react-collapsible'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { Toaster as Sonner } from 'sonner'
 import { cn } from '@/lib/utils'
+import { isRtl } from '@/i18n'
 
 function Separator({ className, orientation = 'horizontal', decorative = true, ...props }: React.ComponentProps<typeof SeparatorPrimitive.Root>) {
   return (
@@ -22,7 +23,7 @@ function Separator({ className, orientation = 'horizontal', decorative = true, .
 
 function ScrollArea({ className, children, viewportRef, ...props }: React.ComponentProps<typeof ScrollAreaPrimitive.Root> & { viewportRef?: React.Ref<HTMLDivElement> }) {
   return (
-    <ScrollAreaPrimitive.Root data-slot="scroll-area" className={cn('relative overflow-hidden', className)} {...props}>
+    <ScrollAreaPrimitive.Root dir={isRtl() ? 'rtl' : 'ltr'} data-slot="scroll-area" className={cn('relative overflow-hidden', className)} {...props}>
       <ScrollAreaPrimitive.Viewport ref={viewportRef} data-slot="scroll-area-viewport" className="size-full rounded-[inherit] outline-none">
         {children}
       </ScrollAreaPrimitive.Viewport>

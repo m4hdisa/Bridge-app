@@ -133,6 +133,8 @@ export interface PerAppOptions {
   rules: AppRule[]
   /** Bridge's own programs, never redirected whatever the rules say. */
   exclude: string[]
+  /** The VPN carries TCP only, so apps are told at once that QUIC doesn't pass. */
+  noQuic?: boolean
 }
 
 /** One app on the VPN and the inbound (by its index in PerAppOptions.ports) it is handed to. */
@@ -174,7 +176,8 @@ export function buildPerAppConfig(o: PerAppOptions): Record<string, unknown> {
     proxies: proxies.filter((p) => p.apps.length),
     exclude: [...new Set(o.exclude)],
     // Always on: which sites get fake addresses is up to Bridge's DNS, so the list can change while connected.
-    sites: { range: SITE_FAKE_RANGE, port: o.sitesPort }
+    sites: { range: SITE_FAKE_RANGE, port: o.sitesPort },
+    ...(o.noQuic ? { noQuic: true } : {})
   }
 }
 
@@ -194,6 +197,8 @@ async function allowThroughFirewall(helper: string, log: Log): Promise<void> {
 
 /** A running bridge-perapp.exe. */
 export interface PerAppRun {
+  /** Whether QUIC passes through the server in use now (see PerAppOptions.noQuic). */
+  setQuic(passes: boolean): void
   stop(): Promise<void>
 }
 
@@ -232,7 +237,10 @@ export async function startPerApp(helper: string, configFile: string, o: PerAppO
       reject(new Error(`The Per-App driver stopped (code ${code})${tail()}`))
     })
   })
+  // Writing to a program that just ended fails here, not in the caller; its exit is handled elsewhere.
+  child.stdin?.on('error', () => undefined)
   return {
+    setQuic: (passes) => void child.stdin?.write(passes ? 'quic on\n' : 'quic off\n'),
     stop: () =>
       new Promise<void>((resolve) => {
         if (child.exitCode !== null) return resolve()

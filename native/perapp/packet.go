@@ -16,8 +16,9 @@ type Frame struct {
 }
 
 const (
-	protoTCP = 6
-	protoUDP = 17
+	protoICMP = 1
+	protoTCP  = 6
+	protoUDP  = 17
 
 	tcpFIN = 0x01
 	tcpSYN = 0x02
@@ -130,6 +131,40 @@ func (f Frame) Turn() {
 
 func (f Frame) SetSrcPort(p uint16) { binary.BigEndian.PutUint16(f.b[f.l4:], p) }
 func (f Frame) SetDstPort(p uint16) { binary.BigEndian.PutUint16(f.b[f.l4+2:], p) }
+
+// Unreachable turns an IPv4 UDP packet into the answer "port unreachable" to it, as if the other end
+// had sent it, and returns the frame's new length (0 when it can't). A program gets an error from its
+// socket at once and, for QUIC, goes on with TCP; a packet that just disappears makes it wait and retry.
+func (f Frame) Unreachable() int {
+	if f.v6 || f.proto != protoUDP {
+		return 0
+	}
+	ihl := f.l4 - f.ip
+	// The packet's own IP header and the first 8 bytes after it are quoted back.
+	quoted := append([]byte(nil), f.b[f.ip:f.l4+8]...)
+	binary.BigEndian.PutUint16(quoted[10:], 0)
+	binary.BigEndian.PutUint16(quoted[10:], fold(sum(quoted[:ihl], 0)))
+	size := f.ip + 20 + 8 + len(quoted)
+	if cap(f.b) < size {
+		return 0
+	}
+	f.Turn()
+	b := f.b[:size]
+	ip := b[f.ip:]
+	ip[0] = 0x45
+	ip[1] = 0
+	binary.BigEndian.PutUint16(ip[2:], uint16(size-f.ip))
+	binary.BigEndian.PutUint32(ip[4:], 0) // no identification, not a fragment
+	ip[8] = 64
+	ip[9] = protoICMP
+	binary.BigEndian.PutUint16(ip[10:], 0)
+	binary.BigEndian.PutUint16(ip[10:], fold(sum(ip[:20], 0)))
+	icmp := ip[20:]
+	copy(icmp, []byte{3, 3, 0, 0, 0, 0, 0, 0}) // destination unreachable, port
+	copy(icmp[8:], quoted)
+	binary.BigEndian.PutUint16(icmp[2:], fold(sum(icmp, 0)))
+	return size
+}
 
 // Seal writes the IPv4 header checksum and the TCP or UDP checksum from scratch. A packet on its
 // way out often has no real checksums yet (the network card fills them in), but one handed back

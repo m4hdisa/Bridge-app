@@ -13,8 +13,15 @@ import (
 
 type dialer func(ctx context.Context, address string) (net.Conn, error)
 
-// serve is a SOCKS5 server without a password, for CONNECT alone. It only listens on this computer.
-func serve(ctx context.Context, l net.Listener, dial dialer) {
+// datagrams is a network that carries UDP too.
+type datagrams interface {
+	// Port opens a UDP port inside the network, and tells how names are found there.
+	Port(ctx context.Context) (net.PacketConn, func(ctx context.Context, address string) (string, error), error)
+}
+
+// serve is a SOCKS5 server without a password, for CONNECT, and for UDP when the network has it. It
+// only listens on this computer.
+func serve(ctx context.Context, l net.Listener, dial dialer, udp datagrams) {
 	for {
 		conn, err := l.Accept()
 		if err != nil {
@@ -24,7 +31,7 @@ func serve(ctx context.Context, l net.Listener, dial dialer) {
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
-		go handle(ctx, conn, dial)
+		go handle(ctx, conn, dial, udp)
 	}
 }
 
@@ -37,12 +44,15 @@ const (
 
 func reply(c net.Conn, code byte) { _, _ = c.Write([]byte{5, code, 0, 1, 0, 0, 0, 0, 0, 0}) }
 
-func handle(ctx context.Context, c net.Conn, dial dialer) {
+func handle(ctx context.Context, c net.Conn, dial dialer, udp datagrams) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(40 * time.Second))
 	address, err := readRequest(c)
 	if err != nil {
-		if errors.Is(err, errCommand) {
+		if errors.Is(err, errUDP) && udp != nil {
+			_ = c.SetDeadline(time.Time{})
+			associate(ctx, c, udp)
+		} else if errors.Is(err, errCommand) || errors.Is(err, errUDP) {
 			reply(c, socksUnsupported)
 		}
 		return
@@ -65,7 +75,10 @@ func handle(ctx context.Context, c net.Conn, dial dialer) {
 	relay(c, up)
 }
 
-var errCommand = errors.New("only CONNECT is supported")
+var (
+	errCommand = errors.New("that command isn't supported")
+	errUDP     = errors.New("UDP was asked for")
+)
 
 func readRequest(c net.Conn) (string, error) {
 	head := make([]byte, 2)
@@ -118,6 +131,9 @@ func readRequest(c net.Conn) (string, error) {
 	port := make([]byte, 2)
 	if _, err := io.ReadFull(c, port); err != nil {
 		return "", err
+	}
+	if req[1] == 3 {
+		return "", errUDP
 	}
 	if req[1] != 1 {
 		return "", errCommand

@@ -1,11 +1,13 @@
 import * as React from 'react'
 import * as ToggleGroupPrimitive from '@radix-ui/react-toggle-group'
 import { cn } from '@/lib/utils'
+import { isRtl } from '@/i18n'
 
 /** A segmented control: one connected pill with an active segment. */
 function ToggleGroup({ className, ...props }: React.ComponentProps<typeof ToggleGroupPrimitive.Root>) {
   return (
     <ToggleGroupPrimitive.Root
+      dir={isRtl() ? 'rtl' : 'ltr'}
       data-slot="toggle-group"
       className={cn('bg-muted/60 inline-flex w-fit items-center gap-0.5 rounded-lg border p-0.5', className)}
       {...props}

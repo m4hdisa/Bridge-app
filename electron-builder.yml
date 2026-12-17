@@ -4,6 +4,8 @@ directories:
   output: dist
 files:
   - out/**/*
+  # What scripts/waystest.ts leaves behind (network state, logs), never part of the app.
+  - "!out/waystest/**"
   - package.json
 # Chromium's own strings (menus, dialogs) only in the app's two languages; the other 50 or so add 40 MB.
 electronLanguages:

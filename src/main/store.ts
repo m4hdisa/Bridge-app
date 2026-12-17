@@ -1,8 +1,10 @@
 // Persists app state (servers, subscriptions, app rules, settings) as JSON in the user data folder.
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { AppState, Settings } from '../shared/types'
-
+import { isWarp, isWarpConfig } from './warp'
+import { newWayServer } from './ways'
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: 'per-app',
@@ -20,7 +22,7 @@ export const DEFAULT_SETTINGS: Settings = {
   language: 'en',
   buttonStyle: 'dashboard',
   warpPsiphon: '',
-  settingsVersion: 3
+  settingsVersion: 4
 }
 
 export class Store {
@@ -53,7 +55,19 @@ export class Store {
       settings.settingsVersion = DEFAULT_SETTINGS.settingsVersion
       // The "Via EZConnect" server of the 0.4.7 test builds was removed again.
       const servers = (saved.servers || []).filter((s) => !(s as { otherVpn?: boolean }).otherVpn)
-      const selectedServerId = servers.some((s) => s.id === saved.selectedServerId) ? saved.selectedServerId : undefined
+      let selectedServerId = servers.some((s) => s.id === saved.selectedServerId) ? saved.selectedServerId : undefined
+      if (version < 4) {
+        // Until 0.9.0 Psiphon was a location of Free WARP; now it is a network of its own, carried by
+        // WARP or whatever else gets it there. Whoever used it keeps it, with the same country.
+        const choice = settings.warpPsiphon
+        if (choice === 'auto' || (choice && choice !== 'IR' && /^[A-Z]{2}$/.test(choice))) {
+          const psiphon = servers.find((s) => s.protocol === 'psiphon') ?? newWayServer(randomUUID(), [{ kind: 'psiphon', location: choice === 'auto' ? undefined : choice }], 'auto')
+          if (!servers.includes(psiphon)) servers.unshift(psiphon)
+          if (servers.some((s) => s.id === selectedServerId && isWarp(s) && !isWarpConfig(s))) selectedServerId = psiphon.id
+          settings.warpPsiphon = ''
+        }
+        for (const s of servers) if (s.protocol === 'chain') s.name = s.server = 'Advanced connection'
+      }
       return { ...empty, ...saved, servers, selectedServerId, settings }
     } catch {
       // Keep the broken file for inspection and start fresh.

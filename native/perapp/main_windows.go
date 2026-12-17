@@ -10,9 +10,9 @@
 package main
 
 import (
+	"bufio"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -73,7 +73,14 @@ func main() {
 		stop <- "asked to stop"
 	}()
 	go func() {
-		_, _ = io.Copy(io.Discard, os.Stdin)
+		for in := bufio.NewScanner(os.Stdin); in.Scan(); {
+			switch in.Text() {
+			case "quic off":
+				r.noQuic.Store(true)
+			case "quic on":
+				r.noQuic.Store(false)
+			}
+		}
 		stop <- "Bridge closed the connection"
 	}()
 	if *parent > 0 {
