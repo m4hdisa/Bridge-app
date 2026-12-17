@@ -58,9 +58,11 @@ const viaPython = async () => way(await sh(PYTHON, ['-c', `import urllib.request
 const address = async () => (await sh('getent', ['ahostsv4', 'example.com'])).split(/\s/)[0]
 const rules = async () => `${await sh('ip', ['rule'])}${await sh('ip', ['-6', 'rule'])}`
 const adapterUp = () => existsSync('/sys/class/net/Bridge')
-/** The programs running from a folder of Bridge's engines. */
+/** Bridge's engines that run now, as "pid command". By command line: which program a process with extra rights runs can't be read. */
 const engines = async () =>
-  (await sh('sh', ['-c', 'for p in /proc/[0-9]*/exe; do readlink "$p"; done 2>/dev/null'])).split('\n').filter((p) => /\/resources\/(core|xray|aether|tor|fox|free|hello|tun)\/|\/local\/lib\/bridge\//.test(p) && !p.startsWith(root))
+  (await sh('ps', ['-ww', '-eo', 'pid=,args='])).split('\n').map((l) => l.trim()).filter((l) => /\/resources\/(core|xray|aether|tor|fox|free|hello|tun)\/|\/local\/lib\/bridge\/|lyrebird/.test(l) && !l.includes(root))
+const singBox = async () => Number((await engines()).find((l) => /^\d+ \S*\/sing-box run/.test(l))?.split(' ')[0])
+const disk = async (when: string) => console.log(`    disk ${when}: ${(await sh('df', ['-h', '--output=used,avail', '/'])).split('\n')[1]?.trim()}`)
 
 class App {
   private socket!: WebSocket
@@ -68,10 +70,11 @@ class App {
   private waiting = new Map<number, (r: { result?: any; error?: { message: string } }) => void>()
   readonly process: ChildProcess
   ended = false
+  private said = ''
 
   constructor(env: NodeJS.ProcessEnv = {}) {
     this.process = spawn(target, [`--remote-debugging-port=${DEBUG_PORT}`], { env: { ...process.env, XDG_CONFIG_HOME: config, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
-    for (const s of [this.process.stdout!, this.process.stderr!]) s.on('data', (d) => process.env.VERBOSE && process.stdout.write(`    app: ${d}`))
+    for (const s of [this.process.stdout!, this.process.stderr!]) s.on('data', (d) => (this.said = (this.said + d).slice(-4000)))
     this.process.on('exit', () => (this.ended = true))
   }
 
@@ -81,7 +84,11 @@ class App {
       const list = (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`).then((r) => r.json(), () => [])) as { type: string; webSocketDebuggerUrl: string }[]
       return !!(page = list.find((t) => t.type === 'page'))
     }, 60_000)
-    if (!found) throw new Error('The window did not open')
+    if (!found) {
+      console.log(this.said, this.ended ? '(ended)' : '(still running)')
+      console.log(await sh('sh', ['-c', 'df -h; ps -ww -eo pid,etime,stat,args | grep -i bridge | cut -c1-200; sudo du -xh --max-depth=4 / 2>/dev/null | sort -h | tail -25; sudo lsof +L1 2>/dev/null | sort -k7 -n | tail -8'], 120_000))
+      throw new Error('The window did not open')
+    }
     this.socket = new WebSocket(page!.webSocketDebuggerUrl)
     this.socket.onmessage = (m) => {
       const msg = JSON.parse(String(m.data))
@@ -128,6 +135,8 @@ class App {
 
   /** Opens a page of the window by its place in the side bar. */
   async page(index: number, name: string): Promise<void> {
+    // A notice about Bridge's channel can lie over the page.
+    await this.run(`[...document.querySelectorAll('[role=dialog] button')].find((b) => /Not now|فعلاً نه/.test(b.textContent))?.click()`)
     await this.run(`document.querySelectorAll('aside nav button')[${index}]?.click()`)
     await wait(900)
     await this.shot(name)
@@ -147,6 +156,7 @@ async function connected(app: App, what: string): Promise<boolean> {
 }
 
 async function clean(what: string): Promise<void> {
+  await disk(what)
   const gone = await until(async () => !adapterUp() && !(await rules()).includes('2022') && !(await engines()).length, 12_000)
   check(gone, `${what}: no adapter, routing rule or program is left`, `${adapterUp() ? 'adapter ' : ''}${(await rules()).includes('2022') ? 'rules ' : ''}${(await engines()).join(' ')}`)
   const ip = await address()
@@ -159,7 +169,7 @@ async function adapterTests(app: App): Promise<void> {
   console.log('\nFull VPN')
   await app.api('updateSettings', { mode: 'tun' })
   if (!(await connected(app, 'connects'))) return
-  const status = await sh('sh', ['-c', `for p in /proc/[0-9]*; do case "$(readlink $p/exe)" in ${root}/*) ;; *sing-box) grep -E '^(Uid|CapEff)' $p/status;; esac; done 2>/dev/null`])
+  const status = await sh('grep', ['-E', '^(Uid|CapEff)', `/proc/${await singBox()}/status`])
   check(new RegExp(`Uid:\\s+${process.getuid!()}\\b`).test(status) && status.includes('0000000000003000'), 'sing-box runs as the user, with the network rights only', status.replace(/\s+/g, ' '))
   const first = await viaCurl()
   check(first === 'vpn', 'a program goes through the VPN', first)
@@ -204,7 +214,7 @@ async function adapterTests(app: App): Promise<void> {
   await app.api('removeAppRule', 'curl')
   await app.api('updateSettings', { mode: 'tun' })
   if (await connected(app, 'connects')) {
-    await sh('sh', ['-c', `for p in /proc/[0-9]*; do case "$(readlink $p/exe)" in ${root}/*) ;; *sing-box) kill -9 \${p#/proc/};; esac; done 2>/dev/null; true`])
+    process.kill(await singBox(), 'SIGKILL')
     check(await until(async () => (await app.status()).state === 'stopped'), 'Bridge notices that sing-box is gone')
     await clean('after sing-box was killed')
   }
@@ -218,12 +228,15 @@ async function adapterTests(app: App): Promise<void> {
 /** Both desktops' settings are changed by the same programs the app calls, so they need no desktop running. */
 async function systemProxy(): Promise<void> {
   process.env.XDG_CONFIG_HOME = config
+  // The settings service is started by the session, which has to mean the same folder.
+  await sh('dbus-update-activation-environment', [`XDG_CONFIG_HOME=${config}`])
   const desktops: [string, NodeJS.ProcessEnv, () => Promise<string>][] = [
     ['GNOME', { XDG_CURRENT_DESKTOP: 'ubuntu:GNOME' }, async () => `${await sh('gsettings', ['get', 'org.gnome.system.proxy', 'mode'])}${await sh('gsettings', ['get', 'org.gnome.system.proxy.http', 'port'])}`],
-    ['KDE', { XDG_CURRENT_DESKTOP: 'KDE' }, () => sh('sh', ['-c', `cat ${config}/kioslaverc 2>/dev/null || true`])]
+    ['KDE', { XDG_CURRENT_DESKTOP: 'KDE', KDE_SESSION_VERSION: '5' }, () => sh('sh', ['-c', `cat ${config}/kioslaverc 2>/dev/null || true`])]
   ]
   for (const [name, env, read] of desktops) {
     console.log(`\nSystem Proxy on ${name}`)
+    await disk('before')
     const app = new App(env)
     await app.open()
     const before = await read()

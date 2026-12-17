@@ -3229,6 +3229,7 @@ export class Core extends EventEmitter {
           // (which can't be bound on Windows, so it does reach TUN) must not loop back into the VPN.
           // bridge-hello.exe finds its own way past TUN (see dial in native/hello). aether.exe always: the network test and SNI finder run it while connected to any server.
           bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...[this.paths.aether, this.paths.hello, ...(usesWarp || usesWay ? [this.paths.fox] : []), ...(usesWay || this.warpRelayed ? [this.paths.free, this.paths.tor, ...(this.paths.tor ? [join(dirname(this.paths.tor), exeName('lyrebird'))] : [])] : [])].flatMap((p) => p ?? [])],
+          ownDirect: LINUX && tun ? { program: process.execPath, addresses: [adapterIpv4(net.interfaceAlias), internetIpv6(net.interfaceAlias)].filter((a): a is string => !!a) } : undefined,
           defaultInterface,
           otherInterface: tun ? net.otherInterface : undefined,
           probePort,
@@ -3393,7 +3394,7 @@ export class Core extends EventEmitter {
   async findMtu(server?: ServerProfile): Promise<MtuResult> {
     const ip = server && !isWarp(server) ? (await this.resolver.resolve(server.server).catch(() => undefined))?.ip : undefined
     const running = this.status.state === 'running' && this.tunUp
-    const result = await findPathMtu(ip ? [ip, ...MTU_TARGETS] : MTU_TARGETS, running ? this.directSource : undefined)
+    const result = await findPathMtu(ip ? [ip, ...MTU_TARGETS] : MTU_TARGETS, running ? (LINUX ? this.realAdapter : this.directSource) : undefined)
     this.log(`Largest packet on this network: ${result.pathMtu} bytes (tested against ${result.target === ip ? 'the VPN server' : result.target})`)
     return result
   }

@@ -26,6 +26,7 @@ export const windowsPing: Ping = (host, payload, source) =>
     execFile('ping', args, { windowsHide: true, timeout: 5000 }, (_e, stdout) => resolve(/TTL=/i.test(String(stdout))))
   })
 
+/** `source` is the adapter's name here: an address alone would still go through the VPN's adapter. */
 export const linuxPing: Ping = (host, payload, source) =>
   new Promise((resolve) => {
     const args = ['-n', '-c', '1', '-W', '2', '-M', 'do', '-s', String(payload), ...(source ? ['-I', source] : []), host]

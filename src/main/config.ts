@@ -30,6 +30,12 @@ export interface BuildOptions {
   /** Exe paths whose traffic always goes direct, e.g. Bridge's own xray.exe. */
   bypassProcesses?: string[]
   /**
+   * Linux: Bridge itself, and the real adapter's addresses. Its DNS lookups and pings are sent from
+   * one of those to go past the VPN adapter; on Windows that alone does it, on Linux the adapter's
+   * routes take them anyway, so sing-box lets them out.
+   */
+  ownDirect?: { program: string; addresses: string[] }
+  /**
    * Bind outgoing traffic to this adapter (the real Wi-Fi / Ethernet) instead of letting
    * sing-box pick one, so it never leaves through another tool's tunnel.
    */
@@ -271,6 +277,8 @@ export function buildConfig(o: BuildOptions): Json {
   }
 
   const routeRules: Json[] = [
+    // Before sniffing and the DNS rule: a ping is the time until the site answers, and a question to the network's own DNS must not come back here.
+    ...(useTun && o.ownDirect?.addresses.length ? [{ inbound: ['tun-in'], source_ip_cidr: o.ownDirect.addresses, process_path_regex: [processPathRegex(o.ownDirect.program)], outbound: 'direct' }] : []),
     // Before sniffing: only there does the VPN adapter answer "port unreachable" instead of going silent.
     ...(useTun
       ? [
