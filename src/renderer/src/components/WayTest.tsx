@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import { ChevronDown, LoaderCircle, Phone, Play, Square } from 'lucide-react'
 import type { ServerProfile } from '../../../shared/types'
-import { wayScore, type FreeKind, type WayTest, type WayTry } from '../../../shared/ways'
+import { wayScore, type FreeKind, type Hop, type WayTest, type WayTry } from '../../../shared/ways'
 import { api, type PageProps } from '../App'
 import { ago } from '../format'
 import { cn } from '@/lib/utils'
@@ -125,6 +125,87 @@ function TryRow({ x, best, confirmed, connected, servers, onUse }: { x: WayTry; 
   )
 }
 
+interface Fit {
+  hop: Hop
+  /** The best of the ways it was part of. */
+  score: number
+  mbps?: number
+  /** A tunnel that got through only inside a relay. */
+  nested?: boolean
+}
+
+/**
+ * What the test says about the user's internet, part by part: the relays that got a tunnel through,
+ * the tunnels that worked (alone or inside one), and the ones that worked in no way tried, not even as a relay.
+ * Skipped ways say nothing, so a tunnel only skipped is in no list.
+ */
+function fits(tries: WayTry[]): { relays: Fit[]; tunnels: Fit[]; failed: Hop[]; alone: boolean } {
+  const relays = new Map<string, Fit>()
+  const tunnels = new Map<string, Fit>()
+  const tried = new Map<string, Hop>()
+  const key = (h: Hop) => (h.kind === 'server' ? `server:${h.serverId}` : h.kind)
+  const add = (map: Map<string, Fit>, hop: Hop, x: WayTry, nested?: boolean) => {
+    const k = key(hop)
+    const score = wayScore(x)
+    const had = map.get(k)
+    const better = !had || score > had.score
+    map.set(k, { hop: { kind: hop.kind, serverId: hop.serverId }, score: better ? score : had.score, mbps: better ? x.mbps : had.mbps, nested: (had ? had.nested : true) && !!nested })
+  }
+  for (const x of tries) {
+    const inner = x.hops[x.hops.length - 1]
+    if (x.state === 'fail' || x.state === 'cut') tried.set(key(inner), inner)
+    if (x.state !== 'ok') continue
+    add(tunnels, inner, x, x.hops.length > 1)
+    if (x.hops.length > 1) add(relays, x.hops[0], x)
+  }
+  const sorted = (m: Map<string, Fit>) => [...m.values()].sort((a, b) => b.score - a.score)
+  const tunnelList = sorted(tunnels)
+  return { relays: sorted(relays), tunnels: tunnelList, failed: [...tried].filter(([k]) => !tunnels.has(k) && !relays.has(k)).map(([, h]) => h), alone: tunnelList.some((f) => !f.nested) }
+}
+
+function FitChip({ fit, servers, muted }: { fit: { hop: Hop; mbps?: number; nested?: boolean }; servers: ServerProfile[]; muted?: boolean }) {
+  return (
+    <span className={cn('bg-card flex items-center gap-1.5 rounded-full border py-1 ps-1.5 pe-2.5 text-xs', muted && 'text-muted-foreground opacity-70')}>
+      <WayIcon kind={fit.hop.kind} small />
+      <span className="font-medium">{hopName(fit.hop, servers)}</span>
+      {fit.mbps !== undefined && (
+        <bdi dir="ltr" className="text-muted-foreground tabular">
+          ↓ {fit.mbps}
+        </bdi>
+      )}
+      {fit.nested && <span className="text-muted-foreground">· {t('only inside a relay')}</span>}
+    </span>
+  )
+}
+
+/** The test's verdict on the user's internet, under the drawing of the best way. */
+function Verdict({ tries, servers }: { tries: WayTry[]; servers: ServerProfile[] }) {
+  const { relays, tunnels, failed, alone } = fits(tries)
+  if (!tunnels.length && !failed.length) return null
+  const row = (title: string, chips: React.ReactNode, note?: string) => (
+    <div className="flex flex-col gap-1.5">
+      <div className="text-muted-foreground text-xs font-medium">{title}</div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {chips}
+        {note && <span className="text-muted-foreground text-xs">{note}</span>}
+      </div>
+    </div>
+  )
+  return (
+    <div className="mx-5 mt-4 flex flex-col gap-3 rounded-xl border px-4 py-3.5">
+      <div className="text-sm font-medium">{t('On your internet')}</div>
+      {tunnels.length > 0 && row(t('Tunnels that work'), tunnels.map((f) => <FitChip key={f.hop.kind + (f.hop.serverId ?? '')} fit={f} servers={servers} />))}
+      {(relays.length > 0 || alone) &&
+        row(
+          t('Relays that work'),
+          relays.map((f) => <FitChip key={f.hop.kind + (f.hop.serverId ?? '')} fit={f} servers={servers} />),
+          !relays.length ? t('None needed: tunnels get through alone') : undefined
+        )}
+      {failed.length > 0 && row(t("Didn't work"), failed.map((h) => <FitChip key={h.kind + (h.serverId ?? '')} fit={{ hop: h }} servers={servers} muted />))}
+    </div>
+  )
+}
+
 /** Puts a way the test found in use, whichever entry it belongs to. */
 async function choose(x: WayTry): Promise<void> {
   const [h] = x.hops
@@ -226,6 +307,7 @@ export function FullTestCard({ servers, connected, run }: { servers: ServerProfi
           </p>
         </div>
       )}
+      {open && !running && <Verdict tries={tries} servers={servers} />}
       {open && rows.length > 0 && (
         <div className="mt-4 divide-y border-t">
           {rows.map((x, i) => (
