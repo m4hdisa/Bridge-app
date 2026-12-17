@@ -2,7 +2,15 @@
 // Shared by the main process, which opens them, and the window, which draws them.
 
 /** `server` is one of the user's own servers. */
-export type WayKind = 'warp' | 'firefox' | 'opera' | 'veepn' | 'vpngate' | 'tor' | 'psiphon' | 'server'
+export type WayKind = 'warp' | 'firefox' | 'opera' | 'veepn' | 'vpngate' | 'tor' | 'psiphon' | 'server' | OwnKind
+
+/**
+ * Ways the user sets up once, for days when the free ones don't open: Psiphon through a friend abroad, the
+ * user's own script on Google, and a tunnel inside DNS questions to the user's own server.
+ */
+export const OWN_KINDS = ['friend', 'google', 'dns'] as const
+export type OwnKind = (typeof OWN_KINDS)[number]
+export const isOwnKind = (kind: string): kind is OwnKind => (OWN_KINDS as readonly string[]).includes(kind)
 
 /** One tunnel. `location` is a country code (for Opera and VeePN, their own location code); missing lets the network pick. */
 export interface Hop {
@@ -23,7 +31,10 @@ export const WAY_NAMES: Record<Exclude<WayKind, 'server'>, string> = {
   veepn: 'VeePN',
   vpngate: 'VPN Gate',
   tor: 'Tor',
-  psiphon: 'Psiphon'
+  psiphon: 'Psiphon',
+  friend: 'Psiphon through a friend',
+  google: 'Google relay',
+  dns: 'DNS tunnel'
 }
 
 /** What can be the outer tunnel, the one the internet provider sees. */
@@ -139,6 +150,7 @@ export interface WayTest {
  * use, the one sites see first. `relayed`: the outer one was Bridge's pick to get there, not the user's.
  */
 export function wayTitle(hops: Hop[], relayed = false): string {
+  if (!hops.length) return 'Emergency mode'
   const name = (h: Hop) => (h.kind === 'server' ? 'own server' : WAY_NAMES[h.kind])
   const [inner, ...outer] = [...hops].reverse()
   return [name(inner), ...outer.map(name)].join(relayed ? ' through ' : ' inside ')

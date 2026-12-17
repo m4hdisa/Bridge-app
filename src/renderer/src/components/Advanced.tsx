@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react'
 import { Check, Globe, Monitor, Shuffle, SlidersHorizontal, Unplug } from 'lucide-react'
 import type { AppState, CoreStatus, ServerProfile } from '../../../shared/types'
-import { canNest, INNER_KINDS, OUTER_KINDS, WAY_PRESETS, type Hop, type Relay, type WayKind } from '../../../shared/ways'
+import { canNest, INNER_KINDS, isOwnKind, OUTER_KINDS, WAY_PRESETS, type Hop, type Relay, type WayKind } from '../../../shared/ways'
 import { api, type PageProps } from '../App'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
@@ -92,7 +92,7 @@ interface Parts {
 
 /** The server Bridge uses, as the two parts of a way. */
 function partsOf(s: ServerProfile, status: CoreStatus): Parts {
-  if (s.way) return { carrier: s.way.relay ?? 'auto', tunnel: s.way.hops[0] }
+  if (s.way) return { carrier: s.way.relay ?? 'auto', tunnel: s.way.hops[0] ?? { kind: 'warp' } }
   if (s.engine === 'aether' && !s.warp?.peer) return { carrier: status.serverId === s.id && status.warpFirefox === 'all' ? { kind: 'firefox' } : 'none', tunnel: { kind: 'warp' } }
   if (s.firefox) return { carrier: 'none', tunnel: { kind: 'firefox' } }
   return { carrier: 'none', tunnel: { kind: 'server', serverId: s.id } }
@@ -280,7 +280,7 @@ export function leaveAdvanced(state: AppState): Promise<void> {
     const s = state.servers.find((x) => (tunnel.kind === 'server' ? x.id === tunnel.serverId : x.firefox))
     return s ? api.selectServer(s.id) : Promise.resolve()
   }
-  return api.useFreeWay(tunnel.kind, tunnel.location)
+  return isOwnKind(tunnel.kind) ? api.useOwnWay(tunnel.kind) : api.useFreeWay(tunnel.kind, tunnel.location)
 }
 
 /** On the Servers page: folded at first, since most people never need it. */

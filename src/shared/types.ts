@@ -1,8 +1,8 @@
 // Types shared by the main process (Node) and the renderer (UI).
-import type { FreeKind, Hop, Relay, WayKind, WayTest } from './ways'
+import type { FreeKind, Hop, OwnKind, Relay, WayKind, WayTest } from './ways'
 import type { PublicMeasured } from './publicscore'
 
-export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp' | 'firefox' | 'psiphon' | 'opera' | 'veepn' | 'vpngate' | 'tor' | 'chain'
+export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp' | 'firefox' | 'psiphon' | 'opera' | 'veepn' | 'vpngate' | 'tor' | 'friend' | 'google' | 'dns' | 'emergency' | 'chain'
 
 /** A sing-box outbound object, without its `tag` (the tag is assigned when the config is built). */
 export type Outbound = Record<string, unknown> & { type: Protocol }
@@ -38,6 +38,7 @@ export interface ServerProfile {
   /**
    * Set on Psiphon, Opera, VeePN and Tor, and on the advanced connection (protocol "chain"); `outbound` is
    * only a placeholder. Two hops: the outer one first. One hop: `relay` says what carries it, 'auto' when missing.
+   * Emergency mode (protocol "emergency") has none: Bridge picks them as it goes.
    */
   way?: { hops: Hop[]; relay?: Relay }
 }
@@ -465,6 +466,37 @@ export interface CoreStatus {
   hops?: Hop[]
   /** The relays (or the computer's own line, 'none') that didn't answer before the one in use did. */
   relaysFailed?: (WayKind | 'none')[]
+  /** In emergency mode: what each way did, in the order Bridge tried them. */
+  emergency?: EmergencyTry[]
+}
+
+/** A DNS tunnel to the user's own server: its domain, and the key both ends share. */
+export interface DnsSetup {
+  domain: string
+  key: string
+}
+/** How the search for DNS servers that reach it goes. */
+export interface DnsFound {
+  tried: number
+  total: number
+  found: number
+}
+export interface GoogleSetup {
+  scripts: number
+  /** Windows trusts the relay's certificate. */
+  trusted: boolean
+}
+/** Which of the ways the user sets up are set up. */
+export interface OwnWaysInfo {
+  friend?: { name?: string }
+  google?: GoogleSetup
+  /** `resolvers`: how many DNS servers reached it last; missing before the first search. */
+  dns?: { domain: string; link: string; resolvers?: number }
+}
+
+export interface EmergencyTry {
+  hops: Hop[]
+  state: 'trying' | 'failed' | 'on'
 }
 
 /** The networks that say where they can leave from. */
@@ -649,6 +681,23 @@ export interface BridgeApi {
   useFreeWay(kind: FreeKind, location?: string, relay?: Relay): Promise<void>
   /** Sets the advanced connection and selects it: two hops (the outer one first), or one with its relay. */
   useAdvanced(hops: Hop[], relay?: Relay): Promise<void>
+  /** Puts emergency mode in use. */
+  useEmergency(): Promise<void>
+  getOwnWays(): Promise<OwnWaysInfo>
+  /** Each takes what the user pasted and throws when it isn't right. */
+  setFriend(link: string): Promise<OwnWaysInfo>
+  setGoogle(address: string): Promise<OwnWaysInfo>
+  setDns(setup: string | DnsSetup): Promise<OwnWaysInfo>
+  removeOwnWay(kind: OwnKind): Promise<OwnWaysInfo>
+  useOwnWay(kind: OwnKind): Promise<void>
+  /** Puts the script for Google on the clipboard. */
+  copyGoogleScript(): Promise<void>
+  /** Has Windows trust the Google relay's certificate, or forget it; Windows asks the user itself. */
+  setGoogleCert(install: boolean): Promise<OwnWaysInfo>
+  /** Puts the command for the user's server on the clipboard. */
+  copyDnsScript(domain: string): Promise<void>
+  findDns(near: boolean): Promise<DnsFound>
+  onDnsFound(cb: (f: DnsFound) => void): () => void
   /** Opera's, VeePN's and VPN Gate's locations. Asks the network when none are known yet. */
   freePlaces(kind: PlacesKind): Promise<WayPlace[]>
   getTorBridges(): Promise<TorBridges>

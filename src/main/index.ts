@@ -17,11 +17,12 @@ import { clearSystemProxy, flushDns, isAdmin, listProcesses, relaunchAsAdmin, st
 import { checkForUpdate, downloadInstaller, runInstaller } from './updater'
 import { isWarp, isWarpConfig, newWarpConfig, newWarpServer } from './warp'
 import { isFirefox, newFirefoxServer } from './firefox'
-import { isWay, newWayServer } from './ways'
-import { canNest, FREE_KINDS, hopsKey, INNER_KINDS, waysToTest, wayTitle, type FreeKind, type Hop, type Relay } from '../shared/ways'
+import { isEmergency, isWay, newWayServer } from './ways'
+import { dnsServerScript } from './ownways'
+import { canNest, FREE_KINDS, hopsKey, INNER_KINDS, OWN_KINDS, waysToTest, wayTitle, type FreeKind, type Hop, type OwnKind, type Relay } from '../shared/ways'
 import { normalizeSite } from '../shared/sites'
 import { AUTO_SERVER, PSIPHON_REGIONS, usesTun } from '../shared/types'
-import type { AppRule, AppState, CoreStatus, Engine, ImportResult, LogLine, PlacesKind, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, Subscription, TrafficStats, UpdateStatus, WarpOptions } from '../shared/types'
+import type { AppRule, AppState, CoreStatus, DnsSetup, Engine, ImportResult, LogLine, PlacesKind, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, Subscription, TrafficStats, UpdateStatus, WarpOptions } from '../shared/types'
 
 if (!app.requestSingleInstanceLock()) app.quit()
 
@@ -41,6 +42,7 @@ const core = new Core({
   fox: join(resourcesDir, 'fox', 'bridge-fox.exe'),
   hello: helloHelper,
   free: freeHelper,
+  ownways: join(resourcesDir, 'ownways'),
   tor: torExe,
   rulesDir: join(resourcesDir, 'rules'),
   dataDir: join(dataDir, 'core')
@@ -626,6 +628,8 @@ function watchHealth(s: CoreStatus): void {
       return
     }
   }
+  // Emergency mode moves to another way by itself, without disconnecting (see Core.emergencyFailing).
+  if (selected && isEmergency(selected) && s.serverId === selected.id) return
   if (failedChecks < 2 || h.checkedAt - failingSince < FAILOVER_AFTER_MS || failingOver) return
   if (!(store.state.settings.autoServer || onPublic)) {
     // Connecting again can't help when the computer's own internet is down too.
@@ -660,6 +664,12 @@ function watchHealth(s: CoreStatus): void {
 // When Cloudflare's WARP service is blocked, Free WARP creates its account through one of the
 // user's own servers: the one with the best ping, or else the first one.
 // A public config never gets to see the account being created.
+// Emergency mode: the user's own servers that answered last, then public configs, whose operators nobody knows.
+core.emergencyServers = () => {
+  const answered = (s: ServerProfile) => s.latency === undefined || s.latency >= 0
+  const own = ownServers().filter((s) => !isBuiltIn(s) && answered(s)).sort((a, b) => (a.latency ?? 1e7) - (b.latency ?? 1e7))
+  return [...own.slice(0, 3), ...byPublicScore(publicServers().filter((s) => publicScore(s) > 0)).slice(0, 2)]
+}
 core.hasFirefox = () => store.state.servers.some(isFirefox)
 core.warpHelper = () => lowestLatency(ownServers()) ?? ownServers().find((s) => !isBuiltIn(s))
 core.findServer = (id) => store.state.servers.find((s) => s.id === id)
@@ -819,14 +829,15 @@ async function addSubscription(name: string, url: string): Promise<ImportResult>
 
 handle('importText', (text: string) => importLinks(text))
 handle('importClipboard', () => importLinks(clipboard.readText()))
-handle('removeServer', (id: string) => {
+function removeServer(id: string): void {
   if (store.state.servers.find((x) => x.id === id)?.warp?.shared) core.removeSharedWarpAccount(id)
   store.update((s) => {
     s.servers = s.servers.filter((x) => x.id !== id)
     if (s.selectedServerId === id) s.selectedServerId = s.servers[0]?.id
   })
   pushState()
-})
+}
+handle('removeServer', (id: string) => removeServer(id))
 handle('selectServer', async (id: string) => {
   const auto = id === AUTO_SERVER
   const before = store.state.selectedServerId
@@ -916,7 +927,7 @@ handle('setFirefoxPsiphon', async (choice: string) => {
 
 /** Puts this way in use: its server entry is made the first time, and changed after that. The advanced connection has an entry of its own. */
 async function selectWay(hops: Hop[], relay?: Relay, chain = hops.length > 1): Promise<void> {
-  const same = (s: ServerProfile) => s.protocol === (chain ? 'chain' : hops[0].kind) && !!s.way
+  const same = (s: ServerProfile) => s.protocol === (chain ? 'chain' : (hops[0]?.kind ?? 'emergency')) && !!s.way
   const before = store.state.servers.find(same)
   const unchanged = !!before && before.id === store.state.selectedServerId && !store.state.settings.autoServer && hopsKey(before.way!.hops) === hopsKey(hops) && before.way!.relay === relay
   store.update((s) => {
@@ -942,6 +953,45 @@ handle('useFreeWay', (kind: FreeKind, location?: string, relay?: Relay) => {
   if (!FREE_KINDS.includes(kind)) throw new Error('Unknown network')
   const now = store.state.servers.find((s) => s.protocol === kind)?.way?.relay
   return selectWay([cleanHop({ kind, location })], cleanRelay(relay) ?? now)
+})
+handle('useEmergency', () => selectWay([], undefined, false))
+handle('getOwnWays', async () => {
+  if (core.own.info().google) await core.own.checkCert()
+  return core.own.info()
+})
+handle('setFriend', (link: string) => {
+  core.own.setFriend(String(link ?? ''))
+  return core.own.info()
+})
+handle('copyGoogleScript', () => clipboard.writeText(core.own.googleScript()))
+handle('setGoogle', async (address: string) => {
+  core.own.setGoogle(String(address ?? ''))
+  await core.own.checkCert()
+  return core.own.info()
+})
+handle('setGoogleCert', async (install: boolean) => {
+  await core.own.setCert(!!install)
+  return core.own.info()
+})
+handle('setDns', (setup: string | DnsSetup) => {
+  core.own.setDns(typeof setup === 'string' ? setup : { domain: String(setup?.domain ?? ''), key: String(setup?.key ?? '') })
+  return core.own.info()
+})
+handle('copyDnsScript', (domain: string) => clipboard.writeText(dnsServerScript(String(domain ?? ''))))
+handle('findDns', (near: boolean) => core.own.findDns(!!near, (f) => send('dnsFound', f)))
+handle('removeOwnWay', async (kind: OwnKind) => {
+  if (!OWN_KINDS.includes(kind)) throw new Error('Unknown way')
+  // The certificate goes with the relay: nothing else needs it.
+  if (kind === 'google' && (await core.own.checkCert())) await core.own.setCert(false)
+  const entry = store.state.servers.find((s) => s.protocol === kind && s.way)
+  if (entry && core.status.serverId === entry.id) await core.stop()
+  if (entry) removeServer(entry.id)
+  core.own.remove(kind)
+  return core.own.info()
+})
+handle('useOwnWay', (kind: OwnKind) => {
+  if (!OWN_KINDS.includes(kind)) throw new Error('Unknown way')
+  return selectWay([{ kind }], 'none', false)
 })
 handle('useAdvanced', (hops: Hop[], relay?: Relay) => {
   const clean = (Array.isArray(hops) ? hops : []).map(cleanHop)
@@ -1231,7 +1281,7 @@ app.whenReady().then(async () => {
   // If a previous run crashed while connected, undo what it left behind: its engines (a sing-box
   // left in a TUN mode would keep slowing every app), the system proxy setting, and fake IPs in
   // Windows' DNS cache.
-  const engines = [join(resourcesDir, 'core', 'sing-box.exe'), join(resourcesDir, 'xray', 'xray.exe'), join(resourcesDir, 'aether', 'aether.exe'), join(resourcesDir, 'aether', 'pt', 'psiphon-tunnel-core.exe'), perAppHelper, helloHelper, freeHelper, torExe, join(resourcesDir, 'tor', 'lyrebird.exe')]
+  const engines = [join(resourcesDir, 'core', 'sing-box.exe'), join(resourcesDir, 'xray', 'xray.exe'), join(resourcesDir, 'aether', 'aether.exe'), join(resourcesDir, 'aether', 'pt', 'psiphon-tunnel-core.exe'), perAppHelper, helloHelper, freeHelper, torExe, join(resourcesDir, 'tor', 'lyrebird.exe'), join(resourcesDir, 'ownways', 'masterdnsvpn.exe'), join(resourcesDir, 'ownways', 'mhrv-rs.exe')]
   const leftover = await stopLeftoverEngines(engines).catch(() => 0)
   if (leftover) core.log(`Stopped ${leftover} engine program(s) a previous run of Bridge left running`, 'warn')
   await clearSystemProxy(store.state.settings.mixedPort).catch(() => undefined)

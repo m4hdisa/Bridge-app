@@ -9,18 +9,23 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { PlacesKind, ServerProfile } from '../shared/types'
-import { WAY_NAMES, type FreeKind, type Hop, type Relay } from '../shared/ways'
+import { WAY_NAMES, type FreeKind, type Hop, type OwnKind, type Relay } from '../shared/ways'
 import { quickPing } from './speedtest'
 import { freePort } from './system'
 
 /** The advanced connection's link, and the ones of the networks: only a mark, they can't be shared. */
-const LINKS: Record<FreeKind | 'chain', string> = { psiphon: 'psiphon://network', opera: 'opera://vpn', veepn: 'veepn://vpn', vpngate: 'vpngate://network', tor: 'tor://network', chain: 'bridge://combined' }
+const LINKS: Record<FreeKind | OwnKind | 'emergency' | 'chain', string> = { friend: 'psiphon://friend', google: 'bridge://google', dns: 'bridge://dns', emergency: 'bridge://emergency', psiphon: 'psiphon://network', opera: 'opera://vpn', veepn: 'veepn://vpn', vpngate: 'vpngate://network', tor: 'tor://network', chain: 'bridge://combined' }
 
 /** The server entry of one of these networks, or the advanced connection's (`chain`, always with two hops). */
 export function newWayServer(id: string, hops: Hop[], relay?: Relay, chain = hops.length > 1): ServerProfile {
-  const kind = chain ? 'chain' : (hops[0].kind as FreeKind)
-  const name = kind === 'chain' ? 'Advanced connection' : WAY_NAMES[kind]
+  const kind = chain ? 'chain' : !hops.length ? 'emergency' : (hops[0].kind as FreeKind | OwnKind)
+  const name = kind === 'chain' ? 'Advanced connection' : kind === 'emergency' ? 'Emergency mode' : WAY_NAMES[kind]
   return { id, name, protocol: kind, server: name, port: 0, link: LINKS[kind], outbound: { type: kind }, way: { hops, relay } }
+}
+
+/** Bridge tries every way itself and moves on when one is blocked (see emergency.ts). */
+export function isEmergency(s: ServerProfile): boolean {
+  return s.protocol === 'emergency'
 }
 
 export function isWay(s: ServerProfile): boolean {
@@ -144,7 +149,8 @@ export class FreeWays {
     return !!exe && existsSync(exe)
   }
 
-  private run(exe: string, args: string[], onLine: (line: string) => void, cwd?: string): ChildProcess {
+  /** Starts a program of a way and hands over its lines, whichever stream they come on. */
+  run(exe: string, args: string[], onLine: (line: string) => void, cwd?: string): ChildProcess {
     const child = spawn(exe, args, { windowsHide: true, cwd })
     this.track(child)
     for (const stream of [child.stdout, child.stderr]) {

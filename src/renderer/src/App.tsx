@@ -302,7 +302,7 @@ export function App() {
                     ) : (
                       status.exit && <Flag code={status.exit.countryCode} className="h-3 w-4" />
                     ))}
-                  <span className="truncate">{server ? (server.way ? server.way.hops.map((h) => hopName(h, state.servers)).join(' + ') : server.name) : t('No server selected')}</span>
+                  <span className="truncate">{server ? (server.way ? (server.way.hops.length ? server.way.hops : (status.hops ?? [])).map((h) => hopName(h, state.servers)).join(' + ') || t('Emergency mode') : server.name) : t('No server selected')}</span>
                 </div>
                 {status.state === 'running' && (
                   <div className="tabular mt-1.5 grid grid-cols-2 gap-2 border-t pt-2 text-xs">

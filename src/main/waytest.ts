@@ -5,7 +5,7 @@ import { createSocket } from 'node:dgram'
 import { connect } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
 import { bestWay, wayScore, type Hop, type SiteCheck, type WayKind, type WayTest, type WayTry } from '../shared/ways'
-import { quickDown, quickExit, quickPing, quickUp, socksDialer } from './speedtest'
+import { quickDown, quickExit, quickPing, quickUp, socksDialer, trustFor } from './speedtest'
 import type { Opened, OpenOptions } from './ways'
 
 /**
@@ -26,7 +26,7 @@ const SITE_MS = 7_000
 async function siteStatus(port: number, host: string, path: string): Promise<number | undefined> {
   const raw = await socksDialer(port, host)()
   return new Promise((resolve) => {
-    const s = tlsConnect({ socket: raw, servername: host, ALPNProtocols: ['http/1.1'] })
+    const s = tlsConnect({ socket: raw, servername: host, ALPNProtocols: ['http/1.1'], ...trustFor(port) })
     const end = (status?: number) => {
       clearTimeout(timer)
       s.destroy()
@@ -44,6 +44,14 @@ async function siteStatus(port: number, host: string, path: string): Promise<num
     s.once('error', () => end())
     s.once('close', () => end())
   })
+}
+
+/** Whether any of the blocked sites answers through it, as soon as one does. */
+export async function opensBlocked(port: number): Promise<boolean> {
+  const asked = SITES.map(async ({ host, path }) => {
+    if ((await Promise.race([siteStatus(port, host, path).catch(() => undefined), new Promise<undefined>((r) => setTimeout(() => r(undefined), SITE_MS + 2000))])) === undefined) throw new Error('dead')
+  })
+  return Promise.any(asked).then(() => true, () => false)
 }
 
 export async function checkSites(port: number): Promise<SiteCheck[]> {

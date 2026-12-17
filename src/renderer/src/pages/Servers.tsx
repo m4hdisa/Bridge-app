@@ -6,13 +6,14 @@ import { api, type PageProps } from '../App'
 import { ago, bytes } from '../format'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
-import { FREE_KINDS } from '../../../shared/ways'
+import { FREE_KINDS, OWN_KINDS } from '../../../shared/ways'
 import { byPing, CloudflareMark, countryName, FASTEST, Flag, LatencyPill, PageHeader, RoundFlag, warpLocation, warpUsesPsiphon, FirefoxMark } from '@/components/common'
 import { byPublicScore } from '../../../shared/publicscore'
 import { AdvancedCard } from '@/components/Advanced'
 import { FoldButton, foldedCard, foldedHeader, foldTitle, useFolded } from '@/components/Fold'
 import { COLOR, FreeRow, PlaceGrid, useTested, warpPlaces, WayIcon, WayRow, type OpenWay, type Place } from '@/components/Ways'
 import type { WayTry } from '../../../shared/ways'
+import { EmergencyRow, OwnWayRow, useOwnWays } from '@/components/OwnWays'
 import { FullTestCard } from '@/components/WayTest'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -56,6 +57,8 @@ export function Servers({ state, status, run }: PageProps) {
   const pickedId = state.settings.autoServer ? undefined : state.selectedServerId
   const connected = status.state !== 'stopped'
   const tested = useTested()
+  const [ownWays, setOwnWays] = useOwnWays()
+  const byKind = (kind: string) => state.servers.find((s) => s.protocol === kind)
   // The way in use shows its locations at first.
   const [openId, setOpenId] = useState<string | undefined>(() => {
     const s = state.servers.find((x) => x.id === pickedId)
@@ -129,6 +132,19 @@ export function Servers({ state, status, run }: PageProps) {
               open={openWay}
               run={run}
             />
+          </div>
+        </Card>
+
+        <div className="mt-3">
+          <h2 className="text-base font-semibold tracking-[-0.01em]">{t('For days when the internet is cut off')}</h2>
+          <p className="text-muted-foreground mt-1 max-w-[70ch] text-sm">{t('Set these up while the internet is open. Emergency mode then uses them by itself.')}</p>
+        </div>
+        <Card className="@container gap-0 overflow-hidden py-0">
+          <div className="divide-y">
+            <EmergencyRow server={byKind('emergency')} selected={!!pickedId && byKind('emergency')?.id === pickedId} status={status} open={openWay} run={run} />
+            {OWN_KINDS.map((kind) => (
+              <OwnWayRow key={kind} kind={kind} info={ownWays} onInfo={setOwnWays} server={byKind(kind)} selected={!!pickedId && byKind(kind)?.id === pickedId} open={openWay} run={run} />
+            ))}
           </div>
         </Card>
 

@@ -32,6 +32,8 @@ extraResources:
     to: free
   - from: resources/tor
     to: tor
+  - from: resources/ownways
+    to: ownways
   - from: resources/icon.png
     to: icon.png
   # The copy of m4hdisa/Bridge-sni's list for the first run (see src/main/snilist.ts).

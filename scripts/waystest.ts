@@ -5,6 +5,7 @@
 //   npx tsx scripts/waystest.ts --alone       pretend networks on which WARP fails while other ways are tested
 //   npx tsx scripts/waystest.ts --connect     connects Bridge's core through some of them, as the app does
 //   npx tsx scripts/waystest.ts --cut         the WARP tunnel in use goes silent: another has to take over
+//   npx tsx scripts/waystest.ts --emergency   emergency mode, and its way going silent twice
 //   npx tsx scripts/waystest.ts --cancel      disconnects in the middle of connecting
 //   npx tsx scripts/waystest.ts --only warp>opera,tor
 //   npx tsx scripts/waystest.ts --own links.txt --connect --only opera>server:1   also the servers of these links
@@ -29,9 +30,9 @@ mkdirSync(dataDir, { recursive: true })
 const r = (...p: string[]) => join(root, 'resources', ...p)
 const core = new Core({
   singBox: r('core', 'sing-box.exe'), xray: r('xray', 'xray.exe'), rulesDir: r('rules'), aether: r('aether', 'aether.exe'), psiphon: r('aether', 'pt', 'psiphon-tunnel-core.exe'),
-  fox: r('fox', 'bridge-fox.exe'), hello: r('hello', 'bridge-hello.exe'), free: r('free', 'bridge-free.exe'), tor: r('tor', 'tor.exe'), dataDir, manageSystemProxy: false
+  fox: r('fox', 'bridge-fox.exe'), hello: r('hello', 'bridge-hello.exe'), free: r('free', 'bridge-free.exe'), tor: r('tor', 'tor.exe'), ownways: r('ownways'), dataDir, manageSystemProxy: false
 })
-if (process.argv.includes('--verbose')) core.on('log', (l: { text: string }) => console.log('   ', l.text))
+if (process.argv.includes('--verbose')) core.on('log', (l: { text: string }) => console.log('   ', new Date().toISOString().slice(14, 21), l.text))
 
 const own = arg('--own') ? extractLinks(readFileSync(arg('--own')!, 'utf8')).map((l, i) => ({ ...parseLink(l), id: String(i) })) : []
 core.findServer = (id) => own.find((s) => s.id === id)
@@ -155,7 +156,7 @@ async function alone(): Promise<number> {
 /** Freezes or wakes a program, the way a tunnel goes silent on a filtered line: it runs on and nothing comes back. */
 function freeze(pid: number, on: boolean): void {
   const call = on ? 'NtSuspendProcess' : 'NtResumeProcess'
-  execFileSync('powershell.exe', ['-NoProfile', '-Command', `$t = Add-Type -PassThru -Name F -Namespace N -MemberDefinition '[DllImport("ntdll.dll")] public static extern int ${call}(IntPtr h);'; [void]$t::${call}((Get-Process -Id ${pid}).Handle)`], { windowsHide: true })
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', `$t = Add-Type -PassThru -Name F -Namespace N -MemberDefinition '[DllImport("ntdll.dll")] public static extern int ${call}(IntPtr h);'; [void]$t::${call}((Get-Process -Id ${pid}).Handle)`], { windowsHide: true, stdio: 'ignore' })
 }
 
 /** The WARP tunnel in use goes silent while connected: apps have to be on another one within seconds, without a new connect. */
@@ -207,7 +208,46 @@ async function cancel(): Promise<number> {
   return failed
 }
 
-void (process.argv.includes('--cancel') ? cancel() : process.argv.includes('--cut') ? cut() : process.argv.includes('--alone') ? alone() : process.argv.includes('--connect') ? connect() : process.argv.includes('--interrupt') ? interrupt() : all()).then(
+/** One that ended in the meantime is as good as silent. */
+function tryFreeze(pid: number): void {
+  try {
+    freeze(pid, true)
+  } catch {
+    // Ended.
+  }
+}
+
+/** Emergency mode: it connects by itself, and when its way goes silent it moves to another without disconnecting. */
+async function emergency(): Promise<number> {
+  const port = 20000 + Math.floor(Math.random() * 20000)
+  const inner = core as unknown as { emergency?: { way: { name: string }; opened: Opened } }
+  const t0 = Date.now()
+  await core.start(newWayServer('e', []), { ...DEFAULT_SETTINGS, mode: 'proxy-only', mixedPort: port }, [])
+  let failed = 0
+  const say = (ok: boolean, text: string) => (ok || failed++, console.log(`${ok ? 'ok  ' : 'FAIL'} ${text}`))
+  say(core.status.state === 'running' && (await quickPing(port)) !== undefined, `emergency mode connected with ${inner.emergency?.way.name} in ${((Date.now() - t0) / 1000).toFixed(1)} s, exit ${await quickExit(port)}`)
+  const began = core.status.startedAt
+  for (let i = 0; i < 2; i++) {
+    await new Promise((r) => setTimeout(r, 4000))
+    const was = inner.emergency!.way.name
+    // All of the way's tunnels, also the ones it opens in place of the silent ones: the whole network is blocked.
+    const frozen = new Set<number>()
+    const children = () => [...(core as unknown as { warpChildren: Set<{ pid?: number; spawnargs: string[] }> }).warpChildren].filter((c) => c.pid && (was === 'WARP' ? /aether\.exe/.test(c.spawnargs[0]) && !c.spawnargs.includes('--psiphon-only') : was === 'Psiphon' ? c.spawnargs.includes('--psiphon-only') : c.spawnargs[1] === was.toLowerCase()))
+    const t1 = Date.now()
+    while (inner.emergency?.way.name === was && Date.now() - t1 < 90_000) {
+      for (const c of children()) if (!frozen.has(c.pid!)) (frozen.add(c.pid!), tryFreeze(c.pid!))
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    const back = (await quickPing(port, 10_000)) !== undefined
+    say(back && core.status.state === 'running' && core.status.startedAt === began, `${was} went silent: moved to ${inner.emergency?.way.name} after ${((Date.now() - t1) / 1000).toFixed(1)} s, ${core.status.emergency?.map((e) => `${e.hops[0].kind} ${e.state}`).join(', ')}`)
+  }
+  await core.stop()
+  // The silent ones too: one left behind would hold its files.
+  say(!(core as unknown as { warpChildren: Set<unknown> }).warpChildren.size, 'nothing is left running')
+  return failed
+}
+
+void (process.argv.includes('--emergency') ? emergency() : process.argv.includes('--cancel') ? cancel() : process.argv.includes('--cut') ? cut() : process.argv.includes('--alone') ? alone() : process.argv.includes('--connect') ? connect() : process.argv.includes('--interrupt') ? interrupt() : all()).then(
   (failed) => process.exit(failed ? 1 : 0),
   (e) => (console.error(e), process.exit(1))
 )

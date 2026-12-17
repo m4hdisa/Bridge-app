@@ -16,20 +16,22 @@ import { DOH_SERVERS, pickDirectDns, ServerResolver } from './resolve'
 import { buildXrayConfig, needsRelay, xrayServer, xrayWithServerIp, type XrayOutbound } from './xray'
 import { FAST_WARP_METHODS, h3Gateways, showsServerName, WARP_H3_GATEWAY_MS, WARP_WG_IDENTITY_FILE, SNI_BACKGROUND_PARALLEL, SNI_BACKGROUND_SCREEN, SNI_HOPELESS_AFTER, SNI_HOPELESS_WAIT_MS, steadyFirst, cutOften, WARP_CUTS_WINDOW_MS, WARP_FIREFOX_CONNECT_MS, WARP_FIREFOX_COUNTRY, WARP_FIREFOX_PEERS, WARP_FIREFOX_REST_MS, WARP_FIREFOX_TUNNEL_MS, psiphonArgs, rescueMethods, SPARE_AGAIN_MS, SPARE_RESCUE_MS, WARP_RESCUE_MS, cleanMasqueSnis, fastestTry, fastWay, markSnis, sniRecentlyCut, SNI_RESERVE, SNI_SEARCH_EVERY_MS, GOOL_RETRY_MS, isHostName, isWarp, masqueSni, masqueSniOrder, SPEED_FIND_AGAIN, SPEED_FIND_HOLD_MS, SPEED_FIND_MEASURE, speedFindTries, SNI_FINDER_ENOUGH, SNI_FINDER_NAME_MS, SNI_FINDER_PARALLEL, SNI_FINDER_MS, sniFinderNames, markFailedSnis, nameCutTunnel, SNI_SCREEN_MS, SNI_SCREEN_PARALLEL, WARP_SNI_CANDIDATES, WARP_TEST_ADDRESS, WARP_TEST_ADDRESS6, MASQUE_SNIS, orderSniWays, sniVerdict, type SniTally, type SniWay, WARP_TEST_NAME_MS, WARP_TEST_PARALLEL, WARP_TEST_PROBE_EVERY_MS, WARP_TEST_PROBE_MS, WARP_TEST_UDP_MS, nextMasqueSni, WARP_STALLED, WARP_STALL_WINDOW_MS, WARP_STALLS_TO_SWITCH, parseWarpLine, parseWarpShareLink, WARP_SHARE_SCHEME, WARP_STARTER_LIST, WARP_STARTER_MARK, prefersForeignExit, WARP_EXIT_REFUSED, WARP_FIND_METHODS, WARP_IDENTITY_FILE, WARP_MAX_EXIT_REFUSED, WARP_NO_IPV6, WARP_REGISTER_TRIES, WARP_STATE_FILE, waitForGool, waitForH3, warpArgs, warpExitCountry, warpGateway, warpLabel, warpMethods, warpReady, type PsiphonChain, type WarpHandoff, warpRegisterArgs, warpShareLink, type WarpState, forgetWay, knownWay, rememberWay, type WarpWay, SPARE_AFTER_FAILING_MS, WARP_EARLY_DEATH_MS, WARP_TEST_HIDDEN_MS, SPARE_AFTER_MS, SPARE_CHECK_MS, SPARE_CONNECT_MS, SPARE_FIRST_CHECK_MS, SPARE_WAIT_MAX_MS, spareMethods, takeGateway, takesGateway, WARP_OWN_GATEWAY_MS, WARP_WAY_MS, WARP_WAY_PROVEN_MS } from './warp'
 import { currentNetwork, startHelloRelay, type HelloRelay, type HelloStyle } from './hello'
-import { clearSystemProxy, flushDns, freePort, hasInternetIpv6, internetIpv6, networkInfo, setHostRoutes, setSystemProxy } from './system'
+import { clearSystemProxy, flushDns, freePort, hasInternetIpv6, internetIpv6, stopOrphans, networkInfo, setHostRoutes, setSystemProxy } from './system'
 import { handoffCandidates } from './handoff'
 import { findPathMtu, MTU_TARGETS } from './mtu'
 import { FIREFOX_SIGN_IN, FirefoxVpn, isFirefox } from './firefox'
 import { adapterDialer, answers, directPing, measure, provesItself, quickDown, quickExit, quickPing, quickSpeed, quickUp, runPath, socksDialer, tcpPing, tlsScreen } from './speedtest'
 import { isPrivateAddress, middleOf, pickSample, PUBLIC_KEEP, PUBLIC_LOST_MAX, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MAX, PUBLIC_MEASURE_MS, PUBLIC_UP_BYTES, PUBLIC_UP_MS, PUBLIC_SAMPLE_BYTES, PUBLIC_SAMPLE_MAX, PUBLIC_SAMPLE_MS, PUBLIC_SAMPLE_WORKERS, PUBLIC_WATCH_MS, PUBLIC_WATCH_WORKERS, rankPublic, spreadOut } from './publicconfigs'
 import { getWarpAccount, isWarpKey, putWarpLicense, WarpApiError, warpCredentials, type WarpAccountInfo, type WarpCredentials } from './warpplus'
-import { checkSites, jitterOf, refusesUdp, runWayTest, watchTunnel } from './waytest'
-import { FreeWays, isWay, type OpenOptions, type Opened } from './ways'
-import { SteadyTunnel } from './steady'
-import { relayOrder, WAY_NAMES, wayScore, type Hop, type WayKind, type WayTest, type WayTry } from '../shared/ways'
+import { checkSites, jitterOf, opensBlocked, refusesUdp, runWayTest, watchTunnel } from './waytest'
+import { FreeWays, isEmergency, isWay, type OpenOptions, type Opened } from './ways'
+import { OwnWays } from './ownways'
+import { emergencyOrder, isSlowWay, raceWays, type Candidate, type EmergencyMemory } from './emergency'
+import { SteadyTunnel, SwitchPort } from './steady'
+import { FREE_KINDS, hopsKey, relayOrder, WAY_NAMES, wayScore, type Hop, type WayKind, type WayTest, type WayTry } from '../shared/ways'
 import { HEALTH_INTERVAL_MS, usesTun, WARP_FIREFOX, WARP_FULL_SPEED_REGIONS, warpFullSpeedRegion } from '../shared/types'
 import type { PublicMeasured } from '../shared/publicscore'
-import type { AppRoute, AppRule, AppTraffic, CoreStatus, FirefoxInfo, HealthCheck, LogLine, MtuResult, ServerProfile, Settings, SpeedPath, SpeedResult, SpeedTestResult, TrafficStats, WarpCheck, WarpDiagnosis, WarpFirefox, WarpSpeedFind, WarpSpeedTry, WarpFound, WarpMethod, WarpNameResult, WarpNames } from '../shared/types'
+import type { AppRoute, AppRule, AppTraffic, CoreStatus, EmergencyTry, FirefoxInfo, HealthCheck, LogLine, MtuResult, ServerProfile, Settings, SpeedPath, SpeedResult, SpeedTestResult, TrafficStats, WarpCheck, WarpDiagnosis, WarpFirefox, WarpSpeedFind, WarpSpeedTry, WarpFound, WarpMethod, WarpNameResult, WarpNames } from '../shared/types'
 
 export interface CorePaths {
   singBox: string
@@ -54,6 +56,8 @@ export interface CorePaths {
   hello?: string
   /** bridge-free.exe, for Opera's, VeePN's and VPN Gate's free networks and the Tor bridge test (see ways.ts). */
   free?: string
+  /** The folder with masterdnsvpn.exe and mhrv-rs.exe, for the ways the user sets up (see ownways.ts). */
+  ownways?: string
   /** tor.exe, the Tor Project's own; its lyrebird.exe, pt_config.json and geoip are beside it. */
   tor?: string
 }
@@ -214,6 +218,12 @@ async function pauseUntil(ms: number, done: () => boolean): Promise<void> {
 
 /** The id suffix of Free WARP's extra outbounds, and how many there are: one for the spare tunnel and one to move to (see WarpSlots). */
 const WARP_SPARE = '-spare'
+/** Emergency mode: how long each way is tried alone before the next starts beside it. */
+const EMERGENCY_NEXT_MS = 4_000
+/** How long after a search that found nothing the next one starts. */
+const EMERGENCY_AGAIN_MS = 20_000
+/** On a slow way Bridge looks this often whether a faster one opens again. */
+const EMERGENCY_BETTER_MS = 10 * 60_000
 const WARP_EXTRA_SLOTS = 2
 /** How often the health check also asks the direct line (the VPN server is asked every HEALTH_INTERVAL_MS). */
 const DIRECT_CHECK_EVERY_MS = 5_000
@@ -495,6 +505,8 @@ export class Core extends EventEmitter {
   readonly firefox: FirefoxVpn
   /** Opera, VeePN, VPN Gate and Tor. */
   readonly free: FreeWays
+  /** Psiphon through a friend, the Google relay and the DNS tunnel. */
+  readonly own: OwnWays
 
   constructor(private paths: CorePaths) {
     super()
@@ -514,6 +526,10 @@ export class Core extends EventEmitter {
         await killProcess(child)
       }
     )
+    this.own = new OwnWays(paths.ownways, paths.dataDir, this.free, (text, level) => this.log(text, level), async (child) => {
+      if (child) this.warpChildren.delete(child)
+      await killProcess(child)
+    })
     this.resolver = new ServerResolver(join(paths.dataDir, 'server-addresses.json'), (text, level) => this.log(text, level))
   }
 
@@ -1132,23 +1148,201 @@ export class Core extends EventEmitter {
         }
         return this.testingWays ? inside(o.cancelled) : this.steadyTunnel(`WARP through ${WAY_NAMES[o.inside as Exclude<WayKind, 'server'>] ?? 'your server'}`, o.cancelled, inside, through)
       }
+      case 'google':
+      case 'dns':
+        return this.own.open(hop.kind, o)
+      case 'friend':
       case 'psiphon': {
+        const friend = hop.kind === 'friend'
         const bin = this.paths.psiphon
         if (!bin || !existsSync(bin) || !this.paths.aether || !existsSync(this.paths.aether)) throw new Error('Psiphon (psiphon-tunnel-core.exe) not found; reinstall Bridge')
         mkdirSync(this.warpDir, { recursive: true })
         const port = await freePort()
-        const child = this.spawnAether(psiphonArgs(port, o.through, join(this.warpDir, `${o.inside ?? 'own'}-psiphon`), bin, hop.location), 'psiphon')
-        const opened = tracked(child, port)
+        const data = join(this.warpDir, friend ? 'friend-psiphon' : `${o.inside ?? 'own'}-psiphon`)
+        const start = (): ChildProcess => this.spawnAether([...psiphonArgs(port, friend ? undefined : o.through, data, bin, friend ? undefined : hop.location), ...(friend ? ['--psiphon-config', this.own.friendConfig()] : [])], friend ? 'friend' : 'psiphon', (text) => (locked ||= /tryDatastoreOpenDB/.test(text)))
+        let locked = false
+        let child = start()
+        let retried = false
+        const opened = (): Opened => tracked(child, port)
         const deadline = Date.now() + PSIPHON_READY_MS
-        while (child.exitCode === null && Date.now() < deadline && !o.cancelled()) {
-          if (await quickExit(port).catch(() => undefined)) return opened
+        while ((child.exitCode === null || (locked && !retried)) && Date.now() < deadline && !o.cancelled()) {
+          // One stopped in the moment it started can leave Psiphon's own program behind, with its data file locked.
+          if (locked && !retried) {
+            retried = true
+            if (await stopOrphans(bin, data).catch(() => 0)) {
+              this.log('Psiphon: one left behind held its data file; stopped it and starting again')
+              await opened().stop()
+              child = start()
+            }
+            continue
+          }
+          if (await quickExit(port).catch(() => undefined)) return opened()
           await new Promise((r) => setTimeout(r, 1000))
         }
         const why = o.cancelled() ? 'Cancelled' : child.exitCode !== null ? 'Psiphon could not start (see the [psiphon] lines above)' : `Psiphon did not connect within ${PSIPHON_READY_MS / 1000} s`
-        await opened.stop()
+        await opened().stop()
         throw new Error(why)
       }
     }
+  }
+
+  // ---------- emergency mode ----------
+
+  /** The user's own servers and public configs that emergency mode may use, best first (from index.ts). */
+  emergencyServers?: () => ServerProfile[]
+  private emergency?: { port: SwitchPort; way: Candidate; opened: Opened; gen: number; looking: boolean; lookedAt: number; timer: NodeJS.Timeout }
+
+  private get emergencyFile(): string {
+    return join(this.paths.dataDir, 'emergency.json')
+  }
+  private readEmergency(): EmergencyMemory {
+    try {
+      const m = JSON.parse(readFileSync(this.emergencyFile, 'utf8')) as Partial<EmergencyMemory>
+      return { ok: m.ok ?? {}, dead: m.dead ?? {} }
+    } catch {
+      return { ok: {}, dead: {} }
+    }
+  }
+  private noteEmergency(way: Candidate, what: keyof EmergencyMemory): void {
+    const m = this.readEmergency()
+    m[what][hopsKey(way.hops)] = Date.now()
+    if (what === 'ok') delete m.dead[hopsKey(way.hops)]
+    try {
+      writeFileSync(this.emergencyFile, JSON.stringify(m))
+    } catch {
+      // Only a hint for the next time.
+    }
+  }
+
+  /** Everything emergency mode can use now. Never Firefox VPN, which spends the user's monthly data. */
+  private emergencyWays(): Candidate[] {
+    const kinds: WayKind[] = ['warp', ...FREE_KINDS, ...this.own.ready()]
+    const servers = (this.emergencyServers?.() ?? []).map((s): Candidate => ({ hops: [{ kind: 'server', serverId: s.id }], name: s.name }))
+    const all = [...kinds.map((kind): Candidate => ({ hops: [{ kind }], name: WAY_NAMES[kind as Exclude<WayKind, 'server'>] })), ...servers]
+    return emergencyOrder(all, this.readEmergency(), Date.now())
+  }
+
+  /** Opens one way for emergency mode and makes sure it really carries what is blocked here. */
+  private async openProven(c: Candidate, halt: () => boolean): Promise<Opened> {
+    const opened = await this.openHop(c.hops[0], { cancelled: halt, apart: this.emergency?.way.hops[0].kind === 'tor' ? 'emergency' : undefined }, () => this.openWarpApart(halt))
+    if (opened.child) this.testChildren.delete(opened.child)
+    try {
+      const slow = isSlowWay(c.hops)
+      if ((await quickPing(opened.port, slow ? 20_000 : 8000)) === undefined && !halt() && (await quickPing(opened.port, slow ? 20_000 : 8000)) === undefined) throw new Error('connected, but nothing got through')
+      // Iran's networks let some tunnels open and then hold them after a few packets.
+      if (!slow && !halt() && !(await opensBlocked(opened.port))) throw new Error('connected, but no blocked site opened through it')
+      return opened
+    } catch (e) {
+      await opened.stop().catch(() => undefined)
+      throw e
+    }
+  }
+
+  /** Tries these ways side by side and tells the status about each. */
+  private async raceEmergency(ways: Candidate[], cancelled: () => boolean): Promise<{ way: Candidate; opened: Opened } | undefined> {
+    const tries: EmergencyTry[] = []
+    const show = (progress?: string) => {
+      const emergency = tries.map((x) => ({ ...x }))
+      if (this.status.state === 'starting') this.setStatus({ ...this.status, emergency, ...(progress ? { progress } : {}), hops: tries.filter((x) => x.state === 'trying').slice(-1)[0]?.hops ?? this.status.hops })
+      else if (this.status.state === 'running') this.setStatus({ ...this.status, emergency })
+    }
+    const mark = (c: Candidate, state: EmergencyTry['state']) => {
+      const t = tries.find((x) => x.hops === c.hops)
+      if (t) t.state = state
+      else tries.push({ hops: c.hops, state })
+    }
+    const won = await raceWays(ways, {
+      open: (c, halt) => this.openProven(c, halt),
+      cancelled,
+      staggerMs: EMERGENCY_NEXT_MS,
+      onTry: (c, running) => {
+        this.log(`Emergency mode: trying ${c.name}${running.length > 1 ? ` beside ${running.length - 1} other(s)` : ''}`)
+        mark(c, 'trying')
+        show(`Trying every way: ${c.name}`)
+      },
+      onFail: (c, error) => {
+        this.log(`Emergency mode: ${c.name} doesn't work now (${error})`, 'warn')
+        mark(c, 'failed')
+        show()
+      }
+    })
+    if (won) {
+      // The others were only stopped, not found to be blocked.
+      for (let i = tries.length - 1; i >= 0; i--) if (tries[i].state === 'trying' && tries[i].hops !== won.way.hops) tries.splice(i, 1)
+      mark(won.way, 'on')
+      this.noteEmergency(won.way, 'ok')
+      show()
+    }
+    return won
+  }
+
+  private async viaEmergency(server: ServerProfile, gen: number): Promise<ServerProfile> {
+    this.progress('Trying every way')
+    const won = await this.raceEmergency(this.emergencyWays(), () => this.status.state !== 'starting' || gen !== this.startGen)
+    this.checkCancelled(gen)
+    if (!won) throw new Error('No way got through. Check that your internet works at all, or set up one more way on the Servers page.')
+    const port = new SwitchPort()
+    await port.open(won.opened.port)
+    this.emergency = { port, way: won.way, opened: won.opened, gen, looking: false, lookedAt: 0, timer: setInterval(() => void this.findBetterEmergency(), EMERGENCY_BETTER_MS) }
+    this.openedWay = { hops: won.way.hops, failed: [] }
+    this.log(`Emergency mode: connected with ${won.way.name}`)
+    return { ...server, outbound: socksOutbound(port.port) }
+  }
+
+  /** The way in use went silent: the others are tried while the VPN stays up, and the first that works takes over. */
+  private async emergencyFailing(): Promise<void> {
+    const e = this.emergency
+    if (!e || e.looking || Date.now() - e.lookedAt < EMERGENCY_AGAIN_MS) return
+    e.looking = true
+    // Only after a search that found nothing does the next one wait.
+    let again = 0
+    try {
+      // One missed check says little: it is asked again, twice and from two sides, before the others get their turn.
+      if (await answers(e.opened.port, isSlowWay(e.way.hops) ? 15_000 : 5000)) return
+      this.log(`Emergency mode: ${e.way.name} stopped carrying traffic, so Bridge looks for another way`, 'warn')
+      // With the computer's own internet down too, it says nothing about this way.
+      if (this.status.health?.internet?.ok) this.noteEmergency(e.way, 'dead')
+      const moved = await this.moveEmergency(e, this.emergencyWays(), () => this.failingSince === undefined)
+      if (!moved && this.emergency === e && this.failingSince !== undefined) {
+        again = Date.now()
+        this.log('Emergency mode: nothing got through; trying again soon', 'warn')
+      }
+    } finally {
+      e.looking = false
+      e.lookedAt = again
+    }
+  }
+
+  /** On Tor, the Google relay, the DNS tunnel or VPN Gate: whether a faster way opens again. */
+  private async findBetterEmergency(): Promise<void> {
+    const e = this.emergency
+    if (!e || e.looking || !isSlowWay(e.way.hops) || this.status.state !== 'running') return
+    e.looking = true
+    try {
+      await this.moveEmergency(e, this.emergencyWays().filter((c) => !isSlowWay(c.hops)), () => false)
+    } finally {
+      e.looking = false
+    }
+  }
+
+  private async moveEmergency(e: NonNullable<Core['emergency']>, ways: Candidate[], enough: () => boolean): Promise<boolean> {
+    const gone = () => this.emergency !== e || this.status.state !== 'running'
+    const won = await this.raceEmergency(ways, () => gone() || enough())
+    if (!won) return false
+    if (gone()) {
+      await won.opened.stop()
+      return false
+    }
+    const before = e.opened
+    Object.assign(e, { way: won.way, opened: won.opened })
+    e.port.switchTo(won.opened.port)
+    this.failingSince = undefined
+    this.openedWay = { hops: won.way.hops, failed: [] }
+    this.log(`Emergency mode: moved to ${won.way.name} without disconnecting`)
+    this.setStatus({ ...this.status, hops: won.way.hops, health: undefined, exit: undefined, switchedAt: Date.now() })
+    void before.stop().catch(() => undefined)
+    if (this.api) await this.setQuic(this.api, !(await refusesUdp(won.opened.port)))
+    return true
   }
 
   /** Each server that is a tunnel of its own has its own settings file: the full test opens several at once. */
@@ -3315,6 +3509,7 @@ export class Core extends EventEmitter {
     this.censoredDnsWarned = false
     this.openedWay = undefined
     this.warpRelayed = undefined
+    this.endEmergency()
     this.relayAuto = server.way?.hops.length === 1 && server.way.relay !== 'none'
     const gen = ++this.startGen
     // How long each step took, written to the log once connected.
@@ -3357,7 +3552,7 @@ export class Core extends EventEmitter {
       if (tun && net.defaultRoutes.length) this.log(`Default routes before connecting: ${net.defaultRoutes.join(', ')}`)
       const [localDns, main, alternatesPinned] = await Promise.all([
         ownDns ? timed('DNS check', pickDirectDns(net.dnsServers, log)) : Promise.resolve(undefined),
-        usesWarp ? timed('WARP', this.viaWarp(server, gen)) : usesFirefox ? timed('Firefox VPN', this.viaFirefox(server, gen)) : usesWay ? timed('tunnels', this.viaWay(server, gen)) : pinning.then(([m]) => m),
+        usesWarp ? timed('WARP', this.viaWarp(server, gen)) : usesFirefox ? timed('Firefox VPN', this.viaFirefox(server, gen)) : usesWay ? timed('tunnels', isEmergency(server) ? this.viaEmergency(server, gen) : this.viaWay(server, gen)) : pinning.then(([m]) => m),
         timed('server addresses', pinning.then(([, a]) => a))
       ])
       this.checkCancelled(gen)
@@ -3445,7 +3640,8 @@ export class Core extends EventEmitter {
           // xray.exe's traffic (a safety net; it is bound to the real adapter) and aether.exe's
           // (which can't be bound on Windows, so it does reach TUN) must not loop back into the VPN.
           // bridge-hello.exe finds its own way past TUN (see dial in native/hello). aether.exe always: the network test and SNI finder run it while connected to any server.
-          bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...[this.paths.aether, this.paths.hello, ...(usesWarp || usesWay ? [this.paths.fox] : []), ...(usesWay || this.warpRelayed ? [this.paths.free, this.paths.tor, ...(this.paths.tor ? [join(dirname(this.paths.tor), 'lyrebird.exe')] : [])] : [])].flatMap((p) => p ?? [])],
+          bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...[this.paths.aether, this.paths.hello, ...(usesWarp || usesWay ? [this.paths.fox] : []), ...(usesWay || this.warpRelayed ? [this.paths.psiphon, this.paths.free, this.own.googleExe, this.paths.tor, ...(this.paths.tor ? [join(dirname(this.paths.tor), 'lyrebird.exe')] : [])] : [])].flatMap((p) => p ?? [])],
+          dnsProcess: usesWay ? this.own.dnsExe : undefined,
           defaultInterface,
           otherInterface: tun ? net.otherInterface : undefined,
           probePort,
@@ -3548,7 +3744,8 @@ export class Core extends EventEmitter {
         warp: usesWarp || undefined,
         warpFirefox: usesWarp ? this.wonWarp?.firefox : undefined,
         firefoxPsiphon: usesFirefox ? this.foxPsiphon : undefined,
-        ...(usesWay || this.warpRelayed ? this.wayStatus() : {})
+        ...(usesWay || this.warpRelayed ? this.wayStatus() : {}),
+        emergency: this.emergency ? this.status.emergency : undefined
       })
       this.log(`Connected in ${((Date.now() - began) / 1000).toFixed(1)} s (${steps.join(', ')})`)
       void this.checkHealth()
@@ -3692,6 +3889,13 @@ export class Core extends EventEmitter {
     }
     this.setStatus({ ...this.status, health: { server, internet } })
     if (server.ok) for (const t of this.steady) t.heard()
+    if (this.emergency) {
+      if (server.ok) this.failingSince = undefined
+      else {
+        this.failingSince ??= Date.now()
+        void this.emergencyFailing()
+      }
+    }
     if (!this.wonWarp) return
     if (server.ok) {
       this.failingSince = undefined
@@ -3869,7 +4073,16 @@ export class Core extends EventEmitter {
     if (this.status.state === 'running') this.setStatus({ ...this.status, exit })
   }
 
+  private endEmergency(): void {
+    const e = this.emergency
+    this.emergency = undefined
+    if (!e) return
+    clearInterval(e.timer)
+    e.port.close()
+  }
+
   private async cleanup(): Promise<void> {
+    this.endEmergency()
     const steady = [...this.steady]
     this.steady.clear()
     await Promise.all(steady.map((t) => t.close()))

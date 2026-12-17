@@ -22,7 +22,9 @@ import { Store } from '../src/main/store'
 import { bridgeLines, newWayServer, torrc } from '../src/main/ways'
 import { killProcess } from '../src/main/core'
 import { SteadyTunnel, STEADY } from '../src/main/steady'
-import { bestWay, canNest, relayOrder, wayScore, waysToTest, wayTitle, type WayTry } from '../src/shared/ways'
+import { dnsFrom, dnsLink, dnsServerScript, friendFrom, scriptIds, WebOnlyPort } from '../src/main/ownways'
+import { emergencyOrder, raceWays } from '../src/main/emergency'
+import { bestWay, canNest, hopsKey, relayOrder, wayScore, waysToTest, wayTitle, type WayTry } from '../src/shared/ways'
 import type { DirectDns } from '../src/main/resolve'
 import type { AppRule, ConnectionMode, ServerProfile, Settings } from '../src/shared/types'
 
@@ -601,6 +603,70 @@ console.log('MTU finder')
       same('closed: nothing is left running', [await through(port), alive.size], [0, 0])
     }
 
+    console.log('\nWays the user sets up:')
+    {
+      const id = Buffer.from('friend-friend-friend-friend-1234').toString('base64').replace(/=+$/, '')
+      const pair = Buffer.from(JSON.stringify({ v: '1', data: { id, name: 'Sara <b>' } })).toString('base64url')
+      same('a friend: the link, the address around it, and the bare ID', [friendFrom(`psiphon://pair/${pair}`), friendFrom(` https://conduit.example/pair/${pair} `), friendFrom(id)], [{ id, name: 'Sara b' }, { id, name: 'Sara b' }, { id }])
+      same('a friend: nothing else is taken', [friendFrom('psiphon://pair/abc'), friendFrom('hello'), friendFrom('vless://x')], [undefined, undefined, undefined])
+      const dns = { domain: 't.example.com', key: 'cc28d4a12eb9d7df2693d8e19503ffba' }
+      same('the DNS tunnel: its link carries it whole', dnsFrom(dnsLink(dns)), dns)
+      const refused = (x: Parameters<typeof dnsFrom>[0]) => { try { dnsFrom(x); return false } catch { return true } }
+      same('the DNS tunnel: nothing that could change its settings file', [refused({ domain: 't.example.com"]\nX', key: dns.key }), refused({ domain: dns.domain, key: 'a"\nLISTEN_IP = "0.0.0.0' }), refused('bridge://dns/e30'), refused('vless://x')], [true, true, true, true])
+      same("Google's address or the bare ID", scriptIds('https://script.google.com/macros/s/AKfycbx12345678901234567890/exec AKfycbx12345678901234567890 x'), ['AKfycbx12345678901234567890'])
+      const bash = spawnSync('bash', ['-n'], { input: dnsServerScript('t.example.com') })
+      if (bash.error) ok('(no bash here to read the server script with)')
+      else same("the server's script reads as bash", [bash.status, dnsServerScript('T.Example.com').includes('DOMAIN = ["t.example.com"]')], [0, true])
+
+      // The gate before the Google relay: only the web may pass, the rest would leave past the VPN.
+      const seen: string[] = []
+      const relay = createServer((c) => {
+        let step = 0
+        c.on('error', () => undefined).on('data', (d) => {
+          if (step === 0) (step = 1), c.write(Buffer.from([5, 0]))
+          else if (step === 1) (step = 2), c.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]))
+          else seen.push(d.toString('latin1')), c.write('back')
+        })
+      })
+      await new Promise<void>((r) => relay.listen(0, '127.0.0.1', r))
+      const gate = new WebOnlyPort()
+      const port = await gate.open((relay.address() as AddressInfo).port)
+      const send = (to: number, first: Buffer) =>
+        new Promise<string>((r) => {
+          const host = Buffer.from('a.example')
+          const c = connect(port, '127.0.0.1', () => c.write(Buffer.from([5, 1, 0])))
+          let step = 0
+          c.on('error', () => r('closed')).on('close', () => r('closed')).on('data', (d) => {
+            if (step === 0) (step = 1), c.write(Buffer.concat([Buffer.from([5, 1, 0, 3, host.length]), host, Buffer.from([to >> 8, to & 255])]))
+            else if (step === 1) d[1] ? (r(`refused ${d[1]}`), c.destroy()) : ((step = 2), c.write(first))
+            else r(d.toString()), c.destroy()
+          })
+        })
+      const hello = Buffer.from([0x16, 3, 1, 0, 5, 1, 0, 0, 1, 3])
+      same('web pages pass, with nothing lost', [await send(443, hello), await send(80, Buffer.from('GET / HTTP/1.1\r\n')), seen], ['back', 'back', [hello.toString('latin1'), 'GET / HTTP/1.1\r\n']])
+      same('Telegram on port 443, and any other port, do not', [await send(443, Buffer.from('ef0102030405', 'hex')), await send(80, hello), await send(5222, hello), seen.length], ['closed', 'closed', 'refused 2', 2])
+      gate.close()
+      relay.close()
+    }
+    {
+      const now = 1e12
+      const c = (kind: string): { hops: { kind: string }[]; name: string } => ({ hops: [{ kind }], name: kind })
+      const all = ['tor', 'vpngate', 'dns', 'opera', 'psiphon', 'warp', 'server'].map(c) as Parameters<typeof emergencyOrder>[0]
+      const order = (m: Parameters<typeof emergencyOrder>[1]) => emergencyOrder(all, m, now).map((x) => x.hops[0].kind)
+      same('emergency mode: fast ways first, the ones for messages only later', order({ ok: {}, dead: {} }), ['warp', 'server', 'psiphon', 'opera', 'tor', 'dns', 'vpngate'])
+      same('emergency mode: what worked here goes first, what just died last', order({ ok: { [hopsKey([{ kind: 'opera' }])]: now - 1000 }, dead: { [hopsKey([{ kind: 'warp' }])]: now - 1000 } }), ['opera', 'server', 'psiphon', 'tor', 'dns', 'vpngate', 'warp'])
+      const stopped: string[] = []
+      const raced = await raceWays(['warp', 'opera', 'psiphon'].map(c) as Parameters<typeof raceWays>[0], {
+        staggerMs: 60, cancelled: () => false,
+        open: async (x, halt) => {
+          if (x.name === 'warp') await new Promise<void>((r) => { const t = setInterval(() => halt() && (clearInterval(t), r()), 10) })
+          if (x.name === 'opera') throw new Error('blocked')
+          return { port: 1, stop: async () => void stopped.push(x.name) }
+        }
+      })
+      await new Promise((r) => setTimeout(r, 60))
+      same('emergency mode: a slow one does not hold the next up, and is closed once another won', [raced?.way.name, stopped], ['psiphon', ['warp']])
+    }
     {
       // Two parts of Bridge can end the same program at once (disconnecting while a connect gives up on it).
       const child = spawn(process.execPath, ['-e', 'setInterval(() => 0, 1000)'], { stdio: 'ignore' })

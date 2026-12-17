@@ -31,6 +31,8 @@ export interface BuildOptions {
   dnsRelayPort?: number
   /** Exe paths whose traffic always goes direct, e.g. Bridge's own xray.exe. */
   bypassProcesses?: string[]
+  /** The DNS tunnel's program: the DNS questions it asks are the tunnel itself, so they go out as they are. */
+  dnsProcess?: string
   /**
    * Bind outgoing traffic to this adapter (the real Wi-Fi / Ethernet) instead of letting
    * sing-box pick one, so it never leaves through another tool's tunnel.
@@ -277,6 +279,7 @@ export function buildConfig(o: BuildOptions): Json {
         ]
       : []),
     { action: 'sniff' },
+    ...(o.dnsProcess ? [{ process_path_regex: [processPathRegex(o.dnsProcess)], outbound: 'direct' }] : []),
     { protocol: 'dns', action: 'hijack-dns' },
     ...(o.dnsListen ? [{ inbound: ['dns-in'], action: 'hijack-dns' }] : []),
     ...(o.redirect ? [{ inbound: ['block-in'], action: 'reject' }] : []),

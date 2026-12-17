@@ -3,7 +3,7 @@
 // the server two ways (see SpeedPath), and the difference shows what the VPN adapter costs.
 import { randomBytes } from 'node:crypto'
 import { connect as tcpConnect, type Socket } from 'node:net'
-import { checkServerIdentity, connect as tlsConnect, type TLSSocket } from 'node:tls'
+import { rootCertificates, checkServerIdentity, connect as tlsConnect, type TLSSocket } from 'node:tls'
 import { SPEED_TEST_PORTS } from './config'
 import type { SpeedResult } from '../shared/types'
 
@@ -269,12 +269,21 @@ const QUICK_SOURCES = [
   { host: 'proof.ovh.net', path: '/files/10Mb.dat' }
 ]
 
+/** Certificates of a user's own relay that answers for every site (the Google relay), by the local port they belong to. */
+const trusted = new Map<number, string>()
+export function trustOn(port: number, ca?: string): void {
+  if (ca) trusted.set(port, ca)
+  else trusted.delete(port)
+}
+/** What a TLS check through this port trusts: the usual authorities, and the relay's own where there is one. */
+export const trustFor = (port: number): { ca?: string[] } => (trusted.has(port) ? { ca: [...rootCertificates, trusted.get(port)!] } : {})
+
 /** One TLS connection through the local SOCKS port, which ends when the server closes it or at `deadlineMs`. */
 function quickSocket(port: number, host: string, start: (s: TLSSocket) => void, onData: (d: Buffer) => void, deadlineMs: number): Promise<void> {
   return socksDialer(port, host)().then(
     (raw) =>
       new Promise<void>((resolve) => {
-        const s = tlsConnect({ socket: raw, servername: host, ALPNProtocols: ['http/1.1'] })
+        const s = tlsConnect({ socket: raw, servername: host, ALPNProtocols: ['http/1.1'], ...trustFor(port) })
         const end = () => {
           clearTimeout(timer)
           s.destroy()

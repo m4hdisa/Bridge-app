@@ -8,6 +8,7 @@ resources/rules/
 resources/perapp/
 resources/hello/
 resources/free/
+resources/ownways/
 resources/tor/
 resources/fox/
 *.log

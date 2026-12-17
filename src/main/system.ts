@@ -48,6 +48,15 @@ export async function stopLeftoverEngines(paths: string[]): Promise<number> {
   return Number(stdout.trim()) || 0
 }
 
+/** The same for one engine that works in `folder` and whose own parent is gone, while Bridge runs. */
+export async function stopOrphans(exe: string, folder: string): Promise<number> {
+  const { stdout } = await powershell(
+    `$p = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq ${psQuote(exe)} -and "$($_.CommandLine)".Contains(${psQuote(folder)}) -and -not (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue) }); ` +
+      `$p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; $p.Count`
+  )
+  return Number(stdout.trim()) || 0
+}
+
 export function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const srv = createServer()
