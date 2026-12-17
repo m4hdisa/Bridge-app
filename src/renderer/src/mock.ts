@@ -703,6 +703,7 @@ export function createMockBridge(): BridgeApi {
     onStatus: sub(listeners.status),
     onStats: sub(listeners.stats),
     onLogs: (cb) => sub(listeners.log)((l) => cb([l])),
+    onResync: () => () => undefined,
     getUpdate: async () => update,
     checkUpdate: async () => {
       setUpdate({ ...update, state: 'checking' })

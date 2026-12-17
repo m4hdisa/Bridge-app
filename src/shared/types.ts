@@ -699,6 +699,8 @@ export interface BridgeApi {
   onStats(cb: (stats: TrafficStats) => void): () => void
   /** New log lines, delivered in batches (a few times a second) to keep the UI light under heavy traffic. */
   onLogs(cb: (lines: LogLine[]) => void): () => void
+  /** The window was hidden and skipped the status and log lines: fetch them again. */
+  onResync(cb: () => void): () => void
   getUpdate(): Promise<UpdateStatus>
   /** Asks GitHub for a newer version now. */
   checkUpdate(): Promise<void>

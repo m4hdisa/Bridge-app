@@ -85,6 +85,7 @@ const api: BridgeApi = {
   onStatus: subscribe('status'),
   onStats: subscribe('stats'),
   onLogs: subscribe('logs'),
+  onResync: subscribe('resync'),
   getUpdate: invoke('getUpdate'),
   checkUpdate: invoke('checkUpdate'),
   installUpdate: invoke('installUpdate'),

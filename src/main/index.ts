@@ -48,8 +48,27 @@ let win: BrowserWindow | undefined
 let tray: Tray | undefined
 let quitting = false
 
+/**
+ * What changes many times a second. A hidden or minimized window skips it, so Bridge in the tray
+ * doesn't redraw a page nobody sees; when the window shows again it asks for all of it once (resync).
+ */
+const LIVE = new Set(['status', 'stats', 'logs'])
+let missed = false
+
 function send(channel: string, payload: unknown): void {
-  if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
+  if (!win || win.isDestroyed()) return
+  if (LIVE.has(channel) && (!win.isVisible() || win.isMinimized())) {
+    missed = true
+    return
+  }
+  win.webContents.send(channel, payload)
+}
+
+/** The window is on screen again: it fetches the status and log lines it skipped. */
+function resync(): void {
+  if (!missed || !win || win.isDestroyed()) return
+  missed = false
+  win.webContents.send('resync', null)
 }
 
 /** Servers being pinged right now, so their latency shows a loading animation. */
@@ -1116,6 +1135,8 @@ function createWindow(): void {
     webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: false }
   })
   win.once('ready-to-show', () => win?.show())
+  win.on('show', resync)
+  win.on('restore', resync)
   win.on('close', (e) => {
     if (!quitting) {
       e.preventDefault()

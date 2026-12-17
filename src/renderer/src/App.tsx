@@ -163,6 +163,14 @@ export function App() {
       }),
       api.onStats(setStats),
       api.onLogs((lines) => setLogs((prev) => [...prev, ...lines].slice(-1000))),
+      // Back from the tray: what changed while the window was hidden.
+      api.onResync(() => {
+        void api.getStatus().then((s) => {
+          setStatus(s)
+          if (s.state === 'stopped') setStats(undefined)
+        })
+        void api.getLogs().then(setLogs)
+      }),
       api.onUpdate(setUpdate)
     ]
     return () => offs.forEach((off) => off())
