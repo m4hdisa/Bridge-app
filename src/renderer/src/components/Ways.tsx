@@ -416,23 +416,32 @@ const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
   }
 }
 
-export const hasPlaces = (kind: WayKind) => kind === 'opera' || kind === 'veepn' || kind === 'vpngate' || kind === 'tor' || kind === 'psiphon'
+export const hasPlaces = (kind: WayKind) => kind === 'opera' || kind === 'veepn' || kind === 'vpngate' || kind === 'tor' || kind === 'psiphon' || kind === 'firefox'
 
-/** Where a network can leave from: what it picks by itself, then its places. `loading` while VeePN or VPN Gate is asked for its list. */
+/** Networks whose places are asked for: VeePN and VPN Gate from their servers, Firefox VPN from its core. */
+const asked = (kind: WayKind) => kind === 'veepn' || kind === 'vpngate' || kind === 'firefox'
+
+/** Where a network can leave from: what it picks by itself, then its places. `loading` while VeePN, VPN Gate or Firefox VPN is asked for its list. */
 function usePlaces(hop: Hop): { groups: Place[][]; loading: boolean } {
   const [found, setFound] = useState<WayPlace[]>()
   useEffect(() => {
     if (hop.kind === 'veepn' || hop.kind === 'vpngate') void api.freePlaces(hop.kind).then(setFound, () => setFound([]))
+    // Firefox VPN's countries come from its core, as on its card; the code is the country's.
+    if (hop.kind === 'firefox')
+      void api.firefoxInfo().then(
+        (i) => setFound(i.locations.map((l) => ({ code: l.code, country: l.code.slice(0, 2).toUpperCase(), name: l.name }))),
+        () => setFound([])
+      )
   }, [hop.kind])
   const byCountry = hop.kind === 'tor' || hop.kind === 'psiphon'
-  const any: Place = byCountry ? { value: '', name: t('Any country') } : { value: '', name: t('Fastest'), code: FASTEST }
+  const any: Place = byCountry ? { value: '', name: t('Any country') } : hop.kind === 'firefox' ? { value: '', name: t('Recommended'), code: FASTEST } : { value: '', name: t('Fastest'), code: FASTEST }
   const places: Place[] = byCountry
     ? (hop.kind === 'tor' ? TOR_COUNTRIES : PSIPHON_REGIONS).map((code) => ({ value: code, code, name: countryName(code) }))
     : (hop.kind === 'opera' ? OPERA_PLACES : (found ?? [])).map((p) => ({ value: p.code, code: p.country, name: p.country ? countryName(p.country) : t(p.name), note: hop.kind === 'veepn' && p.country && p.country !== 'SG' ? t(p.name) : undefined }))
   const value = hop.location ?? ''
   // The chosen one stays visible while the network's own list isn't here yet.
   if (value && !places.some((p) => p.value === value)) places.push({ value, name: value })
-  return { groups: [[any], places], loading: (hop.kind === 'veepn' || hop.kind === 'vpngate') && !found }
+  return { groups: [[any], places], loading: asked(hop.kind) && !found }
 }
 
 export function HopPlace({ hop, onChange, className, shown }: { hop: Hop; onChange: (location: string) => void; className?: string; /** Instead of the place chosen: where it really leaves. */ shown?: string }) {
