@@ -97,19 +97,23 @@ export interface PathStop {
 }
 
 /**
- * One stretch of the way, in Bridge's blue: traffic is the bright line, and a tunnel around another one a
- * sleeve around it. Outside any tunnel it is dotted.
+ * One stretch of the way. Grey before connecting, outside any tunnel dotted; while connecting a blue light
+ * runs along it, away from this computer; connected, the whole way is Bridge's blue, the last stretch too,
+ * with a soft light still running. Each stretch's light starts a little after the one before, so it seems
+ * to travel the whole way.
  */
-function Leg({ depth, state }: { depth: number; state: PathState }) {
-  if (!depth) return <span className="text-muted-foreground/60 absolute inset-x-0 top-1/2 -mt-px h-0.5 bg-[radial-gradient(circle,currentColor_1px,transparent_1.2px)] bg-[length:7px_2px] bg-repeat-x" />
+function Leg({ depth, state, index }: { depth: number; state: PathState; index: number }) {
+  const on = state === 'on'
+  if (!depth && !on) return <span className={cn('absolute inset-x-1 top-1/2 -mt-px h-0.5 bg-[radial-gradient(circle,currentColor_1px,transparent_1.2px)] bg-[length:7px_2px] bg-repeat-x', state === 'connecting' ? 'text-brand/50' : 'text-muted-foreground/50')} />
   return (
-    <>
-      {depth > 1 && <span className={cn('bg-brand/15 absolute inset-x-0 top-1/2 h-3 -translate-y-1/2 rounded-full transition-opacity duration-300', state === 'idle' && 'opacity-60')} />}
-      <span className={cn('absolute inset-x-1 top-1/2 h-0.5 -translate-y-1/2 overflow-hidden rounded-full transition-colors duration-300', state === 'on' ? 'bg-brand' : 'bg-brand/45')}>
-        {/* Moving away from this computer. */}
-        {state !== 'idle' && [0, 0.8].map((delay) => <span key={delay} className="animate-path-flow absolute inset-y-0 w-4 rounded-full bg-white/90" style={{ animationDelay: `-${delay}s` }} />)}
-      </span>
-    </>
+    <span className={cn('absolute inset-x-1 top-1/2 h-0.5 -translate-y-1/2 overflow-hidden rounded-full transition-colors duration-500', on ? 'bg-brand' : state === 'connecting' ? 'bg-brand/25' : 'bg-muted-foreground/25')}>
+      {state !== 'idle' && (
+        <span
+          className={cn('animate-path-flow absolute inset-y-0 w-1/2', on ? 'bg-[linear-gradient(90deg,transparent,rgb(255_255_255/0.7),transparent)]' : 'bg-[linear-gradient(90deg,transparent,var(--brand),transparent)]')}
+          style={{ animationDelay: `${index * 0.45}s` }}
+        />
+      )}
+    </span>
   )
 }
 
@@ -135,7 +139,7 @@ export function Path({ stops, state, direct, className }: { stops: PathStop[]; s
               {/* From the edge of the picture before this one to the edge of this one. */}
               {i > 0 && (
                 <span className="absolute start-[calc(-50%-var(--gap)+2rem)] end-[calc(50%+2rem)] top-0 h-12" aria-hidden>
-                  <Leg depth={s.depth ?? 0} state={state} />
+                  <Leg depth={s.depth ?? 0} state={state} index={i - 1} />
                 </span>
               )}
               <span className={cn('grid size-12 shrink-0 place-items-center rounded-xl transition-colors duration-300', s.tunnel && state === 'on' ? 'bg-brand/12' : s.dashed ? 'bg-muted/35' : 'bg-muted/70')}>{s.icon}</span>

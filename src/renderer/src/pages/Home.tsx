@@ -217,7 +217,7 @@ export function Home({ state, status, stats, run, go }: PageProps) {
 
             {/* As tall as each other, with their lines meeting. */}
             <ExitCard status={status} viaWarp={viaWarp} warpCode={warpLocation(state.settings.warpPsiphon)} down={stats?.downSpeed} up={stats?.upSpeed} />
-            <div className="bg-card/60 grid auto-rows-fr divide-y rounded-xl border shadow-[inset_0_1px_0_oklch(1_0_0/4%)] @max-[639px]:order-2">
+            <div className="bg-card/60 grid min-w-0 grid-cols-1 auto-rows-fr divide-y rounded-xl border shadow-[inset_0_1px_0_oklch(1_0_0/4%)] @max-[639px]:order-2">
               {state.settings.mode === 'per-app' && <VpnAppsRow rules={state.appRules} onAdd={() => go('apps')} />}
               <ProxyRow address={proxyAddress} run={run} />
             </div>
@@ -507,9 +507,13 @@ function ProxyRow({ address, run }: { address: string; run: PageProps['run'] }) 
   )
 }
 
+/** A program's name as people know it. */
+const appName = (a: AppRule) => a.name.replace(/\.exe$/i, '')
+
 /** The apps that use the VPN in Per-App mode: their icons, names, and a way to add more. */
 function VpnAppsRow({ rules, onAdd }: { rules: AppRule[]; onAdd: () => void }) {
-  const apps = rules.filter((r) => r.enabled && r.action === 'proxy')
+  // Each program once, though two rules may name it in different folders.
+  const apps = rules.filter((r, i, all) => r.enabled && r.action === 'proxy' && all.findIndex((o) => o.enabled && o.action === 'proxy' && appName(o).toLowerCase() === appName(r).toLowerCase()) === i)
   // Three icons at most, each on its own disc so overlapping ones stay readable; the rest is a count.
   const shown = apps.slice(0, 3)
   const extra = apps.length - shown.length
@@ -530,9 +534,9 @@ function VpnAppsRow({ rules, onAdd }: { rules: AppRule[]; onAdd: () => void }) {
       </div>
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium">{apps.length ? t(apps.length > 1 ? '{n} apps on VPN' : '{n} app on VPN', { n: apps.length }) : t('No apps on VPN yet')}</div>
-        <div className="text-muted-foreground truncate text-xs">{apps.length ? apps.map((a) => a.name.replace(/\.exe$/i, '')).join(', ') : t('Everything uses your normal internet')}</div>
+        <div className="text-muted-foreground truncate text-xs">{apps.length ? apps.map(appName).join(', ') : t('Everything uses your normal internet')}</div>
       </div>
-      <Button size="sm" variant={apps.length ? 'secondary' : 'default'} onClick={onAdd}>
+      <Button size="sm" variant={apps.length ? 'secondary' : 'default'} className="shrink-0" onClick={onAdd}>
         <Plus />
         {t('Add app')}
       </Button>

@@ -24,7 +24,7 @@ import { getWarpAccount, isWarpKey, putWarpLicense, WarpApiError, warpCredential
 import { refusesUdp, runWayTest } from './waytest'
 import { FreeWays, isWay, type OpenOptions, type Opened } from './ways'
 import { relayOrder, WAY_NAMES, wayScore, type Hop, type WayKind, type WayTest, type WayTry } from '../shared/ways'
-import { HEALTH_INTERVAL_MS, usesTun, WARP_FIREFOX, warpFullSpeedRegion } from '../shared/types'
+import { HEALTH_INTERVAL_MS, usesTun, WARP_FIREFOX, WARP_FULL_SPEED_REGIONS, warpFullSpeedRegion } from '../shared/types'
 import type { AppRoute, AppRule, AppTraffic, CoreStatus, FirefoxInfo, HealthCheck, LogLine, MtuResult, ServerProfile, Settings, SpeedPath, SpeedResult, SpeedTestResult, TrafficStats, WarpCheck, WarpDiagnosis, WarpFirefox, WarpSpeedFind, WarpSpeedTry, WarpFound, WarpMethod, WarpNameResult, WarpNames } from '../shared/types'
 
 export interface CorePaths {
@@ -180,6 +180,12 @@ const RELAY_REMEMBER_MS = 12 * 3600_000
 /** Tor is the slowest of them. */
 const RELAY_REMEMBER_TOR_MS = 3600_000
 const RELAY_DEAD_MS = 10 * 60_000
+/**
+ * Free WARP on the computer's own line that went silent this often in this long is left alone for as long:
+ * the next connects go straight to Germany at full speed, or WARP through another free way.
+ */
+const WARP_OWN_DEATHS = 2
+const WARP_OWN_DEAD_MS = 10 * 60_000
 /** How long connecting waits for a test to end. */
 const TEST_END_MS = 15_000
 
@@ -1087,12 +1093,12 @@ export class Core extends EventEmitter {
    * next relay starts when one fails, or has been silent for a while; the first that carries a request
    * wins and the others are stopped. Bridge starts with it next time.
    */
-  private async openRelayed(hop: Hop, cancelled: () => boolean): Promise<{ relay: RelayKind; outer?: Opened; opened: Opened }> {
+  private async openRelayed(hop: Hop, cancelled: () => boolean, skip: RelayKind[] = []): Promise<{ relay: RelayKind; outer?: Opened; opened: Opened }> {
     const name = this.hopName(hop)
     const called = (r: RelayKind) => (r === 'none' ? 'your own internet' : this.hopName({ kind: r }))
     const dead = this.deadRelay && this.deadRelay.kind === hop.kind && Date.now() - this.deadRelay.at < RELAY_DEAD_MS ? this.deadRelay.relay : undefined
     const last = this.lastRelay(hop.kind)
-    const order = relayOrder(hop.kind, last, dead)
+    const order = relayOrder(hop.kind, last, dead).filter((r) => !skip.includes(r))
     const failed: RelayKind[] = []
     const errors: string[] = []
     let won: { relay: RelayKind; outer?: Opened; opened: Opened } | undefined
@@ -1158,6 +1164,15 @@ export class Core extends EventEmitter {
 
   /** Told by the app shell when the way in use went silent and Bridge is about to connect it again. */
   relayDied(): void {
+    // Free WARP on the own line: twice lately, and the next connects leave the own line alone for a while.
+    if (this.status.warp && !this.warpRelayed && !this.status.warpFirefox) {
+      this.warpOwnDeaths = [...this.warpOwnDeaths.filter((t) => Date.now() - t < WARP_OWN_DEAD_MS), Date.now()]
+      return
+    }
+    if (this.status.warp && this.warpRelayed) {
+      this.deadRelay = { kind: 'warp', relay: this.warpRelayed.relay, at: Date.now() }
+      return
+    }
     const hops = this.status.hops
     if (!this.relayAuto || !hops?.length) return
     this.deadRelay = { kind: hops[hops.length - 1].kind, relay: hops.length > 1 ? hops[0].kind : 'none', at: Date.now() }
@@ -1371,7 +1386,7 @@ export class Core extends EventEmitter {
     const fullSpeed = warpFullSpeedRegion(choice)
     if (fullSpeed) return this.viaWarpFullSpeed(server, gen, fullSpeed)
     if (choice === WARP_FIREFOX) return this.viaWarpAlone(server, gen, true)
-    if (!choice || choice === 'IR') return this.viaWarpAlone(server, gen)
+    if (!choice || choice === 'IR') return this.viaWarpChecked(server, gen, !choice)
     const bin = this.paths.psiphon
     if (!bin || !existsSync(bin)) throw new Error('Psiphon (psiphon-tunnel-core.exe) not found; reinstall Bridge')
     this.psiphonChain = { bin, region: choice === 'auto' ? undefined : choice }
@@ -1421,7 +1436,7 @@ export class Core extends EventEmitter {
    * there before moving the tunnel to this line (see WARP_FULL_SPEED). Where UDP is blocked or
    * Psiphon doesn't start, Bridge connects with Fastest instead, as with Psiphon inside WARP.
    */
-  private async viaWarpFullSpeed(server: ServerProfile, gen: number, region: string): Promise<ServerProfile> {
+  private async viaWarpFullSpeed(server: ServerProfile, gen: number, region: string, fallback = true): Promise<ServerProfile> {
     const bin = this.paths.psiphon
     if (!bin || !existsSync(bin)) throw new Error('Psiphon (psiphon-tunnel-core.exe) not found; reinstall Bridge')
     this.log(`Free WARP: exit in ${region} at full speed. Only the HTTP/3 handshake goes through Psiphon in ${region}; then the tunnel moves to your own line`)
@@ -1430,7 +1445,7 @@ export class Core extends EventEmitter {
       // A saved gateway may be one of another method's, so HTTP/3 scans for its own.
       return await this.viaWarpAlone({ ...server, warp: { ...server.warp, method: 'h3', peer: undefined } }, gen)
     } catch (e) {
-      if (e instanceof Cancelled) throw e
+      if (e instanceof Cancelled || !fallback) throw e
       this.checkCancelled(gen)
       this.log(`Free WARP: no exit in ${region} at full speed on this network now (${e instanceof Error ? e.message : e}), so Bridge connects with Fastest (WARP alone) instead`, 'warn')
       this.progress('Connecting with Fastest instead')
@@ -1439,6 +1454,70 @@ export class Core extends EventEmitter {
     }
     return this.viaWarpAlone(server, gen)
   }
+
+  /**
+   * Free WARP with no country: WARP alone, as long as a real request gets through it. WARP can connect and
+   * still carry nothing (the filter lets its handshake through and then chokes it), so then, and when it
+   * went silent twice lately (see relayDied), Bridge tries Germany at full speed (Fastest only), then WARP
+   * through the other free ways, as Psiphon or Opera picked alone do (see openRelayed). Firefox VPN only
+   * when chosen under Location.
+   */
+  private async viaWarpChecked(server: ServerProfile, gen: number, fastest: boolean): Promise<ServerProfile> {
+    const recent = this.warpOwnDeaths.filter((t) => Date.now() - t < WARP_OWN_DEAD_MS)
+    let why: string
+    if (recent.length < WARP_OWN_DEATHS) {
+      try {
+        const tunnel = await this.viaWarpAlone(server, gen)
+        if (await this.carries(this.wonWarp?.port)) return tunnel
+        why = 'WARP connected, but nothing got through it'
+        await this.dropWonWarp()
+      } catch (e) {
+        if (e instanceof Cancelled) throw e
+        why = `WARP didn't connect on your own internet (${e instanceof Error ? e.message : e})`
+      }
+    } else why = `WARP on your own internet stopped carrying traffic ${recent.length} times in the last ${WARP_OWN_DEAD_MS / 60_000} minutes`
+    this.checkCancelled(gen)
+    const region = WARP_FULL_SPEED_REGIONS[0]
+    this.log(`Free WARP: ${why}, so Bridge tries ${fastest ? `an exit in ${region} at full speed, then ` : ''}WARP through another free way`, 'warn')
+    if (fastest) {
+      this.progress("WARP isn't carrying traffic; trying Germany at full speed")
+      try {
+        const tunnel = await this.viaWarpFullSpeed(server, gen, region, false)
+        if (await this.carries(this.wonWarp?.port)) return tunnel
+        this.log(`Free WARP: the exit in ${region} connected, but nothing got through it`, 'warn')
+        await this.dropWonWarp()
+      } catch (e) {
+        if (e instanceof Cancelled) throw e
+        this.log(`Free WARP: no exit in ${region} at full speed either (${e instanceof Error ? e.message : e})`, 'warn')
+      }
+      this.checkCancelled(gen)
+    }
+    const cancelled = () => this.status.state !== 'starting' || gen !== this.startGen
+    const won = await this.openRelayed({ kind: 'warp' }, cancelled, ['none'])
+    this.checkCancelled(gen)
+    this.warpRelayed = won
+    return { ...server, outbound: socksOutbound(won.opened.port) }
+  }
+
+  /** A real request through this local port gets an answer: one chance more after the first miss. */
+  private async carries(port: number | undefined): Promise<boolean> {
+    if (!port) return false
+    return (await quickPing(port, 8000)) !== undefined || (await quickPing(port, 8000)) !== undefined
+  }
+
+  /** Stops the WARP tunnel that connected but carries nothing, so the next try starts clean. */
+  private async dropWonWarp(): Promise<void> {
+    const won = this.wonWarp
+    if (!won) return
+    this.wonWarp = undefined
+    this.warpChildren.delete(won.child)
+    await killProcess(won.child)
+  }
+
+  /** When Free WARP on the computer's own line went silent while connected (see relayDied). */
+  private warpOwnDeaths: number[] = []
+  /** Free WARP inside another free way, when the own line didn't carry it. */
+  private warpRelayed?: { relay: RelayKind; outer?: Opened; opened: Opened }
 
   /** Set while connecting with a full-speed exit abroad: the HTTP/3 attempt then carries it. */
   private handoff?: WarpHandoff
@@ -2977,6 +3056,7 @@ export class Core extends EventEmitter {
     this.settings = settings
     this.censoredDnsWarned = false
     this.openedWay = undefined
+    this.warpRelayed = undefined
     this.relayAuto = server.way?.hops.length === 1 && server.way.relay !== 'none'
     const gen = ++this.startGen
     // How long each step took, written to the log once connected.
@@ -3102,7 +3182,7 @@ export class Core extends EventEmitter {
           // xray.exe's traffic (a safety net; it is bound to the real adapter) and aether.exe's
           // (which can't be bound on Windows, so it does reach TUN) must not loop back into the VPN.
           // bridge-hello.exe finds its own way past TUN (see dial in native/hello). aether.exe always: the network test and SNI finder run it while connected to any server.
-          bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...[this.paths.aether, this.paths.hello, ...(usesWarp || usesWay ? [this.paths.fox] : []), ...(usesWay ? [this.paths.free, this.paths.tor, ...(this.paths.tor ? [join(dirname(this.paths.tor), 'lyrebird.exe')] : [])] : [])].flatMap((p) => p ?? [])],
+          bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...[this.paths.aether, this.paths.hello, ...(usesWarp || usesWay ? [this.paths.fox] : []), ...(usesWay || this.warpRelayed ? [this.paths.free, this.paths.tor, ...(this.paths.tor ? [join(dirname(this.paths.tor), 'lyrebird.exe')] : [])] : [])].flatMap((p) => p ?? [])],
           defaultInterface,
           otherInterface: tun ? net.otherInterface : undefined,
           probePort,
@@ -3198,7 +3278,7 @@ export class Core extends EventEmitter {
         warp: usesWarp || undefined,
         warpFirefox: usesWarp ? this.wonWarp?.firefox : undefined,
         firefoxPsiphon: usesFirefox ? this.foxPsiphon : undefined,
-        ...(usesWay ? this.wayStatus() : {})
+        ...(usesWay || this.warpRelayed ? this.wayStatus() : {})
       })
       this.log(`Connected in ${((Date.now() - began) / 1000).toFixed(1)} s (${steps.join(', ')})`)
       void this.checkHealth()

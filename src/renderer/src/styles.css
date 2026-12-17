@@ -213,14 +213,15 @@
 /* Traffic moving along a tunnel in the path picture (components/Ways.tsx), away from this computer. */
 @keyframes path-flow {
   from {
-    inset-inline-start: -20%;
+    inset-inline-start: -50%;
   }
   to {
-    inset-inline-start: 105%;
+    inset-inline-start: 100%;
   }
 }
 @utility animate-path-flow {
-  animation: path-flow 1.6s linear infinite;
+  inset-inline-start: -50%;
+  animation: path-flow 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite backwards;
   @media (prefers-reduced-motion: reduce) {
     animation: none;
     inset-inline-start: 40%;
