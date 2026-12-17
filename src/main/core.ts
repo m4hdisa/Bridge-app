@@ -1587,7 +1587,7 @@ export class Core extends EventEmitter {
   /** Opens each of these ways with real traffic, checks and measures it, and says which is best (see runWayTest). */
   async testWays(ways: Hop[][], emit: (t: WayTest) => void): Promise<WayTest> {
     if (this.status.state !== 'stopped') throw new Error('Disconnect first: the full test opens each way on your own internet')
-    if (this.scanningWarp) throw new Error('Bridge is already running another test')
+    if (this.scanningWarp || this.sideWay) throw new Error('Bridge is already running another test')
     const tries: WayTry[] = ways.map((hops) => ({ hops, state: 'waiting' }))
     const test: WayTest = { running: true, startedAt: Date.now(), tries }
     this.wayTest = test

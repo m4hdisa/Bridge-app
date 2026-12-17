@@ -61,6 +61,7 @@ const settings: Settings = {
   buttonStyle: 'dashboard',
   warpPsiphon: '',
   autoPing: false,
+  cutoffWays: false,
   autoServer: false,
   showInDiscord: false,
   language: 'en',

@@ -19,6 +19,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tunMtu: 0,
   logLevel: 'info',
   autoPing: true,
+  cutoffWays: false,
   autoServer: false,
   showInDiscord: true,
   language: 'en',

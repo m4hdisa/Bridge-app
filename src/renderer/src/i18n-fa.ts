@@ -828,6 +828,9 @@ export const fa: Record<string, string> = {
 
   // Emergency mode and the ways the user sets up
   'For days when the internet is cut off': 'برای روزهای قطعی اینترنت',
+  'Ways for days when the internet is cut off': 'راه‌های روزهای قطعی اینترنت',
+  'Adds a section to the Servers page: emergency mode, a kit to take along, and ways to set up beforehand. Hiding it removes nothing you set up.':
+    'یک بخش به صفحه‌ی سرورها اضافه می‌کند: حالت اضطراری، بسته برای همراه بردن، و راه‌هایی که از قبل آماده می‌کنید. با مخفی کردنش چیزی که آماده کرده‌اید پاک نمی‌شود.',
   'Set these up while the internet is open. Emergency mode then uses them by itself.': 'این‌ها را تا اینترنت باز است آماده کنید. حالت اضطراری بعداً خودش از آن‌ها استفاده می‌کند.',
   'Emergency mode': 'حالت اضطراری',
   'Tries every way until one works, and moves to another when it is blocked.': 'همه‌ی راه‌ها را امتحان می‌کند تا یکی جواب بدهد، و اگر بسته شد سراغ بعدی می‌رود.',

@@ -361,6 +361,8 @@ export interface Settings {
   logLevel: 'debug' | 'info' | 'warn' | 'error'
   /** Ping every server on its own: at startup, after subscription updates and every 10 minutes. */
   autoPing: boolean
+  /** The section for days when the internet is cut off, on the Servers page. Off until asked for: it is long. */
+  cutoffWays: boolean
   /**
    * "Auto (best ping)": connect to the server with the lowest ping, and move to the best other
    * server if the current one stops responding. Chosen with selectServer(AUTO_SERVER).

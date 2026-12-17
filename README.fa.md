@@ -182,6 +182,20 @@ Bridge فایل رسمی و دست‌نخورده‌ی `psiphon-tunnel-core.exe`
 
 ---
 
+## برای روزهای قطعی اینترنت
+
+تا وقتی لازمش ندارید مخفی است: در تنظیمات «راه‌های روزهای قطعی اینترنت» را روشن کنید تا این بخش به صفحه‌ی سرورها اضافه شود. اگر اتصالی شکست بخورد، داشبورد در هر حال حالت اضطراری را پیشنهاد می‌دهد.
+
+- **حالت اضطراری:** یک انتخاب که همه‌ی راه‌های Bridge را، چندتا هم‌زمان، امتحان می‌کند تا یکی واقعاً کار کند. اگر آن یکی از کار بیفتد، بدون قطع شدن سراغ بعدی می‌رود.
+- **آمادگی:** یک دکمه ساب‌ها، کانفیگ‌های عمومی، پل‌های تور و سرورهای DNS را به‌روز می‌کند و نشان می‌دهد اگر همین حالا اینترنت بسته شود چه دارید. **بسته** هم می‌سازد که روی فلش ببرید: یک فایل خصوصی برای خودتان، یکی برای دوستان که چیزی از شما در آن نیست، و فایل نصب Bridge.
+- **راه‌هایی که یک بار، از قبل آماده می‌کنید.** حالت اضطراری بعداً خودش از آن‌ها استفاده می‌کند:
+  - **سایفون از طریق دوست:** آشنایی در خارج برنامه‌ی [Conduit](https://conduit.psiphon.ca) سایفون را اجرا می‌کند و لینکش را برایتان می‌فرستد.
+  - **رله‌ی گوگل:** اسکریپتی در حساب گوگل خودتان، تا وقتی گوگل باز است، صفحه‌های وب را برای مرورگر می‌آورد. یک گواهی روی کامپیوترتان لازم دارد و Bridge پیش از نصب می‌گوید یعنی چه.
+  - **تونل DNS:** تا سرور و دامنه‌ی خودتان در خارج، پنهان در پرسش‌های DNS. کند است، ولی معمولاً آخرین راهی است که کار می‌کند. Bridge سرورهای DNS را که هنوز به آن می‌رسند پیدا می‌کند.
+  - **سرور شخصی روی Cloudflare:** یک توکن می‌چسبانید و Bridge سرور را در حساب رایگان Cloudflare خودتان می‌سازد.
+
+قوانین گوگل و Cloudflare اجازه‌ی این استفاده را نمی‌دهد؛ پس حسابی به کار ببرید که برای کار دیگری لازمش ندارید.
+
 ## همه‌ی امکانات
 
 <details open>
@@ -226,7 +240,7 @@ Bridge فایل رسمی و دست‌نخورده‌ی `psiphon-tunnel-core.exe`
 - **ابزارها:** اندازه‌گیری سرعت که نشان می‌دهد آداپتور VPN چقدر از سرعت کم می‌کند، و پیدا کردن MTU مناسب خط شما. اندازه‌گیری سرعت فقط وقتی شروعش کنید به Cloudflare (speed.cloudflare.com) وصل می‌شود.
 - **Discord activity:** اتصال شما (سرور، حالت، کشور خروج با پرچم) را در پروفایل Discord نشان می‌دهد. آدرس IP شما هیچ‌وقت نشان داده نمی‌شود. از Settings خاموش می‌شود.
 - **فارسی و انگلیسی:** کل رابط کاربری، و در فارسی راست‌به‌چپ.
-- **به‌روزرسانی:** Bridge نسخه‌های جدید را از همین مخزن پیدا می‌کند و با یک کلیک نصب می‌کند.
+- **به‌روزرسانی:** Bridge نسخه‌های جدید را از همین مخزن پیدا می‌کند و با یک کلیک، بعد از سنجیدن با SHA-256 گیت‌هاب، نصب می‌کند. اگر گیت‌هاب بسته باشد، دانلود از VPN یا هر راهی که باز شود می‌گذرد.
 
 </details>
 
@@ -266,6 +280,7 @@ npm run selftest
 - [Xray-core](https://github.com/XTLS/Xray-core)، مجوز MPL-2.0. کد منبع: https://github.com/XTLS/Xray-core
 - [Aether](https://github.com/CluvexStudio/Aether) ساخته‌ی CluvexStudio ([تلگرام](https://t.me/CluvexStudio))، مجوز AGPL-3.0، برای سرور رایگان WARP، همراه با [Psiphon](https://github.com/Psiphon-Labs/psiphon-tunnel-core) (مجوز GPL-3.0) از همان Release خود Aether برای WARP + Psiphon. Bridge فایل‌های رسمی `aether.exe` و `psiphon-tunnel-core.exe` را بدون تغییر و به‌عنوان برنامه‌ی جدا اجرا می‌کند. کد منبع: https://github.com/CluvexStudio/Aether
 - [Tor](https://www.torproject.org/) و [lyrebird](https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird) ساخته‌ی پروژه‌ی Tor (مجوزهای BSD، در `resources/tor/licenses`): بسته‌ی رسمی Tor Expert Bundle، بدون تغییر و چک‌شده با هش SHA-256 ثابت، که به‌عنوان برنامه‌ی جدا اجرا می‌شود. Tor علامت تجاری The Tor Project است که در Bridge نقشی ندارد و آن را تأیید نکرده است.
+- [MasterDnsVPN](https://github.com/masterking32/MasterDnsVPN) (MIT) برای تونل DNS و [MasterHttpRelayVPN-RUST](https://github.com/therealaleph/MasterHttpRelayVPN-RUST) (MIT) برای رله‌ی گوگل؛ هر دو بدون تغییر و به‌صورت برنامه‌ی جدا اجرا می‌شوند.
 - [opera-proxy](https://github.com/Snawoot/opera-proxy) (MIT)، که `bridge-free.exe` خود Bridge (کد منبع در `native/free`) روش ورود Opera را از روی آن دنبال می‌کند، و [VPeeN](https://github.com/SirBNL/VPeeN) (MIT) به همین شکل برای VeePN. Bridge هیچ ارتباطی با Opera یا VeePN ندارد.
 - [Arman VPN](https://github.com/armanlife/arman-vpn-client) ساخته‌ی armanlife، مجوز GPL-3.0، برای Firefox VPN. Bridge فایل `arman-vpn-core.exe` آن را با نام `bridge-fox.exe` (فقط تغییر نام، بدون تغییر دیگر) همراه دارد و به‌عنوان برنامه‌ی جدا اجرا می‌کند. کد منبع: https://github.com/armanlife/arman-vpn-client
 - [rule-setهای ایران برای sing-box](https://github.com/Chocolate4U/Iran-sing-box-rules) ساخته‌ی Chocolate4U.

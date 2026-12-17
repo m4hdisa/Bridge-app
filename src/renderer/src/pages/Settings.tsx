@@ -93,6 +93,12 @@ export function SettingsPage({ state, status, update, run }: PageProps) {
             <Row title={t('Ping servers automatically')} description={t('Tests every server when Bridge starts, after subscription updates and every 10 minutes. Uses a little traffic on each server.')}>
               <Switch checked={draft.autoPing} onCheckedChange={(v) => set('autoPing', v)} />
             </Row>
+            <Row
+              title={t('Ways for days when the internet is cut off')}
+              description={t('Adds a section to the Servers page: emergency mode, a kit to take along, and ways to set up beforehand. Hiding it removes nothing you set up.')}
+            >
+              <Switch checked={draft.cutoffWays} onCheckedChange={(v) => set('cutoffWays', v)} />
+            </Row>
           </CardContent>
         </Card>
 

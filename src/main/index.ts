@@ -1295,7 +1295,7 @@ handle('removeSubscription', (id: string) => {
 
 handle('updateSettings', async (patch: Partial<Settings>) => {
   // Auto ping, Auto server, the Discord activity, the language and the button's look don't change the running connection.
-  const connectionPart = ({ autoPing: _p, autoServer: _a, showInDiscord: _d, language: _l, buttonStyle: _b, ...rest }: Settings) => JSON.stringify(rest)
+  const connectionPart = ({ autoPing: _p, cutoffWays: _c, autoServer: _a, showInDiscord: _d, language: _l, buttonStyle: _b, ...rest }: Settings) => JSON.stringify(rest)
   const before = connectionPart(store.state.settings)
   const pingWasOn = store.state.settings.autoPing
   const lanWasOn = store.state.settings.lanShare

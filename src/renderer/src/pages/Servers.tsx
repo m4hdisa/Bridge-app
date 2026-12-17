@@ -77,32 +77,32 @@ export function Servers({ state, status, run }: PageProps) {
         }
         actions={
           <>
-            <Button variant="outline" disabled={!!testing || !state.servers.length} onClick={() => test('all')}>
-              <Zap className={cn(testing === 'all' && 'animate-pulse')} />
-              {testing === 'all' ? t('Testing…') : t('Test all')}
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button>
-                  <Plus />
-                  {t('Add servers')}
+                <Button variant="outline" disabled={!!testing || !state.servers.length} onClick={() => test('all')}>
+                  <Zap className={cn(testing === 'all' && 'animate-pulse')} />
+                  {testing === 'all' ? t('Testing…') : t('Test all')}
                 </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-60">
-                <DropdownMenuItem onClick={() => setSubOpen(true)}>
-                  <Link2 />
-                  {t('Subscription link…')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => run(() => api.importClipboard(), importMessage)}>
-                  <ClipboardPaste />
-                  {t('Links from clipboard')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setPasteOpen(true)}>
-                  <FileText />
-                  {t('Paste links…')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button>
+                      <Plus />
+                      {t('Add servers')}
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-60">
+                    <DropdownMenuItem onClick={() => setSubOpen(true)}>
+                      <Link2 />
+                      {t('Subscription link…')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => run(() => api.importClipboard(), importMessage)}>
+                      <ClipboardPaste />
+                      {t('Links from clipboard')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => setPasteOpen(true)}>
+                      <FileText />
+                      {t('Paste links…')}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
           </>
         }
       />
@@ -135,20 +135,24 @@ export function Servers({ state, status, run }: PageProps) {
           </div>
         </Card>
 
-        <div className="mt-3">
-          <h2 className="text-base font-semibold tracking-[-0.01em]">{t('For days when the internet is cut off')}</h2>
-          <p className="text-muted-foreground mt-1 max-w-[70ch] text-sm">{t('Set these up while the internet is open. Emergency mode then uses them by itself.')}</p>
-        </div>
-        <Card className="@container gap-0 overflow-hidden py-0">
-          <div className="divide-y">
-            <EmergencyRow server={byKind('emergency')} selected={!!pickedId && byKind('emergency')?.id === pickedId} status={status} open={openWay} run={run} />
-            <PrepareRow state={state} open={openWay} run={run} onOwnWays={setOwnWays} />
-            {OWN_KINDS.map((kind) => (
-              <OwnWayRow key={kind} kind={kind} info={ownWays} onInfo={setOwnWays} server={byKind(kind)} selected={!!pickedId && byKind(kind)?.id === pickedId} open={openWay} run={run} />
-            ))}
-            <CloudRow open={openWay} run={run} />
-          </div>
-        </Card>
+        {state.settings.cutoffWays && (
+          <>
+            <div className="mt-3">
+              <h2 className="text-base font-semibold tracking-[-0.01em]">{t('For days when the internet is cut off')}</h2>
+              <p className="text-muted-foreground mt-1 max-w-[70ch] text-sm">{t('Set these up while the internet is open. Emergency mode then uses them by itself.')}</p>
+            </div>
+            <Card className="@container gap-0 overflow-hidden py-0">
+              <div className="divide-y">
+                <EmergencyRow server={byKind('emergency')} selected={!!pickedId && byKind('emergency')?.id === pickedId} status={status} open={openWay} run={run} />
+                <PrepareRow state={state} open={openWay} run={run} onOwnWays={setOwnWays} />
+                {OWN_KINDS.map((kind) => (
+                  <OwnWayRow key={kind} kind={kind} info={ownWays} onInfo={setOwnWays} server={byKind(kind)} selected={!!pickedId && byKind(kind)?.id === pickedId} open={openWay} run={run} />
+                ))}
+                <CloudRow open={openWay} run={run} />
+              </div>
+            </Card>
+          </>
+        )}
 
         <h2 className="mt-3 text-base font-semibold tracking-[-0.01em]">{t('Your own servers')}</h2>
 

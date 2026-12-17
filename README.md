@@ -174,6 +174,20 @@ It runs through the core of [Arman VPN](https://github.com/armanlife/arman-vpn-c
 
 ---
 
+## For days when the internet is cut off
+
+Hidden until you need it: turn on *Ways for days when the internet is cut off* under Settings, and the section appears on the Servers page. If a connection fails, the Dashboard offers emergency mode either way.
+
+- **Emergency mode:** one choice that tries every way Bridge has, several at once, until one carries real traffic. When that one dies, it moves to the next without disconnecting.
+- **Get ready:** one button brings your subscriptions, public configs, Tor bridges and DNS servers up to date, and shows what would be there if the internet closed now. It also saves **a kit** to a USB stick: your own file (private), one for friends with nothing of yours in it, and Bridge's installer.
+- **Ways you set up once, beforehand.** Emergency mode then uses them by itself:
+  - **Psiphon through a friend:** someone you trust abroad runs Psiphon's [Conduit](https://conduit.psiphon.ca) and sends you their pairing link.
+  - **Google relay:** a script in your own Google account fetches web pages for browsers, as long as Google opens. It needs a certificate on your computer; Bridge says what that means before you install it.
+  - **DNS tunnel:** to a server and domain of your own abroad, hidden in DNS questions. Slow, but often the last way that works. Bridge finds the DNS servers that still reach it.
+  - **Your own server on Cloudflare:** paste a token, and Bridge makes the server in your free Cloudflare account.
+
+Google's and Cloudflare's terms don't allow this use of an account, so use one you need for nothing else.
+
 ## All features
 
 <details open>
@@ -218,7 +232,7 @@ It runs through the core of [Arman VPN](https://github.com/armanlife/arman-vpn-c
 - **Tools:** a speed test that also shows how much the VPN adapter costs, and an MTU finder for your line. The speed test contacts Cloudflare (speed.cloudflare.com) only when you start it.
 - **Discord activity:** shows your connection (server, mode, exit country with its flag) on your Discord profile. Your IP address is never shown. Can be turned off in Settings.
 - **English and Persian:** the whole interface, right to left in Persian.
-- **Updates:** Bridge checks this repository's releases and installs a new version in one click.
+- **Updates:** Bridge checks this repository's releases and installs a new version in one click, after checking it against GitHub's SHA-256. When GitHub is blocked, the download goes through the VPN or any way that opens.
 
 </details>
 
@@ -253,6 +267,7 @@ The installer bundles these programs. They are downloaded at build time, checked
 - [Aether](https://github.com/CluvexStudio/Aether) by CluvexStudio ([Telegram](https://t.me/CluvexStudio)), AGPL-3.0, for the free WARP server, with [Psiphon](https://github.com/Psiphon-Labs/psiphon-tunnel-core) (GPL-3.0) from the same Aether release for WARP + Psiphon. Bridge runs the official `aether.exe` and `psiphon-tunnel-core.exe` unmodified, as a separate program. Source: https://github.com/CluvexStudio/Aether
 - [Tor](https://www.torproject.org/) and [lyrebird](https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird) by the Tor Project (BSD licenses, in `resources/tor/licenses`): the official Tor Expert Bundle, unmodified and checked against a pinned SHA-256 hash, run as a separate program. Tor is a trademark of The Tor Project, which has no part in Bridge and does not endorse it.
 - [opera-proxy](https://github.com/Snawoot/opera-proxy) (MIT), whose description of Opera's sign-in Bridge's own `bridge-free.exe` (source in `native/free`) follows, and [VPeeN](https://github.com/SirBNL/VPeeN) (MIT), the same for VeePN. Bridge is not affiliated with Opera or VeePN.
+- [MasterDnsVPN](https://github.com/masterking32/MasterDnsVPN) (MIT) for the DNS tunnel and [MasterHttpRelayVPN-RUST](https://github.com/therealaleph/MasterHttpRelayVPN-RUST) (MIT) for the Google relay, both unmodified and run as separate programs.
 - [Arman VPN](https://github.com/armanlife/arman-vpn-client) by armanlife, GPL-3.0, for Firefox VPN. Bridge ships its `arman-vpn-core.exe` as `bridge-fox.exe` (renamed, otherwise unmodified) and runs it as a separate program. Source: https://github.com/armanlife/arman-vpn-client
 - [Iran sing-box rule-sets](https://github.com/Chocolate4U/Iran-sing-box-rules) by Chocolate4U.
 - [Telegram Animated Emojis](https://github.com/Tarikul-Islam-Anik/Telegram-Animated-Emojis) by Tarikul Islam Anik, the animated emoji in the app (the emoji artwork is Telegram's).

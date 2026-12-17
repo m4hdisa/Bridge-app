@@ -166,7 +166,7 @@ export function Home({ state, status, stats, run, go }: PageProps) {
                       <span>{server ? t('Press the button to connect') : t('Choose a server')}</span>
                     )}
                   </div>
-                  {status.state === 'stopped' && server?.protocol !== 'emergency' && !needsAdmin && (
+                  {status.state === 'stopped' && state.settings.cutoffWays && server?.protocol !== 'emergency' && !needsAdmin && (
                     <Button variant="ghost" size="sm" className="text-muted-foreground mt-3" onClick={() => run(startEmergency)}>
                       <LifeBuoy style={{ color: EMERGENCY_COLOR }} />
                       {t('Nothing connects? Try every way')}
@@ -204,6 +204,7 @@ export function Home({ state, status, stats, run, go }: PageProps) {
                 }
               >
                 <ServerPicker
+                  cutoffWays={state.settings.cutoffWays}
                   servers={state.servers}
                   pinging={state.pinging}
                   subscriptions={state.subscriptions}
@@ -628,6 +629,7 @@ function ServerPicker({
   auto,
   selectedId,
   psiphon,
+  cutoffWays,
   onChange
 }: {
   servers: ServerProfile[]
@@ -638,6 +640,8 @@ function ServerPicker({
   selectedId?: string
   /** Settings.warpPsiphon: Free WARP's location. */
   psiphon: string
+  /** Whether the section for days without internet is on, and with it emergency mode in this list. */
+  cutoffWays: boolean
   onChange: (id: string) => void
 }) {
   const isWarp = (s: ServerProfile) => s.engine === 'aether'
@@ -694,9 +698,11 @@ function ServerPicker({
           <SelectItem value={AUTO_SERVER} className={line}>
             <PickerLine icon={<Zap className="text-brand size-5" />} name={t('Auto')} note={t('Best ping, switches if a server fails')} />
           </SelectItem>
-          <SelectItem value={emergency.id} className={line}>
-            <PickerLine icon={emergency.icon} color={emergency.color} name={emergency.name} note={emergency.note} />
-          </SelectItem>
+          {(cutoffWays || shown === emergency) && (
+            <SelectItem value={emergency.id} className={line}>
+              <PickerLine icon={emergency.icon} color={emergency.color} name={emergency.name} note={emergency.note} />
+            </SelectItem>
+          )}
         </SelectGroup>
         <SelectSeparator />
         <SelectGroup>
