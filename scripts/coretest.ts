@@ -136,7 +136,8 @@ async function main() {
       await core.stop()
       await core.start(server, { ...settings, lanPassword: 'secret' }, [])
       const asked = [await get(shared + 1, site), await get(shared + 1, site, 'bridge:wrong'), await get(shared + 1, site, 'bridge:secret')]
-      check(asked.join() === '407,407,204', `with a password, only those who have it get in (${asked.join()})`)
+      // A wrong password is answered with 407, or the connection is simply dropped.
+      check(asked[0] === 407 && asked[1] !== 204 && asked[2] === 204, `with a password, only those who have it get in (${asked.join()})`)
       check((await get(shared, site)) === 204, "this computer's own proxy still asks for none")
       await core.stop()
       const busy = createServer().listen(shared + 1, '127.0.0.1')

@@ -185,6 +185,10 @@ const HOLD_MS = 20_000
 const CONFIRM_HOLD_MS = 5_000
 /** Nothing else runs then, so a slow line may take as long as connecting may. */
 const ALONE_MS = 75_000
+/** The others wait this long for WARP to open. */
+const WARP_FIRST_MS = 12_000
+/** How long the ways inside WARP get when it only worked alone. */
+const INSIDE_LATER_MS = 45_000
 /** How long one of the best few may upload. */
 const UP_BYTES = 3_000_000
 const UP_MS = 4_000
@@ -230,7 +234,9 @@ export async function runWayTest(test: WayTest, host: WayTestHost): Promise<void
   const { tries } = test
   const { stopped, show } = host
   const began = Date.now()
-  const late = () => Date.now() - began > (tries.filter((x) => x.state === 'ok').length >= ENOUGH ? ENOUGH_MS : OPEN_MS)
+  /** Set while WARP, which only worked alone, carries the ways inside it after all. */
+  let extra = 0
+  const late = () => Date.now() > extra && Date.now() - began > (tries.filter((x) => x.state === 'ok').length >= ENOUGH ? ENOUGH_MS : OPEN_MS)
   const label = (x: WayTry) => x.hops.map(host.name).join(' > ')
   const usesFirefox = (x: WayTry) => x.hops.some((h) => h.kind === 'firefox')
 
@@ -263,7 +269,8 @@ export async function runWayTest(test: WayTest, host: WayTestHost): Promise<void
   }
 
   const check = async (x: WayTry, port: number, outer?: WayTry): Promise<void> => {
-    const first = await watchTunnel(port, Date.now() + 600, 200, stopped, 2)
+    // As patient as connecting is; on a line that loses packets two answers may come late without the way being bad.
+    const first = await watchTunnel(port, Date.now() + 600, 200, stopped, 3)
     if (!first.times.length) throw new Error('connected, but nothing got through')
     x.pingMs = Math.round(middleOf(first.times))
     ;[x.sites, x.udp, x.exit] = await Promise.all([checkSites(port), checkUdp(port), quickExit(port).catch(() => undefined)])
@@ -285,7 +292,7 @@ export async function runWayTest(test: WayTest, host: WayTestHost): Promise<void
     x.state = 'ok'
   }
 
-  const tryOnce = async (x: WayTry, outer?: { x: WayTry; t: Tunnel }): Promise<Tunnel | undefined> => {
+  const tryOnce = async (x: WayTry, outer?: { x: WayTry; t: Tunnel }, isOpen?: () => void): Promise<Tunnel | undefined> => {
     const at = Date.now()
     const until = at + (outer ? INNER_MS : OUTER_MS)
     const off = () => stopped() || late() || Date.now() > until
@@ -298,6 +305,7 @@ export async function runWayTest(test: WayTest, host: WayTestHost): Promise<void
       t = { opened, at: Date.now(), users: 1, below: outer?.t }
       x.readyMs = t.at - at
       x.via = opened.via
+      isOpen?.()
       await check(x, opened.port, outer?.x)
     } catch (e) {
       x.state = 'fail'
@@ -319,19 +327,27 @@ export async function runWayTest(test: WayTest, host: WayTestHost): Promise<void
     return undefined
   }
 
+  let warpOpened = !tries.some((x) => x.hops[0].kind === 'warp')
   const group = async (kind: WayKind, firefoxFree: Promise<void>): Promise<void> => {
+    // WARP gets the line to itself at first: filtering chokes it when a dozen tunnels open beside it.
+    if (kind !== 'warp') {
+      const until = Date.now() + WARP_FIRST_MS
+      await gaveUp(() => warpOpened || stopped() || Date.now() > until)
+      if (stopped()) return
+    }
     const alone = tries.find((x) => x.hops.length === 1 && x.hops[0].kind === kind)
     const inner = tries.filter((x) => x.hops.length === 2 && x.hops[0].kind === kind)
     // Only there to carry the others when it isn't asked for itself.
     const x: WayTry = alone ?? { hops: inner[0].hops.slice(0, 1), state: 'waiting' }
     const at = Date.now()
-    let t = await tryOnce(x)
+    let t = await tryOnce(x, undefined, () => kind === 'warp' && (warpOpened = true))
     if (!t && !stopped() && !late() && Date.now() - at < RETRY_WITHIN_MS) {
       const { hops } = x
       for (const key of Object.keys(x)) delete (x as unknown as Record<string, unknown>)[key]
       Object.assign(x, { hops, again: true })
       t = await tryOnce(x)
     }
+    if (kind === 'warp') warpOpened = true
     if (stopped()) return
     if (!t) {
       for (const i of inner) Object.assign(i, { state: 'fail', error: `${host.name(x.hops[0])} didn't work` })
@@ -390,8 +406,6 @@ export async function runWayTest(test: WayTest, host: WayTestHost): Promise<void
     test.step = 'alone'
     await tryAlone(warp)
     if (stopped()) return
-    // Those inside it never had their turn; they didn't fail.
-    if ((warp.state as WayTry['state']) === 'ok') for (const x of tries) if (x.hops.length > 1 && x.hops[0].kind === 'warp' && x.state === 'fail' && x.readyMs === undefined) Object.assign(x, { state: 'skipped', error: undefined })
   }
 
   test.step = 'confirm'
@@ -443,7 +457,7 @@ export async function runWayTest(test: WayTest, host: WayTestHost): Promise<void
         show()
         x.upMbps = (await quickUp(opened.port, UP_BYTES, UP_MS)) || undefined
         await hold(x, opened.port, openedAt)
-        if ((x.state as WayTry['state']) === 'ok') return
+        if ((x.state as WayTry['state']) === 'ok') return void (await insideAlone(x, opened, openedAt))
       } catch (e) {
         if (stopped()) return
         x.state = 'fail'
@@ -455,6 +469,27 @@ export async function runWayTest(test: WayTest, host: WayTestHost): Promise<void
         await opened?.stop()
       }
     }
+  }
+
+  /** The ways inside WARP that never had their turn, now that it is up. */
+  async function insideAlone(warp: WayTry, opened: Opened, at: number): Promise<void> {
+    const inner = tries.filter((x) => x.hops.length === 2 && x.hops[0].kind === 'warp' && x.state !== 'ok' && x.readyMs === undefined)
+    if (!inner.length) return
+    // They didn't fail: whatever there is no time for is left out.
+    for (const x of inner) Object.assign(x, { state: 'waiting', error: undefined })
+    extra = Date.now() + INSIDE_LATER_MS
+    // The tunnel itself is closed by tryAlone.
+    const t: Tunnel = { opened: { ...opened, stop: async () => undefined }, at, users: 1 }
+    const one = async (x: WayTry) => {
+      if (late()) return
+      const up = await tryOnce(x, { x: warp, t })
+      if (up) await release(up)
+    }
+    const firefox = inner.filter((x) => usesFirefox(x))
+    await Promise.all([...inner.filter((x) => !usesFirefox(x)).map((x) => withSlot(() => one(x))), (async () => { for (const x of firefox) await one(x) })()])
+    for (const x of inner) if (x.state === 'waiting') x.state = 'skipped'
+    extra = 0
+    show()
   }
 
   async function reopens(hops: Hop[]): Promise<boolean> {

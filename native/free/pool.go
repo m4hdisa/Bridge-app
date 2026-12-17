@@ -47,7 +47,6 @@ const (
 	shortRetry = 3 * time.Minute
 	// With nothing to connect to, it is asked this often before giving up.
 	shortTries = 5
-	shortPause = 4 * time.Second
 	// Servers that worked are remembered this long, at most this many of each location.
 	rememberFor  = 3 * 24 * time.Hour
 	rememberEach = 12
@@ -62,6 +61,9 @@ const (
 	fullFor  = 15 * time.Second
 	warmLife = 25 * time.Second
 )
+
+// How long it waits in between.
+var shortPause = 4 * time.Second
 
 // renewer is a network whose servers all take the guest's present sign-in, so one that worked before is
 // worth trying also when the network doesn't list it now.
@@ -288,6 +290,12 @@ type shortage struct{ why error }
 
 func (s *shortage) Error() string { return s.why.Error() }
 
+func (p *Pool) isShort() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.short
+}
+
 func (p *Pool) setShort(short bool) {
 	p.mu.Lock()
 	p.short = short
@@ -308,26 +316,33 @@ func nextRenewal(short bool, shorts int) time.Duration {
 func (p *Pool) start(ctx context.Context) (signIn bool, err error) {
 	c, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
-	found, err := p.discover(c)
 	var none *shortage
-	for try := 1; try < shortTries && errors.As(err, &none); try++ {
-		select {
-		case <-c.Done():
-		case <-time.After(shortPause):
-		}
-		if c.Err() != nil {
+	for try := 1; ; try++ {
+		var found []Server
+		found, err = p.discover(c)
+		if err == nil {
+			if err = p.keepWorking(ctx, found); err == nil {
+				return false, nil
+			}
+			// Only servers from before were left to try, and none works now: what passes is the shortage.
+			if !p.isShort() {
+				return false, err
+			}
+		} else if !errors.As(err, &none) {
 			break
 		}
-		found, err = p.discover(c)
-	}
-	if err == nil {
-		return false, p.keepWorking(ctx, found)
-	}
-	if errors.As(err, &none) {
-		return false, err
+		if try == shortTries || c.Err() != nil {
+			return false, err
+		}
+		logf("none works yet (%v); asking for other servers in %d s", err, int(shortPause.Seconds()))
+		select {
+		case <-c.Done():
+			return false, err
+		case <-time.After(shortPause):
+		}
 	}
 	// The API may be blocked here while the servers are not.
-	found = p.remembered(nil)
+	found := p.remembered(nil)
 	if len(found) > 0 && ctx.Err() == nil {
 		warnf("couldn't sign in (%v); trying the %d server(s) that worked before", err, len(found))
 		if p.keepWorking(ctx, found) == nil {
@@ -780,8 +795,21 @@ func (b *buffered) CloseWrite() error {
 	return nil
 }
 
+// What a server is tried with: the second only when it answers that it can't open the first.
+var probePages = []struct{ host, path string }{{"www.gstatic.com", "/generate_204"}, {"detectportal.firefox.com", "/success.txt"}}
+
 // probe fetches a small page through a server; the time is that of the request alone.
-func (p *Pool) probe(ctx context.Context, s Server) (int64, error) {
+func (p *Pool) probe(ctx context.Context, s Server) (ms int64, err error) {
+	for _, page := range probePages {
+		var about *hiccup
+		if ms, err = p.fetch(ctx, s, page.host, page.path); err == nil || !errors.As(err, &about) {
+			break
+		}
+	}
+	return ms, err
+}
+
+func (p *Pool) fetch(ctx context.Context, s Server, host, path string) (int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	conn, err := p.dial(ctx, s)
@@ -790,19 +818,19 @@ func (p *Pool) probe(ctx context.Context, s Server) (int64, error) {
 	}
 	defer conn.Close()
 	began := time.Now()
-	c, err := connect(conn, s, "www.gstatic.com:80")
+	c, err := connect(conn, s, host+":80")
 	if err != nil {
 		return 0, err
 	}
 	_ = c.SetDeadline(began.Add(probeTimeout))
-	if _, err := fmt.Fprint(c, "GET /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nConnection: close\r\n\r\n"); err != nil {
+	if _, err := fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", path, host); err != nil {
 		return 0, err
 	}
 	res, err := http.ReadResponse(bufio.NewReader(c), nil)
 	if err != nil {
 		return 0, err
 	}
-	if res.StatusCode != http.StatusNoContent {
+	if res.StatusCode != http.StatusNoContent && res.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("the test page answered %s", res.Status)
 	}
 	return time.Since(began).Milliseconds(), nil

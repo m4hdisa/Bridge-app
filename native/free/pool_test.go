@@ -83,6 +83,24 @@ func TestShortageKeepsGoodServers(t *testing.T) {
 	}
 }
 
+// The servers from before can all have stopped working while the network has none to give: it is asked again.
+func TestStartAsksAgainWhenTheOldServersFail(t *testing.T) {
+	defer func(was time.Duration) { shortPause = was }(shortPause)
+	shortPause = time.Millisecond
+	dead, _ := net.Listen("tcp", "127.0.0.1:0")
+	address := dead.Addr().String()
+	_ = dead.Close()
+	n := &shortNetwork{has: map[string][]Server{}}
+	p := newPool(n, "", filepath.Join(t.TempDir(), "x.json"), &Route{resolver: newResolver()})
+	p.last = []Server{{Address: address, Region: "EU"}}
+	if signIn, err := p.start(context.Background()); err == nil || signIn {
+		t.Fatalf("nothing works, and that is not the sign-in's fault: %v %v", signIn, err)
+	}
+	if n.asked != 2*shortTries {
+		t.Fatalf("asked %d times", n.asked)
+	}
+}
+
 func TestRemember(t *testing.T) {
 	now := time.Now()
 	day := int64(24 * 3600)

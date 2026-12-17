@@ -41,6 +41,8 @@ export interface Opened {
   child?: ChildProcess
   /** Which way into the network it took, when there are several. */
   via?: string
+  /** Its program says that its traffic is dropped. */
+  stalled?: () => boolean
 }
 
 export interface OpenOptions {

@@ -1,7 +1,8 @@
 // Offline self-test: parses sample links, builds configs for every mode and
 // validates them with `sing-box check`. Does NOT start a VPN or touch the network.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { connect, createServer, type AddressInfo } from 'node:net'
 import { tmpdir, type NetworkInterfaceInfo } from 'node:os'
 import { join } from 'node:path'
 import { describeLink, extractLinks, parseLink } from '../src/main/parser'
@@ -19,6 +20,8 @@ import { lanAddresses } from '../src/main/lan'
 import { fastestTry, fastWay, newWarpServer, speedFindTries } from '../src/main/warp'
 import { Store } from '../src/main/store'
 import { bridgeLines, newWayServer, torrc } from '../src/main/ways'
+import { killProcess } from '../src/main/core'
+import { SteadyTunnel, STEADY } from '../src/main/steady'
 import { bestWay, canNest, relayOrder, wayScore, waysToTest, wayTitle, type WayTry } from '../src/shared/ways'
 import type { DirectDns } from '../src/main/resolve'
 import type { AppRule, ConnectionMode, ServerProfile, Settings } from '../src/shared/types'
@@ -522,6 +525,7 @@ console.log('MTU finder')
     same('the full test: each alone and each inside each other, none of your own servers', [tested.length, tested.some((w) => w.some((h) => h.kind === 'server')), tested.some((w) => w.map((h) => h.kind).join() === 'firefox,opera'), waysToTest(false).some((w) => w.some((h) => h.kind === 'firefox'))], [41, false, true, false])
     const pairs = (kind: string) => tested.filter((w) => w.length === 2 && w.some((h) => h.kind === kind)).map((w) => w.map((h) => h.kind).join('>'))
     same('the full test: VPN Gate alone and inside the fast ways only, never outside', pairs('vpngate'), ['warp>vpngate', 'firefox>vpngate', 'opera>vpngate', 'veepn>vpngate'])
+    same('relays: what the full test saw working before what it did not try, what failed after', relayOrder('tor', undefined, undefined, { warp: false, veepn: true }), ['none', 'veepn', 'opera', 'warp'])
     same('relays: never VPN Gate, whose servers belong to volunteers', relayOrder('opera').includes('vpngate'), false)
     {
       const file = join(dir, 'old-state.json')
@@ -545,6 +549,65 @@ console.log('MTU finder')
     same('only whole Tor bridge lines are taken', bridgeLines('Bridge obfs4 192.0.2.4:443 ABCD cert=x iat-mode=0\n# note\nobfs4 example.com:443 AB\nwebtunnel [2001:db8::1]:443 AB url=https://a.example/x\nobfs4 192.0.2.4:443 ABCD cert=x iat-mode=0'), ['obfs4 192.0.2.4:443 ABCD cert=x iat-mode=0', 'webtunnel [2001:db8::1]:443 AB url=https://a.example/x'])
     const rc = torrc({ port: 9050, data: 'C:\\a b\\tor', geoip: 'C:\\a b\\geoip', country: 'DE', through: 1080 })
     same('Tor: the country, the outer tunnel, and paths with spaces', [/ExitNodes \{de\}/i.test(rc), rc.includes('Socks5Proxy 127.0.0.1:1080'), rc.includes('"C:/a b/tor"')], [true, true, true])
+
+    console.log('\nA tunnel with another standing by:')
+    {
+      const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+      const alive = new Set<number>()
+      const stopped: number[] = []
+      let openings = 0
+      let carrier = true
+      // Each answers with its own port, so what came through tells which tunnel it was.
+      const tunnel = async () => {
+        if (!carrier) throw new Error('the line is down')
+        openings++
+        const server = createServer((c) => (c.on('error', () => undefined), c.write(String((server.address() as AddressInfo).port))))
+        await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+        const port = (server.address() as AddressInfo).port
+        alive.add(port)
+        return { port, stop: async () => (alive.delete(port), stopped.push(port), void server.close()) }
+      }
+      const through = (port: number) =>
+        new Promise<number>((r) => {
+          const c = connect(port, '127.0.0.1')
+          c.once('data', (d) => (r(Number(d)), c.destroy()))
+          c.once('error', () => r(0))
+        })
+      const times = { ...STEADY, spareAfterMs: 100, spareCheckMs: 400, spareAgainMs: 200, quietMs: 600, answerMs: 300, grudgeMs: 100 }
+      const first = await tunnel()
+      const t = new SteadyTunnel(first, { name: 'test', open: tunnel, answers: async (port, ms) => (alive.has(port) ? (await pause(10), true) : (await pause(ms), false)), carrier: async () => carrier, inUse: () => true, log: () => undefined }, times)
+      const { port } = await t.start()
+      await pause(1500)
+      same('it stays on the tunnel that works, with one spare', [await through(port), openings, t.moves], [first.port, 2, 0])
+      const held = connect(port, '127.0.0.1')
+      held.on('error', () => undefined).resume()
+      const cut = new Promise<boolean>((r) => held.once('close', () => r(true)))
+      alive.delete(first.port)
+      const t0 = Date.now()
+      while (!t.moves && Date.now() - t0 < 5000) await pause(20)
+      const second = await through(port)
+      same('silent: the spare takes over, and open connections are told', [second !== first.port && alive.has(second), await Promise.race([cut, pause(500)]), stopped.includes(first.port), Date.now() - t0 < 2500], [true, true, true, true])
+      await pause(1500)
+      carrier = false
+      const before = openings
+      alive.clear()
+      await pause(2000)
+      same('what carries it is down: no new tunnels are opened for that', [openings - before, t.moves], [0, 1])
+      carrier = true
+      const t1 = Date.now()
+      while (t.moves < 2 && Date.now() - t1 < 5000) await pause(20)
+      same('both silent: another is opened in its place', [t.moves, alive.has(await through(port))], [2, true])
+      await t.close()
+      same('closed: nothing is left running', [await through(port), alive.size], [0, 0])
+    }
+
+    {
+      // Two parts of Bridge can end the same program at once (disconnecting while a connect gives up on it).
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => 0, 1000)'], { stdio: 'ignore' })
+      await new Promise((r) => child.once('spawn', r))
+      const both = Promise.all([killProcess(child), killProcess(child)]).then(() => 'ended')
+      same('a program ended from two places at once: neither waits for ever', await Promise.race([both, new Promise((r) => setTimeout(() => r('waiting'), 5000))]), 'ended')
+    }
 
     console.log('\nProxy left on after a shutdown (on a scratch registry key, not the real proxy setting):')
     const longest = proxyCleanupCommand(65535)

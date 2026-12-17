@@ -298,10 +298,11 @@ async function quickGet(port: number, host: string, path: string, deadlineMs = Q
   let firstAt = 0
   let mark: { at: number; bytes: number } | undefined
   let lastAt = 0
+  let askedAt = 0
   await quickSocket(
     port,
     host,
-    (s) => s.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\nUser-Agent: Bridge\r\nAccept: */*\r\nConnection: close\r\n\r\n`),
+    (s) => (askedAt = performance.now()) && s.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\nUser-Agent: Bridge\r\nAccept: */*\r\nConnection: close\r\n\r\n`),
     (d) => {
       let body = d.length
       if (head) {
@@ -326,7 +327,9 @@ async function quickGet(port: number, host: string, path: string, deadlineMs = Q
   // was nearly over: a last few kilobytes that arrive together once the warm-up ends gave public
   // configs speeds like 1433 Mbps.
   const enoughAfter = mark && lastAt - mark.at >= QUICK_MIN_MEASURE_MS && bytes - mark.bytes >= bytes / 4
-  const from = mark && enoughAfter ? mark : { at: firstAt, bytes: 0 }
+  // And a tunnel that keeps everything back and then hands it over at once (VeePN > Firefox VPN read 2575
+  // Mbps) is timed from the request.
+  const from = mark && enoughAfter ? mark : { at: lastAt - firstAt >= QUICK_MIN_MEASURE_MS ? firstAt : askedAt, bytes: 0 }
   return ((bytes - from.bytes) * 8) / (lastAt - from.at) / 1000
 }
 
@@ -439,17 +442,21 @@ export function tlsScreen(host: string, port: number, servername: string, deadli
   })
 }
 
+/** What a tunnel is asked for: a page of a few bytes from Google, or from Cloudflare. */
+const SMALL_PAGES = { google: { host: 'www.google.com', path: '/generate_204' }, cloudflare: { host: 'www.cloudflare.com', path: '/cdn-cgi/trace' } }
+
 /** One small HTTPS request through the local SOCKS port: how long it took in ms, or undefined when nothing answered. */
-export async function quickPing(port: number, deadlineMs = 6000): Promise<number | undefined> {
+export async function quickPing(port: number, deadlineMs = 6000, from: keyof typeof SMALL_PAGES = 'google'): Promise<number | undefined> {
+  const { host, path } = SMALL_PAGES[from]
   const t0 = performance.now()
   let ok = false
   await withDeadline(
     quickSocket(
       port,
-      'www.google.com',
-      (s) => s.write('GET /generate_204 HTTP/1.1\r\nHost: www.google.com\r\nUser-Agent: Bridge\r\nConnection: close\r\n\r\n'),
+      host,
+      (s) => s.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\nUser-Agent: Bridge\r\nConnection: close\r\n\r\n`),
       (d) => {
-        if (/^HTTP\/1\.[01] 204/.test(d.toString('latin1', 0, 12))) ok = true
+        if (/^HTTP\/1\.[01] 20[04]/.test(d.toString('latin1', 0, 12))) ok = true
       },
       deadlineMs
     ),
@@ -457,6 +464,40 @@ export async function quickPing(port: number, deadlineMs = 6000): Promise<number
   ).catch(() => undefined)
   return ok ? Math.round(performance.now() - t0) : undefined
 }
+
+/** Whether either small page comes through within `ms`. A lost first packet would take all of that, so it is asked again beside it every few seconds. */
+export async function answers(port: number, ms: number, halt: () => boolean = () => false): Promise<boolean> {
+  const until = Date.now() + ms
+  let ok = false
+  let open = 0
+  for (let next = 0; Date.now() < until && !ok && !halt(); await new Promise((r) => setTimeout(r, 50))) {
+    if (Date.now() < next || (open && until - Date.now() < 1500)) continue
+    next = Date.now() + ANSWERS_AGAIN_MS
+    for (const from of ['google', 'cloudflare'] as const) {
+      open++
+      void quickPing(port, until - Date.now(), from).then((t) => {
+        open--
+        ok ||= t !== undefined
+        // A port that refuses at once isn't asked in a tight circle.
+        if (t === undefined && !open) next = Math.min(next, Date.now() + 500)
+      })
+    }
+  }
+  return ok
+}
+const ANSWERS_AGAIN_MS = 3000
+
+/**
+ * Whether a tunnel that just opened really carries traffic, and still does after some has gone through:
+ * filtering often lets the handshake and a first request pass and then holds everything after them.
+ */
+export async function provesItself(port: number, ms: number, halt: () => boolean = () => false): Promise<boolean> {
+  const load = quickGet(port, QUICK_SOURCES[0].host, `/__down?bytes=${PROOF_BYTES}`, 2500).catch(() => undefined)
+  if (!(await answers(port, ms, halt)) || halt()) return false
+  await withDeadline(load, 3000).catch(() => undefined)
+  return !halt() && answers(port, 6000, halt)
+}
+const PROOF_BYTES = 200_000
 
 /** Download only, for trying many servers, in Mbps. A server that goes quiet just gives no reading. */
 export async function quickDown(port: number, bytes: number, deadlineMs: number): Promise<number | undefined> {

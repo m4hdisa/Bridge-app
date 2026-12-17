@@ -20,11 +20,12 @@ import { clearSystemProxy, flushDns, freePort, hasInternetIpv6, internetIpv6, ne
 import { handoffCandidates } from './handoff'
 import { findPathMtu, MTU_TARGETS } from './mtu'
 import { FIREFOX_SIGN_IN, FirefoxVpn, isFirefox } from './firefox'
-import { adapterDialer, directPing, measure, quickDown, quickExit, quickPing, quickSpeed, quickUp, runPath, socksDialer, tcpPing, tlsScreen } from './speedtest'
+import { adapterDialer, answers, directPing, measure, provesItself, quickDown, quickExit, quickPing, quickSpeed, quickUp, runPath, socksDialer, tcpPing, tlsScreen } from './speedtest'
 import { isPrivateAddress, middleOf, pickSample, PUBLIC_KEEP, PUBLIC_LOST_MAX, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MAX, PUBLIC_MEASURE_MS, PUBLIC_UP_BYTES, PUBLIC_UP_MS, PUBLIC_SAMPLE_BYTES, PUBLIC_SAMPLE_MAX, PUBLIC_SAMPLE_MS, PUBLIC_SAMPLE_WORKERS, PUBLIC_WATCH_MS, PUBLIC_WATCH_WORKERS, rankPublic, spreadOut } from './publicconfigs'
 import { getWarpAccount, isWarpKey, putWarpLicense, WarpApiError, warpCredentials, type WarpAccountInfo, type WarpCredentials } from './warpplus'
 import { checkSites, jitterOf, refusesUdp, runWayTest, watchTunnel } from './waytest'
 import { FreeWays, isWay, type OpenOptions, type Opened } from './ways'
+import { SteadyTunnel } from './steady'
 import { relayOrder, WAY_NAMES, wayScore, type Hop, type WayKind, type WayTest, type WayTry } from '../shared/ways'
 import { HEALTH_INTERVAL_MS, usesTun, WARP_FIREFOX, WARP_FULL_SPEED_REGIONS, warpFullSpeedRegion } from '../shared/types'
 import type { PublicMeasured } from '../shared/publicscore'
@@ -105,11 +106,18 @@ function adapterIpv4(alias?: string): string | undefined {
  * child programs with their parent, and a Psiphon left running by a stopped Aether keeps its
  * data file locked, so the next Psiphon can't start.
  */
-async function killProcess(child?: ChildProcess): Promise<void> {
+export async function killProcess(child?: ChildProcess): Promise<void> {
   if (!child || child.exitCode !== null || child.signalCode !== null) return
   child.removeAllListeners('exit')
   await new Promise<void>((resolve) => {
-    child.once('exit', () => resolve())
+    // Looked at, not listened for: another part of Bridge ending the same program takes this one's listener
+    // off, and then disconnecting (or the connect that was cancelled) would wait for ever.
+    const until = Date.now() + KILL_WAIT_MS
+    const look = setInterval(() => {
+      if (child.exitCode === null && child.signalCode === null && Date.now() < until) return
+      clearInterval(look)
+      resolve()
+    }, 20)
     if (process.platform === 'win32' && child.pid) {
       // /T: the whole tree under this process (only Bridge's own, by its PID).
       execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, (e) => e && child.kill())
@@ -124,6 +132,9 @@ async function endTrees(children: Iterable<ChildProcess>): Promise<void> {
   if (process.platform === 'win32') await new Promise<void>((done) => execFile('taskkill', [...live.flatMap((c) => ['/PID', String(c.pid)]), '/T', '/F'], { windowsHide: true }, () => done()))
   for (const c of live) c.kill()
 }
+
+/** No program takes this long to end; should one, disconnecting goes on without it. */
+const KILL_WAIT_MS = 8_000
 
 interface ClashConnection {
   id: string
@@ -219,7 +230,13 @@ const WARP_HANDOFF_MS = 180_000
 /** As long, when Germany at full speed only stands in for WARP alone: the other free ways are quicker than waiting longer. */
 const WARP_HANDOFF_STANDIN_MS = 30_000
 /** Once HTTP/2 works, how long Auto still waits for HTTP/3 (about twice as fast). */
-const WARP_PREFER_H3_MS = 8_000
+const WARP_PREFER_H3_MS = 5_000
+/** How long a tunnel that just opened gets for its first answers (see Core.proven). */
+const WARP_PROOF_MS = 10_000
+/** How long a gateway that held a tunnel's traffic is left alone. */
+const WARP_CHOKED_MS = 10 * 60_000
+/** How long the ways known to work here go before the others start beside them. */
+const WARP_HEAD_START_MS = 6_000
 /** How long signing up for WireGuard's account may take (about two seconds where the service isn't blocked). */
 const WARP_WG_REGISTER_MS = 30_000
 /** "Find configs" looks for further gateways on the methods that work, within these limits. */
@@ -303,6 +320,8 @@ interface WarpWinner {
   indirect?: boolean
   /** Aether logged that its traffic was dropped (see WARP_STALLED). */
   stalled?: boolean
+  /** Real traffic went through it before it was chosen (see Core.proven). */
+  proven?: boolean
 }
 /**
  * Iranian sites for the Direct internet check (see probeDirect). The ping is how long opening
@@ -653,7 +672,9 @@ export class Core extends EventEmitter {
 
   /** Starts aether.exe, logging its output under `tag`; `onLine` sees each message. */
   private spawnAether(args: string[], tag: string, onLine?: (text: string) => void, quiet = false): ChildProcess {
-    const child = spawn(this.paths.aether!, args, { windowsHide: true, cwd: this.warpDir })
+    // Its own 15 s between two signs of life and 20 s for the answer leave a cut tunnel up for over half a minute.
+    const env = { ...process.env, AETHER_MASQUE_H2_KEEPALIVE_SECS: '8', AETHER_MASQUE_H2_KEEPALIVE_TIMEOUT_SECS: '10' }
+    const child = spawn(this.paths.aether!, args, { windowsHide: true, cwd: this.warpDir, env })
     child.stdin?.end()
     this.warpChildren.add(child)
     child.once('exit', () => this.warpChildren.delete(child))
@@ -699,6 +720,29 @@ export class Core extends EventEmitter {
       }
     }
     return this.launchWarp(method, port, { ...opts, style, timeoutMs: Math.max(WARP_OWN_GATEWAY_MS, until - Date.now()) })
+  }
+
+  /** Gateways that let a tunnel open and then held its traffic, by "method peer", and when. */
+  private choked = new Map<string, number>()
+  private isChoked(w: { method: WarpMethod; peer?: string }): boolean {
+    return Date.now() - (this.choked.get(`${w.method} ${w.peer}`) ?? 0) < WARP_CHOKED_MS
+  }
+
+  /** The tunnel, once it has really carried something both ways and still does; closed and thrown out when it doesn't. */
+  private async proven(w: WarpWinner, halt: () => boolean): Promise<WarpWinner> {
+    if (await provesItself(w.port, WARP_PROOF_MS, halt)) {
+      w.proven = true
+      return w
+    }
+    this.warpChildren.delete(w.child)
+    void killProcess(w.child)
+    if (halt()) throw new Cancelled()
+    if (!w.firefox) {
+      this.choked.set(`${w.method} ${w.peer}`, Date.now())
+      this.methodCuts.set(w.method, [...(this.methodCuts.get(w.method) ?? []).slice(-4), Date.now()])
+    }
+    this.log(`Free WARP: ${warpLabel(w.method)}${w.peer ? ` via ${w.peer}` : ''} connected, but nothing got through it`, 'warn')
+    throw new Error(`${warpLabel(w.method)}: connected, but nothing got through`)
   }
 
   /** The WireGuard tunnel that is up: a second one on the same account would take its traffic. */
@@ -799,7 +843,7 @@ export class Core extends EventEmitter {
       // A test's tunnel: Stop ends it at once, even while Bridge is connected.
       if (opts.fresh) {
         this.testChildren.add(child)
-        child.once('exit', () => this.testChildren.delete(child))
+        child.once('close', () => this.testChildren.delete(child))
       }
       // It fails once the program has really ended, so the next one can have its port.
       let late = false
@@ -807,7 +851,9 @@ export class Core extends EventEmitter {
         late = true
         child.kill()
       }, timeoutMs)
-      child.once('exit', (code) => {
+      // 'close' as well: killProcess takes the 'exit' listeners off, and then whoever waits for this tunnel (a
+      // connect that was cancelled) would wait for ever; the window then said "reply was never sent".
+      for (const event of ['exit', 'close'] as const) child.once(event, (code) => {
         clearTimeout(timer)
         if (!won) reject(new Error(`${warpLabel(method)}: ${late ? `no working gateway within ${timeoutMs / 1000} s` : `stopped (exit code ${code})`}`))
       })
@@ -819,7 +865,7 @@ export class Core extends EventEmitter {
     const child = this.spawnAether(args, 'warp')
     return new Promise((resolve) => {
       const timer = setTimeout(() => child.kill(), timeoutMs)
-      child.once('exit', () => {
+      child.once('close', () => {
         clearTimeout(timer)
         resolve()
       })
@@ -942,7 +988,7 @@ export class Core extends EventEmitter {
     if (!this.hasWireguard) await this.runAether(warpRegisterArgs(account.config, ['--fragment'], undefined, 'wg'), WARP_WG_REGISTER_MS)
     check()
     if (!this.hasWireguard) return undefined
-    return this.launchWarp('wireguard', await freePort(), { ...opts, account, halt, timeoutMs: WARP_WG_REGISTER_MS }).catch((e) => {
+    return this.launchWarp('wireguard', await freePort(), { ...opts, account, halt, timeoutMs: WARP_WG_REGISTER_MS }).then((w) => this.proven(w, halt)).catch((e) => {
       check()
       this.log(`Free WARP: ${e instanceof Error ? e.message : e}`)
       return undefined
@@ -1061,7 +1107,7 @@ export class Core extends EventEmitter {
         throw new Error(`${server.name} did not answer`)
       }
       case 'warp': {
-        if (!o.through) return warp()
+        if (!o.through) return this.testingWays ? warp() : this.steadyTunnel('WARP', o.cancelled, (halt, spare) => this.openWarpApart(halt, false, spare))
         if (!this.paths.aether || !existsSync(this.paths.aether)) throw new Error('WARP core (aether.exe) not found; reinstall Bridge')
         mkdirSync(this.warpDir, { recursive: true })
         if (!existsSync(join(this.warpDir, WARP_IDENTITY_FILE))) {
@@ -1070,17 +1116,21 @@ export class Core extends EventEmitter {
           if (!existsSync(join(this.warpDir, WARP_IDENTITY_FILE))) throw new Error('could not create a WARP account through the outer tunnel')
         }
         // Inside another tunnel nobody on this line reads its server name, and only TCP is sure to pass: HTTP/2.
-        let last: unknown
-        for (let i = 0; i < 3; i++) {
-          if (o.cancelled()) throw new Cancelled()
-          try {
-            const w = await this.launchWarp('h2', await freePort(), { peer: takeGateway(this.gatewaysUsed), timeoutMs: WARP_INSIDE_MS, fresh: this.testingWays, account: this.ownWarpAccount, firefox: { use: 'all', port: o.through }, halt: o.cancelled })
-            return tracked(w.child, w.port)
-          } catch (e) {
-            last = e
+        const through = o.through
+        const inside = async (halt: () => boolean): Promise<Opened> => {
+          let last: unknown
+          for (let i = 0; i < 3; i++) {
+            if (halt()) throw new Cancelled()
+            try {
+              const w = await this.launchWarp('h2', await freePort(), { peer: takeGateway(this.gatewaysUsed), timeoutMs: WARP_INSIDE_MS, fresh: true, account: this.ownWarpAccount, firefox: { use: 'all', port: through }, halt }).then((up) => this.proven(up, halt))
+              return { ...tracked(w.child, w.port), stalled: () => !!w.stalled }
+            } catch (e) {
+              last = e
+            }
           }
+          throw last
         }
-        throw last
+        return this.testingWays ? inside(o.cancelled) : this.steadyTunnel(`WARP through ${WAY_NAMES[o.inside as Exclude<WayKind, 'server'>] ?? 'your server'}`, o.cancelled, inside, through)
       }
       case 'psiphon': {
         const bin = this.paths.psiphon
@@ -1142,10 +1192,7 @@ export class Core extends EventEmitter {
       const inside = outer && this.hopName(outer.hop)
       this.log(`Connecting to ${name}${hop.location ? ` (${hop.location})` : ''}${inside ? ` through ${inside}` : ''}`)
       this.progress(inside ? `Connecting ${name} through ${inside}` : `Connecting to ${name}`, hops)
-      const opened = await this.openHop(hop, { through: outer?.opened.port, inside: outer?.hop.kind, cancelled, progress: (text) => this.progress(text) }, async () => {
-        const won = await this.viaWarpAlone({ ...server, warp: { method: 'auto' } }, gen)
-        return { port: won.outbound.server_port as number, stop: async () => undefined }
-      })
+      const opened = await this.openHop(hop, { through: outer?.opened.port, inside: outer?.hop.kind, cancelled, progress: (text) => this.progress(text) }, () => this.openWarpApart(cancelled))
       this.checkCancelled(gen)
       this.log(`${name} connected (local SOCKS ${opened.port})`)
       watch(name, opened)
@@ -1165,7 +1212,7 @@ export class Core extends EventEmitter {
     const called = (r: RelayKind) => (r === 'none' ? 'your own internet' : this.hopName({ kind: r }))
     const dead = this.deadRelay && this.deadRelay.kind === hop.kind && Date.now() - this.deadRelay.at < RELAY_DEAD_MS ? this.deadRelay.relay : undefined
     const last = this.lastRelay(hop.kind)
-    const order = relayOrder(hop.kind, last, dead).filter((r) => !skip.includes(r))
+    const order = relayOrder(hop.kind, last, dead, this.relaysSeen(hop.kind)).filter((r) => !skip.includes(r))
     const failed: RelayKind[] = []
     const errors: string[] = []
     let won: { relay: RelayKind; outer?: Opened; opened: Opened } | undefined
@@ -1260,6 +1307,13 @@ export class Core extends EventEmitter {
     const last = this.readRelays()[kind]
     return last && Date.now() - last.at < (last.relay === 'tor' ? RELAY_REMEMBER_TOR_MS : RELAY_REMEMBER_MS) ? last.relay : undefined
   }
+  /** Which relays carried this network in the last full test on record, when that isn't long ago. */
+  private relaysSeen(kind: WayKind): Partial<Record<WayKind, boolean>> {
+    const test = this.waysTested
+    if (!test?.finishedAt || Date.now() - test.finishedAt > RELAY_REMEMBER_MS) return {}
+    const tried = test.tries.filter((x) => x.hops.length === 2 && x.hops[1].kind === kind && ['ok', 'fail', 'cut'].includes(x.state))
+    return Object.fromEntries(tried.map((x) => [x.hops[0].kind, x.state === 'ok']))
+  }
   private rememberRelay(kind: WayKind, relay: RelayKind): void {
     const all = this.readRelays()
     // Counted from when it was found, not from its last use: the faster ones get another chance in time.
@@ -1337,7 +1391,8 @@ export class Core extends EventEmitter {
       test.running = false
       test.step = undefined
       test.finishedAt = Date.now()
-      if (!this.wayTestStop) this.learnRelays(tries)
+      // Also what a stopped test had found by then.
+      this.learnRelays(tries)
       await endTrees(this.warpChildren)
       await this.firefox.disconnect()
       this.scanningWarp = false
@@ -1374,38 +1429,58 @@ export class Core extends EventEmitter {
   private apartWay?: WarpWay
 
   /**
-   * Plain WARP for the full test or as a relay: the ways Fastest tries, side by side, and with them the
-   * gateways known to work on this network, which connecting starts with. The first that opens.
+   * Plain WARP for the full test or as a relay, opened the way connecting opens it: what is known to work on
+   * this network goes first and by itself, and only then the ways Fastest tries, side by side. The first that
+   * carries real traffic; one that only says it is connected is no use to what runs inside it. A `spare`
+   * goes one by one, on a gateway of its own: a burst of tunnels beside the one in use gets both cut.
    */
-  private async openWarpApart(stopped: () => boolean, patient = false): Promise<Opened> {
+  private async openWarpApart(stopped: () => boolean, patient = false, spare = false): Promise<Opened> {
     if (!this.paths.aether || !existsSync(this.paths.aether)) throw new Error('WARP core (aether.exe) not found; reinstall Bridge')
     await this.ensureWarpAccount(stopped)
     const net = await currentNetwork(this.paths.hello)
     const state = this.readWarpState()
-    const methods = this.readyMethods(['h3', 'wireguard', 'h2-hidden', 'h2'])
+    const methods = this.readyMethods(['h2-hidden', 'h2', 'h3', 'wireguard'])
     // Two hops are for an exit outside Iran, not for the fastest way.
-    const known = [this.apartWay, fastWay(state, net), knownWay(state, net, methods)].filter((w, i, all) => !!w && methods.includes(w.method) && all.findIndex((x) => x?.peer === w.peer && x?.method === w.method) === i) as WarpWay[]
+    const known = [this.apartWay, fastWay(state, net), knownWay(state, net, methods)].filter((w, i, all) => !!w && methods.includes(w.method) && !this.isChoked(w) && all.findIndex((x) => x?.peer === w.peer && x?.method === w.method) === i) as WarpWay[]
     let won: WarpWinner | undefined
     const started: ChildProcess[] = []
     const halt = () => !!won || stopped()
     const opts: WarpLaunch = { fresh: true, timeoutMs: patient ? WARP_ATTEMPT_MS : WARP_APART_MS, halt, onChild: (c) => started.push(c) }
-    const again = async (w: WarpWay) => this.launchWarp(w.method, await freePort(), { ...opts, peer: w.peer, sni: w.name, style: w.style, timeoutMs: WARP_WAY_MS })
-    const race = async (method: WarpMethod): Promise<WarpWinner> => {
-      // One account, one WireGuard tunnel: its known gateway first, then the others.
-      if (method === 'wireguard') {
-        for (const w of known.filter((k) => k.method === 'wireguard')) {
-          const up = await again(w).catch(() => undefined)
-          if (up) return up
-          if (halt()) throw new Cancelled()
-        }
-      }
-      return this.launchWarpApart(method, await freePort(), opts)
+    const attempts: Promise<WarpWinner>[] = []
+    const add = (launch: Promise<WarpWinner>): Promise<WarpWinner> => {
+      const one = launch.then((w) => this.proven(w, halt))
+      one.catch(() => undefined)
+      attempts.push(one)
+      return one
     }
     const watch = setInterval(() => {
       if (stopped() && !won) for (const c of started) c.kill()
     }, 300)
     try {
-      won = await Promise.any([...known.filter((w) => w.method !== 'wireguard').map(again), ...methods.map(race)])
+      if (spare) {
+        const all: (() => Promise<WarpWinner>)[] = [
+          ...methods.filter((m) => m !== 'wireguard').map((m) => async () => this.launchWarpApart(m, await freePort(), opts)),
+          ...known.map((w) => async () => this.launchWarp(w.method, await freePort(), { ...opts, peer: w.peer, sni: w.name, style: w.style, timeoutMs: WARP_WAY_MS }))
+        ]
+        // The kind that works here first.
+        const first = this.apartWay?.method
+        const at = methods.findIndex((m) => m === first)
+        if (at > 0 && first !== 'wireguard') all.unshift(...all.splice(at, 1))
+        for (const launch of all) {
+          if (halt()) break
+          won = await add(launch()).catch(() => undefined)
+        }
+        if (!won) throw new Error('no second tunnel opened')
+      }
+      for (const w of won ? [] : known.slice(0, 2)) {
+        const one = add(this.launchWarp(w.method, await freePort(), { ...opts, peer: w.peer, sni: w.name, style: w.style, timeoutMs: WARP_WAY_MS }))
+        let ended = false
+        one.then((up) => (won ??= up), () => undefined).finally(() => (ended = true))
+        await pauseUntil(WARP_HEAD_START_MS, () => ended || halt())
+        if (halt()) break
+      }
+      if (!halt()) for (const method of methods) add(this.launchWarpApart(method, await freePort(), opts))
+      won ??= await Promise.any(attempts)
     } catch (e) {
       const check = () => {
         if (stopped()) throw new Cancelled()
@@ -1418,16 +1493,48 @@ export class Core extends EventEmitter {
     }
     const up = won as WarpWinner
     const { child, port, method, peer, name, style } = up
-    this.apartWay = peer ? ({ method, peer, name, style, at: Date.now() } as WarpWay) : undefined
+    if (peer && !spare) this.apartWay = { method, peer, name, style, at: Date.now() } as WarpWay
     return {
       port,
       via: warpLabel(method),
       child,
+      stalled: () => !!up.stalled,
       stop: async () => {
         // The firewall cut it: not the one to open again.
-        if (up.stalled) this.apartWay = undefined
+        if (up.stalled && this.apartWay?.peer === peer) this.apartWay = undefined
         this.warpChildren.delete(child)
         await killProcess(child)
+      }
+    }
+  }
+
+  /** The tunnels that have another standing by (see steady.ts): WARP wherever it carries another tunnel or runs inside one. */
+  private steady = new Set<SteadyTunnel>()
+
+  /** `open`'s tunnel on a port of its own that another tunnel of the same kind can take over, for as long as Bridge is connected. */
+  private async steadyTunnel(name: string, cancelled: () => boolean, open: (halt: () => boolean, spare: boolean) => Promise<Opened>, through?: number): Promise<Opened> {
+    const first = await open(cancelled, false)
+    const keep = (t: Opened): Opened => {
+      // Opened as a test's tunnel is, but it is in use: stopping a test must leave it alone.
+      if (t.child) this.testChildren.delete(t.child)
+      return t
+    }
+    const tunnel = new SteadyTunnel(keep(first), {
+      name,
+      open: (halt, spare) => open(halt, spare).then(keep),
+      answers: (port, ms) => answers(port, ms),
+      carrier: async () => (through ? answers(through, 5000) : this.status.health?.internet?.ok !== false),
+      inUse: () => this.status.state === 'running',
+      log: (text, level) => this.log(text, level)
+    })
+    const { port, via, stop } = await tunnel.start()
+    this.steady.add(tunnel)
+    return {
+      port,
+      via,
+      stop: async () => {
+        this.steady.delete(tunnel)
+        await stop()
       }
     }
   }
@@ -1566,7 +1673,7 @@ export class Core extends EventEmitter {
     const own = async (): Promise<ServerProfile | undefined> => {
       try {
         const tunnel = await this.viaWarpAlone(server, gen)
-        if (await this.carries(this.wonWarp?.port, 'WARP')) return tunnel
+        if (this.wonWarp?.proven || (await this.carries(this.wonWarp?.port, 'WARP'))) return tunnel
         this.log('Free WARP: WARP connected, but nothing got through it', 'warn')
         await this.dropWonWarp()
       } catch (e) {
@@ -1580,7 +1687,7 @@ export class Core extends EventEmitter {
       this.handoffMs = WARP_HANDOFF_STANDIN_MS
       try {
         const tunnel = await this.viaWarpFullSpeed(server, gen, region, false)
-        if (await this.carries(this.wonWarp?.port, `the exit in ${region}`)) return tunnel
+        if (this.wonWarp?.proven || (await this.carries(this.wonWarp?.port, `the exit in ${region}`))) return tunnel
         this.log(`Free WARP: the exit in ${region} connected, but nothing got through it`, 'warn')
         await this.dropWonWarp()
       } catch (e) {
@@ -1612,26 +1719,8 @@ export class Core extends EventEmitter {
    */
   private async carries(port: number | undefined, what: string): Promise<boolean> {
     if (!port) return false
-    const until = Date.now() + WARP_CARRY_MS
-    let tries = 0
-    while (Date.now() < until) {
-      tries++
-      const left = until - Date.now()
-      const ok = await new Promise<boolean>((resolve) => {
-        let pending = 2
-        const timer = setTimeout(() => resolve(false), left)
-        const done = (yes: boolean) => {
-          if (!yes && --pending > 0) return
-          clearTimeout(timer)
-          resolve(yes)
-        }
-        quickPing(port, Math.min(8000, left)).then((ms) => done(ms !== undefined), () => done(false))
-        quickExit(port).then((c) => done(!!c), () => done(false))
-      })
-      if (ok) return true
-      if (until - Date.now() > 1000) await new Promise((r) => setTimeout(r, 1000))
-    }
-    this.log(`Free WARP: neither www.google.com nor www.cloudflare.com answered through ${what} in ${WARP_CARRY_MS / 1000} s (${tries} tries)`, 'warn')
+    if (await answers(port, WARP_CARRY_MS)) return true
+    this.log(`Free WARP: neither www.google.com nor www.cloudflare.com answered through ${what} in ${WARP_CARRY_MS / 1000} s`, 'warn')
     return false
   }
 
@@ -1722,7 +1811,7 @@ export class Core extends EventEmitter {
     for (const use of uses) {
       for (const peer of use === 'start' ? WARP_FIREFOX_PEERS : [takeGateway(this.gatewaysUsed), takeGateway(this.gatewaysUsed)]) {
         try {
-          return await this.launchWarp(use === 'start' ? 'h3' : 'h2', port, { ...opts, peer, timeoutMs: WARP_FIREFOX_TUNNEL_MS, firefox: { use, port: proxy } })
+          return await this.launchWarp(use === 'start' ? 'h3' : 'h2', port, { ...opts, peer, timeoutMs: WARP_FIREFOX_TUNNEL_MS, firefox: { use, port: proxy } }).then((w) => this.proven(w, halted))
         } catch (e) {
           if (halted()) throw e
           last = e
@@ -1745,7 +1834,7 @@ export class Core extends EventEmitter {
     let done = false
     const opts = { account, halt: () => done || halt() }
     const proxy = (await this.warpFirefox)!
-    const starts = WARP_FIREFOX_PEERS.map(async (peer) => this.launchWarp('h3', await freePort(), { ...opts, peer, timeoutMs: WARP_FIREFOX_TUNNEL_MS, firefox: { use: 'start', port: proxy } }))
+    const starts = WARP_FIREFOX_PEERS.map(async (peer) => this.launchWarp('h3', await freePort(), { ...opts, peer, timeoutMs: WARP_FIREFOX_TUNNEL_MS, firefox: { use: 'start', port: proxy } }).then((w) => this.proven(w, opts.halt)))
     const inside = freePort().then((port) => this.launchWarpFirefox(port, ['all'], opts))
     inside.catch(() => undefined)
     try {
@@ -1803,11 +1892,13 @@ export class Core extends EventEmitter {
     this.checkCancelled(gen)
     const halt = () => this.status.state !== 'starting' || gen !== this.startGen
     const fast = own ? fastWay(this.readWarpState(), net) : undefined
-    if (fast && !winner) {
+    if (fast && !winner && !this.isChoked(fast)) {
       this.log(`Free WARP: connecting the fastest way the speed finder found, ${warpLabel(fast.method)}${showsServerName(fast.method) ? ` with ${fast.name}` : ''} via ${fast.peer}`)
       this.progress('Connecting the fastest way the speed finder found')
-      winner = await this.launchWarp(fast.method, await freePort(), { peer: fast.peer, timeoutMs: WARP_PEER_MS, account, sni: fast.name }).catch((e) => {
+      winner = await this.launchWarp(fast.method, await freePort(), { peer: fast.peer, timeoutMs: WARP_PEER_MS, account, sni: fast.name }).then((w) => this.proven(w, halt)).catch((e) => {
         this.checkCancelled(gen)
+        // Its gateway answers but its traffic is held back now: that passes, so it is only left out for a while.
+        if (this.isChoked(fast)) return undefined
         // A gateway that stopped answering would only slow every connect down: race from now on.
         const state = this.readWarpState()
         this.writeWarpState({ ...state, fast: undefined })
@@ -1822,7 +1913,7 @@ export class Core extends EventEmitter {
     if (known && !(fast && fast.peer === known.peer)) {
       this.log(`Free WARP: connecting the way that last worked on this network, ${warpLabel(known.method)}${showsServerName(known.method) ? ` with ${known.name}` : ''} via ${known.peer}`)
       this.progress('Connecting the way that worked last time on this network')
-      winner = await this.launchWarp(known.method, await freePort(), { peer: known.peer, timeoutMs: WARP_WAY_MS, account, sni: known.name, style: known.style, halt }).catch((e) => {
+      winner = await this.launchWarp(known.method, await freePort(), { peer: known.peer, timeoutMs: WARP_WAY_MS, account, sni: known.name, style: known.style, halt }).then((w) => this.proven(w, halt)).catch((e) => {
         this.checkCancelled(gen)
         this.writeWarpState(forgetWay(this.readWarpState(), net))
         this.log(`Free WARP: that way didn't answer this time (${e instanceof Error ? e.message : e}); racing every way`, 'warn')
@@ -1940,7 +2031,7 @@ export class Core extends EventEmitter {
     try {
       this.log(`Free WARP: moving to ${where} without disconnecting`)
       const opts = { sni: name, account: old.account, timeoutMs: SPARE_CONNECT_MS, halt }
-      const w = old.firefox ? await this.launchWarpFirefox(slots.ports[to], old.firefox === 'start' ? ['start', 'all'] : ['all'], opts) : await this.launchWarpApart(old.method, slots.ports[to], opts)
+      const w = old.firefox ? await this.launchWarpFirefox(slots.ports[to], old.firefox === 'start' ? ['start', 'all'] : ['all'], opts) : await this.launchWarpApart(old.method, slots.ports[to], opts).then((x) => this.proven(x, halt))
       if (halt()) {
         this.warpChildren.delete(w.child)
         await killProcess(w.child)
@@ -1998,6 +2089,7 @@ export class Core extends EventEmitter {
 
   /** True while the tunnel in use has failed and another is being started for it: connecting all over would only take longer. */
   get warpRescuing(): boolean {
+    if ([...this.steady].some((t) => t.rescuing)) return true
     return this.failingSince !== undefined && this.warpSlots?.spare !== undefined && !this.spareWarp && Date.now() - this.failingSince < WARP_RESCUE_MS
   }
   /** Since when the tunnel in use has missed every health check. */
@@ -2085,7 +2177,7 @@ export class Core extends EventEmitter {
         const name = method === 'h2-hidden' || state.sniChosen || !won.sni ? won.name : nextMasqueSni(won.sni, state)
         const opts: WarpLaunch = { sni: name, account: won.account, timeoutMs: urgent ? SPARE_RESCUE_MS : SPARE_CONNECT_MS, halt: stopped, onChild: (c) => (started.push(c), stopped() && c.kill()) }
         losers.push(() => started.filter((c) => c.exitCode === null && c.signalCode === null))
-        const w = await (use ? this.launchWarpFirefox(slots.ports[slot], [use], opts) : this.launchWarpApart(method, slots.ports[slot], opts)).catch((e) => {
+        const w = await (use ? this.launchWarpFirefox(slots.ports[slot], [use], opts) : this.launchWarpApart(method, slots.ports[slot], opts).then((x) => this.proven(x, stopped))).catch((e) => {
           if (!stopped()) this.log(`Free WARP: no ${urgent ? 'other' : 'spare'} tunnel yet: ${e instanceof Error ? e.message : e}`)
           return undefined
         })
@@ -3099,7 +3191,7 @@ export class Core extends EventEmitter {
         // use TCP keep off those addresses.
         const opts = { account, halt: () => done || stopped() }
         const launch = a.method === 'h2' ? this.launchWarp(a.method, a.port, opts) : this.launchWarpApart(a.method, a.port, opts)
-        launch.then(
+        launch.then((w) => this.proven(w, opts.halt)).then(
           (w) => {
             settled++
             if (wanted.has(a.method)) return finish(w)
@@ -3599,6 +3691,7 @@ export class Core extends EventEmitter {
       this.log(server.ok ? `VPN server is responding again (${server.latency} ms)` : `VPN server is not responding: ${server.error}`, server.ok ? 'info' : 'warn')
     }
     this.setStatus({ ...this.status, health: { server, internet } })
+    if (server.ok) for (const t of this.steady) t.heard()
     if (!this.wonWarp) return
     if (server.ok) {
       this.failingSince = undefined
@@ -3777,6 +3870,9 @@ export class Core extends EventEmitter {
   }
 
   private async cleanup(): Promise<void> {
+    const steady = [...this.steady]
+    this.steady.clear()
+    await Promise.all(steady.map((t) => t.close()))
     this.warpFirefox = undefined
     this.foxPsiphon = undefined
     void this.firefox.disconnect()
@@ -3832,13 +3928,7 @@ export class Core extends EventEmitter {
     const child = this.child
     this.child = undefined
     this.api = undefined
-    if (child && child.exitCode === null) {
-      child.removeAllListeners('exit')
-      await new Promise<void>((resolve) => {
-        child.once('exit', () => resolve())
-        child.kill()
-      })
-    }
+    await killProcess(child)
     // Windows may have cached fake IPs (198.18.x.x) from the TUN DNS; drop them.
     if (usedTun) await flushDns()
   }

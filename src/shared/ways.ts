@@ -63,11 +63,12 @@ const RELAYS: (WayKind | 'none')[] = ['none', 'warp', 'opera', 'veepn', 'tor']
 
 /**
  * The order to try relays in. A way picked by itself goes by itself: the computer's own line always has the
- * first go, then the relay that worked last. Only one that just died, also the own line, waits for the end.
+ * first go, then the relay that worked last, then the ones the last full test saw working on this network.
+ * The ones it saw failing come after those it didn't try. One that just died, also the own line, waits for the end.
  */
-export function relayOrder(inner: WayKind, last?: WayKind | 'none', dead?: WayKind | 'none'): (WayKind | 'none')[] {
+export function relayOrder(inner: WayKind, last?: WayKind | 'none', dead?: WayKind | 'none', seen: Partial<Record<WayKind, boolean>> = {}): (WayKind | 'none')[] {
   const all = RELAYS.filter((r) => r !== inner)
-  const rank = (r: WayKind | 'none') => (r === dead ? 3 : r === 'none' ? 0 : r === last ? 1 : 2)
+  const rank = (r: WayKind | 'none') => (r === dead ? 5 : r === 'none' ? 0 : r === last ? 1 : seen[r] ? 2 : seen[r] === undefined ? 3 : 4)
   return all.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).map((x) => x.r)
 }
 

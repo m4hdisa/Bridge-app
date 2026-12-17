@@ -4,8 +4,11 @@
 //   npx tsx scripts/waystest.ts --interrupt   connects while the full test runs
 //   npx tsx scripts/waystest.ts --alone       pretend networks on which WARP fails while other ways are tested
 //   npx tsx scripts/waystest.ts --connect     connects Bridge's core through some of them, as the app does
+//   npx tsx scripts/waystest.ts --cut         the WARP tunnel in use goes silent: another has to take over
+//   npx tsx scripts/waystest.ts --cancel      disconnects in the middle of connecting
 //   npx tsx scripts/waystest.ts --only warp>opera,tor
 //   npx tsx scripts/waystest.ts --own links.txt --connect --only opera>server:1   also the servers of these links
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { connect as dial, createServer, type AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -14,7 +17,9 @@ import { extractLinks, parseLink } from '../src/main/parser'
 import { quickExit, quickPing } from '../src/main/speedtest'
 import { DEFAULT_SETTINGS } from '../src/main/store'
 import { newWayServer, type Opened } from '../src/main/ways'
+import { newWarpServer } from '../src/main/warp'
 import { runWayTest } from '../src/main/waytest'
+import type { ServerProfile } from '../src/shared/types'
 import { waysToTest, type Hop, type WayKind, type WayTest, type WayTry } from '../src/shared/ways'
 
 const root = join(__dirname, '..')
@@ -147,7 +152,62 @@ async function alone(): Promise<number> {
   return failed
 }
 
-void (process.argv.includes('--alone') ? alone() : process.argv.includes('--connect') ? connect() : process.argv.includes('--interrupt') ? interrupt() : all()).then(
+/** Freezes or wakes a program, the way a tunnel goes silent on a filtered line: it runs on and nothing comes back. */
+function freeze(pid: number, on: boolean): void {
+  const call = on ? 'NtSuspendProcess' : 'NtResumeProcess'
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', `$t = Add-Type -PassThru -Name F -Namespace N -MemberDefinition '[DllImport("ntdll.dll")] public static extern int ${call}(IntPtr h);'; [void]$t::${call}((Get-Process -Id ${pid}).Handle)`], { windowsHide: true })
+}
+
+/** The WARP tunnel in use goes silent while connected: apps have to be on another one within seconds, without a new connect. */
+async function cut(): Promise<number> {
+  let failed = 0
+  for (const h of only ?? [hops('opera>warp'), hops('warp>opera'), hops('warp')]) {
+    const port = 20000 + Math.floor(Math.random() * 20000)
+    await core.start(newWayServer('way', h), { ...DEFAULT_SETTINGS, mode: 'proxy-only', mixedPort: port }, [])
+    const since = core.status.startedAt
+    const steady = [...(core as unknown as { steady: Set<{ active: Opened; spare?: Opened; moves: number }> }).steady][0]
+    for (const round of ['with a spare ready', 'with none yet']) {
+      for (let i = 0; i < 400 && round === 'with a spare ready' && !steady.spare; i++) await new Promise((r) => setTimeout(r, 100))
+      const pid = steady.active.child!.pid!
+      const spare = !!steady.spare
+      const moves = steady.moves
+      const t0 = Date.now()
+      freeze(pid, true)
+      let back: number | undefined
+      while (back === undefined && Date.now() - t0 < 40_000) if (steady.moves > moves && (await quickPing(port, 2000)) !== undefined) back = Date.now() - t0
+        else await new Promise((r) => setTimeout(r, 100))
+      const ok = back !== undefined && core.status.state === 'running' && core.status.startedAt === since
+      if (!ok) failed++
+      console.log(`${ok ? 'ok  ' : 'FAIL'} ${name(h)}, ${round}${spare ? '' : ' (none there)'}: apps were back after ${back === undefined ? 'never' : `${(back / 1000).toFixed(1)} s`}, ${core.status.state}, ${core.status.startedAt === since ? 'same connection' : 'connected anew'}`)
+      try {
+        process.kill(pid)
+      } catch {
+        // Bridge ended it already.
+      }
+    }
+    await core.stop()
+  }
+  return failed
+}
+
+/** Disconnecting at any moment of connecting has to end that connect: before 0.9.8 it could wait for ever ("reply was never sent"). */
+async function cancel(): Promise<number> {
+  let failed = 0
+  const ways: [string, ServerProfile][] = [['warp', { ...newWarpServer(), id: 'w' }], ['opera>warp', newWayServer('way', hops('opera>warp'))]]
+  for (const [title, server] of ways)
+    for (const after of [100, 400, 800, 1300, 2000]) {
+      const started = core.start(server, { ...DEFAULT_SETTINGS, mode: 'proxy-only', mixedPort: 20000 + Math.floor(Math.random() * 20000) }, []).then(() => 'connected', (e) => `ended (${e instanceof Error ? e.message : e})`)
+      await new Promise((r) => setTimeout(r, after))
+      await core.stop()
+      const end = await Promise.race([started, new Promise<string>((r) => setTimeout(() => r('still waiting'), 8000))])
+      if (end === 'still waiting') failed++
+      console.log(`${end === 'still waiting' ? 'FAIL' : 'ok  '} ${title}, disconnected after ${after} ms: ${end}`)
+      await core.stop()
+    }
+  return failed
+}
+
+void (process.argv.includes('--cancel') ? cancel() : process.argv.includes('--cut') ? cut() : process.argv.includes('--alone') ? alone() : process.argv.includes('--connect') ? connect() : process.argv.includes('--interrupt') ? interrupt() : all()).then(
   (failed) => process.exit(failed ? 1 : 0),
   (e) => (console.error(e), process.exit(1))
 )
