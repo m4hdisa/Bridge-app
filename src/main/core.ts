@@ -3595,11 +3595,14 @@ export class Core extends EventEmitter {
       const tun = usesTun(settings.mode) && !redirect
       // Both need Bridge's own clean DNS: TUN answers every app's lookups, and so does Per-App (see pointDnsHere).
       const ownDns = tun || redirect
+      // The tunnels of a way open on local ports and need nothing of what is read below, which takes about 2 s.
+      const ways = usesWay ? timed('tunnels', isEmergency(server) ? this.viaEmergency(server, gen) : this.viaWay(server, gen)) : undefined
+      ways?.catch(() => undefined)
       const net: Awaited<ReturnType<typeof networkInfo>> = ownDns ? await timed('network', networkInfo()) : { dnsServers: [], otherTunnels: [], defaultRoutes: [], bindPhysical: false }
       if (tun && net.defaultRoutes.length) this.log(`Default routes before connecting: ${net.defaultRoutes.join(', ')}`)
       const [localDns, main, alternatesPinned] = await Promise.all([
         ownDns ? timed('DNS check', pickDirectDns(net.dnsServers, log)) : Promise.resolve(undefined),
-        usesWarp ? timed('WARP', this.viaWarp(server, gen)) : usesFirefox ? timed('Firefox VPN', this.viaFirefox(server, gen)) : usesWay ? timed('tunnels', isEmergency(server) ? this.viaEmergency(server, gen) : this.viaWay(server, gen)) : pinning.then(([m]) => m),
+        usesWarp ? timed('WARP', this.viaWarp(server, gen)) : usesFirefox ? timed('Firefox VPN', this.viaFirefox(server, gen)) : (ways ?? pinning.then(([m]) => m)),
         timed('server addresses', pinning.then(([, a]) => a))
       ])
       this.checkCancelled(gen)

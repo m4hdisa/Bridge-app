@@ -28,7 +28,7 @@ import { readKit } from '../src/main/kit'
 import { cloudLink, CloudflareError, hostName, makeCloudServer } from '../src/main/cloudflare'
 import { downloadTo, sha256Of } from '../src/main/download'
 import { bestWay, canNest, hopsKey, relayOrder, wayScore, waysToTest, wayTitle, type WayTry } from '../src/shared/ways'
-import type { DirectDns } from '../src/main/resolve'
+import { answering, type DirectDns } from '../src/main/resolve'
 import type { AppRule, ConnectionMode, ServerProfile, Settings } from '../src/shared/types'
 
 const root = join(__dirname, '..')
@@ -584,6 +584,15 @@ console.log('MTU finder')
       const answered = async (port: number, ms: number, halt = () => false) => {
         for (const until = Date.now() + ms; Date.now() < until && !halt(); await pause(10)) if (alive.has(port)) return true
         return false
+      }
+      {
+        // Blocked resolvers take 3 s to fail, and connecting doesn't wait for them once another works.
+        const began = Date.now()
+        const took: Record<string, number> = { a: 900, b: 50, c: 120 }
+        const found = await answering(['a', 'b', 'c'], (s) => pause(took[s]).then(() => true), 200)
+        const none = await answering(['a', 'b'], () => Promise.resolve(false), 200)
+        if (found.join() === 'b,c' && none.length === 0 && Date.now() - began < 800) ok('the DNS check ends soon after the first answer')
+        else fail('the DNS check', `${found} ${none} ${Date.now() - began} ms`)
       }
       const t = new SteadyTunnel(first, { name: 'test', open: tunnel, answers: answered, carrier: async () => carrier, inUse: () => true, log: () => undefined }, times)
       const { port } = await t.start()

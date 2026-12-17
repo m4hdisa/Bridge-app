@@ -3,7 +3,7 @@
 // stops halfway (bridge-perapp.exe needs Go, for one), the build would otherwise ship without them.
 // That happened with 0.7.7 to 0.7.9: no bridge-perapp.exe, so Per-App said "The driver is not
 // installed" even after installing it.
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 const root = join(import.meta.dirname, '..')
@@ -39,6 +39,13 @@ const missing = needed.filter((f) => {
 })
 if (missing.length) {
   console.error(`Missing from resources/: ${missing.join(', ')}. Run: GO=<path to go.exe> npm run fetch-core`)
+  process.exit(1)
+}
+// Everything in these folders is shipped. Go leaves the old program behind as "<name>~" when it builds over one in
+// use, which made 0.9.9 about 3 MB bigger.
+const stray = readdirSync(join(root, 'resources'), { recursive: true }).filter((f) => /(~|\.(bak|old|tmp|orig))$/i.test(f))
+if (stray.length) {
+  console.error(`Left over in resources/, delete before building: ${stray.join(', ')}`)
   process.exit(1)
 }
 console.log(`resources/: all ${needed.length} files Bridge needs are there`)

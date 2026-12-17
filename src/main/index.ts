@@ -563,6 +563,11 @@ async function pickBestServer(): Promise<void> {
 let failedChecks = 0
 /** The health check runs every second, so a few lost answers are not yet a dead server. */
 const FAILOVER_AFTER_MS = 15_000
+/**
+ * The free ways and tunnels inside each other get longer: an Iranian line holds everything for up to 15 s and
+ * then goes on with nothing lost (logs of 2026-12-17), while connecting again cuts every open connection.
+ */
+const WAY_FAILOVER_AFTER_MS = 22_000
 let failingSince = 0
 let lastCheckAt = 0
 let failingOver = false
@@ -637,7 +642,7 @@ function watchHealth(s: CoreStatus): void {
   }
   // Emergency mode moves to another way by itself, without disconnecting (see Core.emergencyFailing).
   if (selected && isEmergency(selected) && s.serverId === selected.id) return
-  if (failedChecks < 2 || h.checkedAt - failingSince < FAILOVER_AFTER_MS || failingOver) return
+  if (failedChecks < 2 || h.checkedAt - failingSince < (s.hops ? WAY_FAILOVER_AFTER_MS : FAILOVER_AFTER_MS) || failingOver) return
   if (!(store.state.settings.autoServer || onPublic)) {
     // Connecting again can't help when the computer's own internet is down too.
     // Not while Free WARP moves to another tunnel in place, or opens one: that is the fix already under way.

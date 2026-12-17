@@ -87,6 +87,24 @@ export interface DirectDns {
 /** Public DoH resolvers reachable by IP (their certificates cover the IP), in order of preference. */
 export const DOH_SERVERS = ['1.1.1.1', '8.8.8.8', '9.9.9.9', '1.0.0.1', '8.8.4.4', '149.112.112.112']
 
+/** Once one resolver answered, how long the others get: some are blocked on most Iranian lines, and waiting their 3 s out made every connect that much longer. */
+const DOH_GRACE_MS = 600
+
+/** Those of `servers` that work, in their own order: all that do by the time the first one's grace is over. */
+export async function answering(servers: string[], works: (server: string) => Promise<boolean>, graceMs = DOH_GRACE_MS): Promise<string[]> {
+  const ok = new Set<string>()
+  await new Promise<void>((done) => {
+    let left = servers.length
+    for (const s of servers)
+      void works(s).then((yes) => {
+        if (yes && ok.size === 0) setTimeout(done, graceMs)
+        if (yes) ok.add(s)
+        if (--left === 0) done()
+      })
+  })
+  return servers.filter((s) => ok.has(s))
+}
+
 /**
  * Chooses how Direct apps' domains are resolved while TUN is on.
  * Plain DNS (port 53) can't be used: sing-box's strict_route blocks port 53 outside
@@ -96,8 +114,7 @@ export const DOH_SERVERS = ['1.1.1.1', '8.8.8.8', '9.9.9.9', '1.0.0.1', '8.8.4.4
  * first; plain network DNS is only a last resort. Must run before TUN starts.
  */
 export async function pickDirectDns(networkServers: string[], log: (text: string, level?: 'info' | 'warn') => void): Promise<DirectDns | undefined> {
-  const doh = await Promise.all(DOH_SERVERS.map((s) => dohServerWorks(s)))
-  const working = DOH_SERVERS.filter((_, i) => doh[i])
+  const working = await answering(DOH_SERVERS, dohServerWorks)
   if (working.length) return { type: 'https', server: working[0], working }
 
   log('No DNS-over-HTTPS server answered directly; looking for plain DNS as a last resort', 'warn')

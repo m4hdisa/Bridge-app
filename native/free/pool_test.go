@@ -3,12 +3,16 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -66,8 +70,11 @@ func TestShortageKeepsGoodServers(t *testing.T) {
 	p := newPool(n, "", filepath.Join(t.TempDir(), "x.json"), nil)
 	p.last = []Server{{Address: "eu1", Region: "EU", Password: "old"}, {Address: "as1", Region: "AS", Password: "old"}}
 	got, err := p.discover(context.Background())
-	if err != nil || len(got) != 2 || got[1].Address != "eu1" || got[1].Password != "new" {
-		t.Fatalf("Europe has none to give now, but the one that worked is tried with the new sign-in: %v %v", got, err)
+	if err != nil || len(got) != 2 || got[1].Address != "eu1" || got[1].Password != "old" {
+		t.Fatalf("Europe has none to give now, but the one that worked is tried, with the sign-in it worked with: %v %v", got, err)
+	}
+	if other := p.otherSignIn(got); other["eu1"].Password != "new" || other["as1"].Password != "old" {
+		t.Fatalf("each has its other sign-in to fall back on: %v", other)
 	}
 	if !p.short || nextRenewal(p.short, 0) != shortRetry || nextRenewal(true, 20) != renewEvery || nextRenewal(false, 3) != renewEvery {
 		t.Fatal("after a shortage it asks again soon, then less often")
@@ -120,7 +127,7 @@ func TestStartsWithTheServersFromLastTime(t *testing.T) {
 			signedIn <- "asked"
 		}
 	}()
-	n := &shortNetwork{password: "new", has: map[string][]Server{}}
+	n := &shortNetwork{password: "old", has: map[string][]Server{}}
 	p := newPool(n, "", filepath.Join(t.TempDir(), "x.json"), &Route{resolver: newResolver()})
 	p.last = []Server{{Address: server.Addr().String(), Region: "EU", Password: "old", Seen: time.Now().Unix()}}
 	if p.startBefore(context.Background()) {
@@ -221,5 +228,113 @@ func TestManyConnections(t *testing.T) {
 		if n != 0 {
 			t.Errorf("%s still counts %d", a, n)
 		}
+	}
+}
+
+// proxyFor is an HTTPS proxy that takes only the password in `good`, answers the test page and else says 502,
+// as Opera's do to a sign-in made from a line they don't serve.
+func proxyFor(t *testing.T, good *atomic.Value) (address string, trust func()) {
+	t.Helper()
+	return proxyWith(t, good, 0)
+}
+
+// proxyWith also answers downloads, waiting `slow` between pieces of 64 KB.
+func proxyWith(t *testing.T, good *atomic.Value, slow time.Duration) (address string, trust func()) {
+	t.Helper()
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, password, _ := (&http.Request{Header: http.Header{"Authorization": r.Header["Proxy-Authorization"]}}).BasicAuth()
+		if password != good.Load().(string) {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		conn, rw, _ := w.(http.Hijacker).Hijack()
+		defer conn.Close()
+		_, _ = rw.WriteString("HTTP/1.1 200 OK\r\n\r\n")
+		_ = rw.Flush()
+		if asked, err := http.ReadRequest(rw.Reader); err == nil && asked.Host == raceHost {
+			_, _ = fmt.Fprintf(rw, "HTTP/1.1 206 Partial Content\r\nContent-Length: %d\r\n\r\n", raceBytes)
+			for range raceBytes >> 16 {
+				_, _ = rw.Write(make([]byte, 1<<16))
+				_ = rw.Flush()
+				time.Sleep(slow)
+			}
+		} else if err == nil {
+			_, _ = rw.WriteString("HTTP/1.1 204 No Content\r\n\r\n")
+			_ = rw.Flush()
+		}
+	}))
+	s.StartTLS()
+	t.Cleanup(s.Close)
+	was := testRoots
+	return s.Listener.Addr().String(), func() {
+		testRoots = x509.NewCertPool()
+		testRoots.AddCert(s.Certificate())
+		t.Cleanup(func() { testRoots = was })
+	}
+}
+
+// What cut 0.9.7 to 0.9.9: renewing made a sign-in every server answered 502 to, and put it in place of the working one.
+func TestRenewalKeepsTheSignInThatWorks(t *testing.T) {
+	var good atomic.Value
+	good.Store("old")
+	address, trust := proxyFor(t, &good)
+	trust()
+	n := &shortNetwork{password: "new", has: map[string][]Server{}}
+	p := newPool(n, "", filepath.Join(t.TempDir(), "x.json"), &Route{resolver: newResolver()})
+	p.last = []Server{{Address: address, Region: "EU", Verify: "example.com", Password: "old", Seen: time.Now().Unix()}}
+	if signIn, err := p.start(context.Background()); err != nil || signIn || n.asked != 0 {
+		t.Fatalf("it starts with the server from last time, without asking the network: %v %v %d", signIn, err, n.asked)
+	}
+	renew := func() error {
+		found, err := p.discover(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.keepWorking(context.Background(), found)
+	}
+	if err := renew(); err != nil || p.servers[0].Password != "old" {
+		t.Fatalf("the new sign-in is refused, so the old one stays: %v %v", err, p.servers)
+	}
+	n.has["EU"] = []Server{{Address: address, Region: "EU", Verify: "example.com", Password: "new"}}
+	if err := renew(); err != nil || p.servers[0].Password != "old" {
+		t.Fatalf("also when the network lists the server: %v %v", err, p.servers)
+	}
+	n.has = map[string][]Server{}
+	good.Store("new")
+	if err := renew(); err != nil || p.servers[0].Password != "new" {
+		t.Fatalf("once the old one no longer works, the new one is used: %v %v", err, p.servers)
+	}
+	good.Store("neither")
+	if err := renew(); err == nil || len(p.servers) != 1 {
+		t.Fatalf("with no sign-in that works the servers in use stay: %v %v", err, p.servers)
+	}
+}
+
+// Servers as near as each other can differ greatly in speed, so the nearest race once and the winner is kept.
+func TestTheQuickestOfTheNearestIsUsed(t *testing.T) {
+	var good atomic.Value
+	good.Store("x")
+	slow, trust := proxyWith(t, &good, 300*time.Millisecond)
+	quick, _ := proxyWith(t, &good, 0)
+	trust()
+	p := newPool(&shortNetwork{password: "x"}, "", filepath.Join(t.TempDir(), "x.json"), &Route{resolver: newResolver()})
+	server := func(address string, ms int64) Server {
+		return Server{Address: address, Region: "EU", Verify: "example.com", Password: "x", ms: ms}
+	}
+	working := []Server{server(slow, 20), server(quick, 25), server("192.0.2.1:443", 400)}
+	began := time.Now()
+	if got := p.quickest(context.Background(), working); got != quick || working[1].Won == 0 || working[0].Won != 0 {
+		t.Fatalf("the nearest one is slow: %s %v", got, working)
+	}
+	if time.Since(began) > raceTime {
+		t.Fatal("the race ends when one has it all")
+	}
+	good.Store("nobody")
+	if got := p.quickest(context.Background(), working); got != quick {
+		t.Fatalf("the winner is known for a while: %s", got)
+	}
+	working[1].Won = 0
+	if got := p.quickest(context.Background(), working); got != slow {
+		t.Fatalf("when nothing can be downloaded the nearest is used: %s", got)
 	}
 }

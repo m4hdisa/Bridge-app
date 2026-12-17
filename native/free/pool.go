@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -28,6 +29,8 @@ type Server struct {
 	Password string `json:"password"`
 	// When it last carried a request, in Unix seconds.
 	Seen int64 `json:"seen,omitempty"`
+	// When it last won a race (see raceAmong), in Unix seconds.
+	Won int64 `json:"won,omitempty"`
 
 	ms int64
 }
@@ -35,6 +38,13 @@ type Server struct {
 const (
 	startTimeout = 60 * time.Second
 	probeTimeout = 9 * time.Second
+	// Servers as near as each other can differ thirtyfold in speed (7 and 200 Mbit/s at 190 ms, measured), and what
+	// runs inside Opera lives on one connection to one of them. So the nearest few race over a small download
+	// before the first is used, and the winner is remembered.
+	raceAmong = 4
+	raceBytes = 1 << 20
+	raceTime  = 2500 * time.Millisecond
+	raceKeeps = 24 * time.Hour
 	// Once one server works, how long the others get to show they are faster.
 	probeGrace  = 1200 * time.Millisecond
 	probeAtOnce = 24
@@ -53,7 +63,8 @@ const (
 	// Servers that worked this lately are tried before signing in, for at most beforeWait.
 	beforeFor  = 24 * time.Hour
 	beforeWait = 5 * time.Second
-	earlyRenew = time.Minute
+	// With this many servers working, a location that had none to give is no reason to sign in again soon.
+	enough = 3
 	// At least this long between two searches after connections failed on every server.
 	researchWait = 30 * time.Second
 	warmConns    = 3
@@ -69,8 +80,10 @@ const (
 // How long it waits in between.
 var shortPause = 4 * time.Second
 
-// renewer is a network whose servers all take the guest's present sign-in, so one that worked before is
-// worth trying also when the network doesn't list it now.
+// renewer is a network whose servers take any of its guests, so one that worked before is worth trying also
+// when the network doesn't list it now. It keeps the sign-in it worked with: one made later can be refused by
+// every server (502) while the older one goes on working, as when the API is asked from an Iranian line (logs
+// of 2026-12-17: 0.9.0 kept the old one and connected; 0.9.7 to 0.9.9 replaced it and were cut).
 type renewer interface{ Renew(Server) Server }
 
 // Pool keeps the servers that work, fastest first.
@@ -101,11 +114,8 @@ type Pool struct {
 	// sign-in not working from here: to some countries' addresses Opera's API never gives a server, while
 	// the servers themselves take them (an Iranian line's log, 2026-12-17).
 	patient bool
-	// early: the servers in use are from before, so the present ones are asked for soon.
-	early bool
-	// proxied: signing in goes through another tunnel this time. elsewhere: the last sign-in that gave
-	// servers had to, so it would again.
-	proxied, elsewhere bool
+	// proxied: signing in goes through another tunnel this time.
+	proxied bool
 
 	open   map[string]int       // connections open now, by server address
 	full   map[string]time.Time // servers that said they are full, until when
@@ -123,15 +133,13 @@ type saved struct {
 	ID      json.RawMessage `json:"id"`
 	Places  []Location      `json:"places"`
 	Servers []Server        `json:"servers"`
-	// The sign-in had to go through another tunnel (see Pool.elsewhere).
-	Elsewhere bool `json:"elsewhere,omitempty"`
 }
 
 func newPool(network Network, region, file string, route *Route) *Pool {
 	p := &Pool{network: network, region: region, file: file, route: route, again: make(chan struct{}, 1), open: map[string]int{}, full: map[string]time.Time{}}
 	var s saved
 	if raw, err := os.ReadFile(file); err == nil && json.Unmarshal(raw, &s) == nil {
-		p.id, p.places, p.last, p.elsewhere = s.ID, s.Places, s.Servers, s.Elsewhere
+		p.id, p.places, p.last = s.ID, s.Places, s.Servers
 		if len(s.ID) > 0 {
 			network.Load(s.ID)
 		}
@@ -141,26 +149,39 @@ func newPool(network Network, region, file string, route *Route) *Pool {
 
 func (p *Pool) save() {
 	p.mu.Lock()
-	raw, err := json.Marshal(saved{ID: p.id, Places: p.places, Servers: p.last, Elsewhere: p.elsewhere})
+	raw, err := json.Marshal(saved{ID: p.id, Places: p.places, Servers: p.last})
 	p.mu.Unlock()
 	if err == nil {
 		_ = os.WriteFile(p.file, raw, 0o600)
 	}
 }
 
-// renewAll gives the servers in use and the remembered ones the sign-in just made; p.login is held.
-func (p *Pool) renewAll() {
+// otherSignIn is, for each of `found`, the same server with the sign-in to try when that one fails: the one it
+// worked with for a server just listed, the present one for a server from before. By address.
+func (p *Pool) otherSignIn(found []Server) map[string]Server {
+	out := map[string]Server{}
 	r, ok := p.network.(renewer)
 	if !ok {
-		return
+		return out
 	}
+	p.login.Lock()
+	defer p.login.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for _, list := range [][]Server{p.servers, p.last} {
-		for i := range list {
-			list[i] = r.Renew(list[i])
+	differs := func(a, b Server) bool { return a.User != b.User || a.Password != b.Password }
+	for _, s := range found {
+		if now := r.Renew(s); differs(now, s) {
+			out[s.Address] = now
+		}
+		for _, list := range [][]Server{p.last, p.servers} {
+			for _, x := range list {
+				if x.Address == s.Address && differs(x, s) {
+					out[s.Address] = x
+				}
+			}
 		}
 	}
+	return out
 }
 
 // remembered is the servers of the chosen location that worked before, without those in `but`.
@@ -225,7 +246,6 @@ func (p *Pool) locations(ctx context.Context) ([]Location, error) {
 		return nil, err
 	}
 	p.noteGuest()
-	p.renewAll()
 	places, err := p.network.Locations(ctx)
 	if err != nil {
 		return nil, err
@@ -333,7 +353,7 @@ func nextRenewal(short bool, shorts int) time.Duration {
 
 // start finds servers that work. signIn tells that the error came from the API, not from them.
 func (p *Pool) start(ctx context.Context) (signIn bool, err error) {
-	if p.elsewhere && !p.proxied && p.startBefore(ctx) {
+	if !p.proxied && p.startBefore(ctx) {
 		return false, nil
 	}
 	c, cancel := context.WithTimeout(ctx, startTimeout)
@@ -343,9 +363,6 @@ func (p *Pool) start(ctx context.Context) (signIn bool, err error) {
 		var found []Server
 		found, err = p.discover(c)
 		if err == nil {
-			if p.gave {
-				p.elsewhere = p.proxied
-			}
 			if err = p.keepWorking(ctx, found); err == nil {
 				return false, nil
 			}
@@ -380,9 +397,8 @@ func (p *Pool) start(ctx context.Context) (signIn bool, err error) {
 	return true, err
 }
 
-// startBefore starts with the servers that worked last time, with the sign-in they worked with: signing in
-// again from a line the API gives nothing to could be what makes them refuse. The API is then asked through them, where it sees
-// their address.
+// startBefore starts with the servers that worked last time, with the sign-in they worked with, before the API
+// is asked anything: it is quicker, and some lines get nothing from the API.
 func (p *Pool) startBefore(ctx context.Context) bool {
 	if _, ok := p.network.(renewer); !ok {
 		return false
@@ -402,7 +418,9 @@ func (p *Pool) startBefore(ctx context.Context) bool {
 		logf("the %d server(s) from last time don't work now (%v)", len(fresh), err)
 		return false
 	}
-	p.early = true
+	if len(p.places) > 0 {
+		emit(event{Type: "locations", Locations: p.places})
+	}
 	return true
 }
 
@@ -414,12 +432,18 @@ func (p *Pool) keepWorking(ctx context.Context, found []Server) error {
 		err error
 	}
 	results := make(chan result, len(found))
+	others := p.otherSignIn(found)
 	slots := make(chan struct{}, probeAtOnce)
 	for _, s := range found {
 		go func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			ms, err := p.probe(ctx, s)
+			if other, ok := others[s.Address]; err != nil && ok && ctx.Err() == nil {
+				if again, e := p.probe(ctx, other); e == nil {
+					s, ms, err = other, again, nil
+				}
+			}
 			s.ms = ms
 			results <- result{s, err}
 		}()
@@ -474,6 +498,9 @@ wait:
 	if len(working) == 0 {
 		return fmt.Errorf("none of the %d server(s) carried traffic (%v)", len(found), failed)
 	}
+	if stay == "" {
+		stay = p.quickest(ctx, working)
+	}
 	publish()
 	best := working[0]
 	emit(event{Type: "ready", Region: best.Region, Name: p.nameOf(best.Region), Ms: best.ms})
@@ -488,6 +515,92 @@ wait:
 	}()
 	return nil
 }
+
+// quickest is the address of the server to use of those that just answered: the one that won a race lately, or
+// the winner of one now. The nearest stays when it is about as fast.
+func (p *Pool) quickest(ctx context.Context, working []Server) string {
+	near := append([]Server(nil), working...)
+	sort.SliceStable(near, func(i, j int) bool { return near[i].ms < near[j].ms })
+	n := 1
+	for n < len(near) && n < raceAmong && near[n].ms <= near[0].ms*3/2+30 {
+		n++
+	}
+	near = near[:n]
+	if n == 1 {
+		return near[0].Address
+	}
+	for _, s := range near {
+		if s.Won > 0 && time.Since(time.Unix(s.Won, 0)) < raceKeeps {
+			return s.Address
+		}
+	}
+	c, cancel := context.WithTimeout(ctx, raceTime)
+	defer cancel()
+	got := make([]atomic.Int64, n)
+	var all sync.WaitGroup
+	for i, s := range near {
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			p.download(c, s, &got[i])
+			if got[i].Load() >= raceBytes {
+				cancel()
+			}
+		}()
+	}
+	all.Wait()
+	won := 0
+	for i := range near {
+		if got[i].Load()*7/10 > got[won].Load() || (won != 0 && got[i].Load() > got[won].Load()) {
+			won = i
+		}
+	}
+	if got[won].Load() == 0 {
+		return near[0].Address
+	}
+	logf("of the %d nearest servers the quickest download came from number %d (%d KB; the nearest %d KB)", n, won+1, got[won].Load()>>10, got[0].Load()>>10)
+	for i := range working {
+		if working[i].Address == near[won].Address {
+			working[i].Won = time.Now().Unix()
+		}
+	}
+	return near[won].Address
+}
+
+// download counts into got what arrives through s until it is enough or ctx ends.
+func (p *Pool) download(ctx context.Context, s Server, got *atomic.Int64) {
+	conn, err := p.dial(ctx, s)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
+	c, err := connect(conn, s, raceHost+":80")
+	if err != nil {
+		return
+	}
+	if _, err := fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: %s\r\nRange: bytes=0-%d\r\nConnection: close\r\n\r\n", racePath, raceHost, raceBytes-1); err != nil {
+		return
+	}
+	res, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil || (res.StatusCode != http.StatusOK && res.StatusCode != http.StatusPartialContent) {
+		return
+	}
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := res.Body.Read(buf)
+		if got.Add(int64(n)) >= raceBytes || err != nil {
+			return
+		}
+	}
+}
+
+// A large file on Google's download servers, which Opera's servers reach well. speed.cloudflare.com answers 429 to
+// addresses many people share (measured).
+const (
+	raceHost = "edgedl.me.gvt1.com"
+	racePath = "/edgedl/chrome/install/GoogleChromeStandaloneEnterprise64.msi"
+)
 
 func (p *Pool) nameOf(region string) string {
 	p.mu.Lock()
@@ -506,8 +619,9 @@ func (p *Pool) keep(ctx context.Context) {
 	due := func() time.Duration {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		wait := nextRenewal(p.short, shorts)
-		if p.short {
+		short := p.short && len(p.servers) < enough
+		wait := nextRenewal(short, shorts)
+		if short {
 			shorts++
 		} else {
 			shorts = 0
@@ -515,9 +629,6 @@ func (p *Pool) keep(ctx context.Context) {
 		return wait
 	}
 	wait := due()
-	if p.early {
-		wait = earlyRenew
-	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -526,6 +637,10 @@ func (p *Pool) keep(ctx context.Context) {
 			logf("renewing the guest sign-in")
 		case <-p.again:
 			logf("looking for working servers again")
+			// Mostly the line failed for a moment, not the servers.
+			if p.keepWorking(ctx, p.remembered(nil)) == nil {
+				continue
+			}
 		}
 		c, cancel := context.WithTimeout(ctx, startTimeout)
 		found, err := p.discover(c)
@@ -793,6 +908,9 @@ func (p *Pool) warmUp(s Server) {
 	}
 }
 
+// testRoots is nil outside the tests: the system's certificates count.
+var testRoots *x509.CertPool
+
 // dial connects to a server and checks its certificate.
 func (p *Pool) dial(ctx context.Context, s Server) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
@@ -811,7 +929,7 @@ func (p *Pool) dial(ctx context.Context, s Server) (net.Conn, error) {
 			for _, c := range cs.PeerCertificates[1:] {
 				between.AddCert(c)
 			}
-			_, err := cs.PeerCertificates[0].Verify(x509.VerifyOptions{DNSName: s.Verify, Intermediates: between})
+			_, err := cs.PeerCertificates[0].Verify(x509.VerifyOptions{DNSName: s.Verify, Intermediates: between, Roots: testRoots})
 			return err
 		},
 	})
