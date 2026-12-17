@@ -181,11 +181,13 @@ const RELAY_REMEMBER_MS = 12 * 3600_000
 const RELAY_REMEMBER_TOR_MS = 3600_000
 const RELAY_DEAD_MS = 10 * 60_000
 /**
- * Free WARP on the computer's own line that went silent this often in this long is left alone for as long:
- * the next connects go straight to Germany at full speed, or WARP through another free way.
+ * Free WARP on the computer's own line that went silent this often in this long goes after Germany at full
+ * speed for as long (see viaWarpChecked).
  */
 const WARP_OWN_DEATHS = 2
 const WARP_OWN_DEAD_MS = 10 * 60_000
+/** How long a tunnel that just connected gets to carry its first real request before it counts as carrying nothing. */
+const WARP_CARRY_MS = 15_000
 /** How long connecting waits for a test to end. */
 const TEST_END_MS = 15_000
 
@@ -210,6 +212,8 @@ export const WARP_NO_WAY = 'Free WARP could not connect on this network.'
 const FIREFOX_PING_AFTER_MS = 5_000
 /** With a full-speed exit abroad, Psiphon has to start in that country before the handshake. */
 const WARP_HANDOFF_MS = 180_000
+/** As long, when Germany at full speed only stands in for WARP alone: the other free ways are quicker than waiting longer. */
+const WARP_HANDOFF_STANDIN_MS = 30_000
 /** Once HTTP/2 works, how long Auto still waits for HTTP/3 (about twice as fast). */
 const WARP_PREFER_H3_MS = 8_000
 /** "Find configs" looks for further gateways on the methods that work, within these limits. */
@@ -688,7 +692,7 @@ export class Core extends EventEmitter {
    * saved gateway to use without scanning; `fresh` ignores the last working gateway.
    */
   private async launchWarp(method: WarpMethod, port: number, opts: WarpLaunch = {}): Promise<WarpWinner> {
-    const timeoutMs = opts.timeoutMs ?? (this.handoff ? WARP_HANDOFF_MS : WARP_ATTEMPT_MS)
+    const timeoutMs = opts.timeoutMs ?? (this.handoff ? (this.handoffMs ?? WARP_HANDOFF_MS) : WARP_ATTEMPT_MS)
     const account = opts.account ?? this.ownWarpAccount
     // Finding configs measures WARP itself, so Psiphon only rides along when connecting.
     const psiphon = this.psiphonChain && !opts.fresh ? { ...this.psiphonChain, port: await freePort() } : undefined
@@ -1457,41 +1461,50 @@ export class Core extends EventEmitter {
 
   /**
    * Free WARP with no country: WARP alone, as long as a real request gets through it. WARP can connect and
-   * still carry nothing (the filter lets its handshake through and then chokes it), so then, and when it
-   * went silent twice lately (see relayDied), Bridge tries Germany at full speed (Fastest only), then WARP
-   * through the other free ways, as Psiphon or Opera picked alone do (see openRelayed). Firefox VPN only
-   * when chosen under Location.
+   * still carry nothing (the filter lets its handshake through and then chokes it), so then Bridge tries
+   * Germany at full speed (Fastest only), then WARP through the other free ways, as Psiphon or Opera picked
+   * alone do (see openRelayed). When WARP alone went silent twice lately (see relayDied) Germany goes first,
+   * but WARP alone still gets its turn before the other ways. Firefox VPN only when chosen under Location.
    */
   private async viaWarpChecked(server: ServerProfile, gen: number, fastest: boolean): Promise<ServerProfile> {
     const recent = this.warpOwnDeaths.filter((t) => Date.now() - t < WARP_OWN_DEAD_MS)
-    let why: string
-    if (recent.length < WARP_OWN_DEATHS) {
+    const cut = recent.length >= WARP_OWN_DEATHS
+    const region = WARP_FULL_SPEED_REGIONS[0]
+    const own = async (): Promise<ServerProfile | undefined> => {
       try {
         const tunnel = await this.viaWarpAlone(server, gen)
-        if (await this.carries(this.wonWarp?.port)) return tunnel
-        why = 'WARP connected, but nothing got through it'
+        if (await this.carries(this.wonWarp?.port, 'WARP')) return tunnel
+        this.log('Free WARP: WARP connected, but nothing got through it', 'warn')
         await this.dropWonWarp()
       } catch (e) {
         if (e instanceof Cancelled) throw e
-        why = `WARP didn't connect on your own internet (${e instanceof Error ? e.message : e})`
+        this.log(`Free WARP: WARP didn't connect on your own internet (${e instanceof Error ? e.message : e})`, 'warn')
       }
-    } else why = `WARP on your own internet stopped carrying traffic ${recent.length} times in the last ${WARP_OWN_DEAD_MS / 60_000} minutes`
-    this.checkCancelled(gen)
-    const region = WARP_FULL_SPEED_REGIONS[0]
-    this.log(`Free WARP: ${why}, so Bridge tries ${fastest ? `an exit in ${region} at full speed, then ` : ''}WARP through another free way`, 'warn')
-    if (fastest) {
-      this.progress("WARP isn't carrying traffic; trying Germany at full speed")
+      return undefined
+    }
+    const germany = async (): Promise<ServerProfile | undefined> => {
+      this.progress(cut ? `Connecting with an exit in ${region} at full speed` : "WARP isn't carrying traffic; trying Germany at full speed")
+      this.handoffMs = WARP_HANDOFF_STANDIN_MS
       try {
         const tunnel = await this.viaWarpFullSpeed(server, gen, region, false)
-        if (await this.carries(this.wonWarp?.port)) return tunnel
+        if (await this.carries(this.wonWarp?.port, `the exit in ${region}`)) return tunnel
         this.log(`Free WARP: the exit in ${region} connected, but nothing got through it`, 'warn')
         await this.dropWonWarp()
       } catch (e) {
         if (e instanceof Cancelled) throw e
-        this.log(`Free WARP: no exit in ${region} at full speed either (${e instanceof Error ? e.message : e})`, 'warn')
+        this.log(`Free WARP: no exit in ${region} at full speed within ${WARP_HANDOFF_STANDIN_MS / 1000} s (${e instanceof Error ? e.message : e})`, 'warn')
+      } finally {
+        this.handoffMs = undefined
       }
-      this.checkCancelled(gen)
+      return undefined
     }
+    if (cut) this.log(`Free WARP: WARP on your own internet stopped carrying traffic ${recent.length} times in the last ${WARP_OWN_DEAD_MS / 60_000} minutes, so ${fastest ? `an exit in ${region} at full speed goes first, then WARP alone` : 'WARP alone goes once more'}, then WARP through another free way`, 'warn')
+    for (const step of fastest ? (cut ? [germany, own] : [own, germany]) : [own]) {
+      const tunnel = await step()
+      this.checkCancelled(gen)
+      if (tunnel) return tunnel
+    }
+    this.log('Free WARP: trying WARP through another free way', 'warn')
     const cancelled = () => this.status.state !== 'starting' || gen !== this.startGen
     const won = await this.openRelayed({ kind: 'warp' }, cancelled, ['none'])
     this.checkCancelled(gen)
@@ -1499,10 +1512,34 @@ export class Core extends EventEmitter {
     return { ...server, outbound: socksOutbound(won.opened.port) }
   }
 
-  /** A real request through this local port gets an answer: one chance more after the first miss. */
-  private async carries(port: number | undefined): Promise<boolean> {
+  /**
+   * A real request through this local port gets an answer within WARP_CARRY_MS: Google's and Cloudflare's
+   * at once, again and again, and either one is enough. A tunnel on a slow line may take a while for its
+   * first one; only a tunnel that answers neither in all that time is given up, and the log says so.
+   */
+  private async carries(port: number | undefined, what: string): Promise<boolean> {
     if (!port) return false
-    return (await quickPing(port, 8000)) !== undefined || (await quickPing(port, 8000)) !== undefined
+    const until = Date.now() + WARP_CARRY_MS
+    let tries = 0
+    while (Date.now() < until) {
+      tries++
+      const left = until - Date.now()
+      const ok = await new Promise<boolean>((resolve) => {
+        let pending = 2
+        const timer = setTimeout(() => resolve(false), left)
+        const done = (yes: boolean) => {
+          if (!yes && --pending > 0) return
+          clearTimeout(timer)
+          resolve(yes)
+        }
+        quickPing(port, Math.min(8000, left)).then((ms) => done(ms !== undefined), () => done(false))
+        quickExit(port).then((c) => done(!!c), () => done(false))
+      })
+      if (ok) return true
+      if (until - Date.now() > 1000) await new Promise((r) => setTimeout(r, 1000))
+    }
+    this.log(`Free WARP: neither www.google.com nor www.cloudflare.com answered through ${what} in ${WARP_CARRY_MS / 1000} s (${tries} tries)`, 'warn')
+    return false
   }
 
   /** Stops the WARP tunnel that connected but carries nothing, so the next try starts clean. */
@@ -1521,6 +1558,8 @@ export class Core extends EventEmitter {
 
   /** Set while connecting with a full-speed exit abroad: the HTTP/3 attempt then carries it. */
   private handoff?: WarpHandoff
+  /** How long that attempt may take, when not the usual WARP_HANDOFF_MS. */
+  private handoffMs?: number
 
   /** Firefox VPN's local SOCKS port while Free WARP uses it, or is connecting it. */
   private warpFirefox?: Promise<number | undefined>
@@ -2095,7 +2134,7 @@ export class Core extends EventEmitter {
   /** Races `methods` (each on its own port) and returns the winner; see raceWarp. */
   private async raceWarpMethods(methods: WarpMethod[], gen: number, account = this.ownWarpAccount, halt = () => this.status.state !== 'starting' || gen !== this.startGen): Promise<WarpWinner> {
     this.log(`Free WARP: looking for a way through (${methods.map(warpLabel).join(', ')})`)
-    this.progress(this.handoff ? `Starting Psiphon in ${this.handoff.region} for the handshake (up to three minutes)` : methods.length > 1 ? `Finding a way through your network (trying ${methods.length} at once)` : `Connecting with ${warpLabel(methods[0])}`)
+    this.progress(this.handoff ? (this.handoffMs ? `Connecting with an exit in ${this.handoff.region} at full speed` : `Starting Psiphon in ${this.handoff.region} for the handshake (up to three minutes)`) : methods.length > 1 ? `Finding a way through your network (trying ${methods.length} at once)` : `Connecting with ${warpLabel(methods[0])}`)
     const attempts = await Promise.all(methods.map(async (method) => ({ method, port: await freePort() })))
     const state = this.readWarpState()
     // Which method is worth a short wait: Gool in "exit outside Iran", otherwise HTTP/3, the fastest.

@@ -81,6 +81,8 @@ function progressText(text: string): string {
   if (inside && !(text in SAID_WHOLE)) return t('Connecting {inner} through {outer}', { inner: inside[1], outer: inside[2] })
   const to = text.match(/^Connecting to (Psiphon|Opera|VeePN|VPN Gate|Tor|WARP)$/)
   if (to) return t('Connecting to {name}', { name: to[1] })
+  const fullSpeed = text.match(/^Connecting with an exit in ([A-Z]{2}) at full speed$/)
+  if (fullSpeed) return t('Connecting with an exit in {country} at full speed', { country: countryName(fullSpeed[1]) })
   const method = text.match(/^Connecting with (.+)$/)
   if (method) return t('Connecting with {method}', { method: t(method[1]) })
   const via = text.match(/^Starting Psiphon in ([A-Z]{2}) for the handshake \(up to three minutes\)$/)

@@ -401,6 +401,7 @@ export const fa: Record<string, string> = {
   "If it doesn't get through on your network at the time, Bridge connects with Fastest instead.": 'اگر در آن لحظه روی شبکه‌ی شما رد نشود، Bridge به جایش با «سریع‌ترین» وصل می‌شود.',
   'Starting Psiphon in {country} for the handshake (up to three minutes)': 'در حال روشن کردن Psiphon در {country} برای شروع اتصال (تا سه دقیقه)',
   'Connecting with Fastest instead': 'به جایش با «سریع‌ترین» وصل می‌شویم',
+  'Connecting with an exit in {country} at full speed': 'اتصال با خروجی {country} با سرعت کامل',
   "WARP isn't carrying traffic; trying Germany at full speed": 'WARP ترافیک رد نمی‌کند؛ آلمان با سرعت کامل را امتحان می‌کنیم',
   'WARP+ key': 'کلید WARP+',
   Active: 'فعال',
