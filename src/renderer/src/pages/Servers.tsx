@@ -7,7 +7,7 @@ import { ago, bytes } from '../format'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
 import { FREE_KINDS } from '../../../shared/ways'
-import { CloudflareMark, countryName, FASTEST, Flag, LatencyPill, PageHeader, RoundFlag, warpLocation, warpUsesPsiphon, FirefoxMark } from '@/components/common'
+import { byPing, CloudflareMark, countryName, FASTEST, Flag, LatencyPill, PageHeader, RoundFlag, warpLocation, warpUsesPsiphon, FirefoxMark } from '@/components/common'
 import { AdvancedCard } from '@/components/Advanced'
 import { FoldButton, foldedCard, foldedHeader, foldTitle, useFolded } from '@/components/Fold'
 import { COLOR, FreeRow, PlaceGrid, useTested, warpPlaces, WayIcon, WayRow, type OpenWay, type Place } from '@/components/Ways'
@@ -31,15 +31,6 @@ const DAY = 86400_000
 
 function importMessage(r: ImportResult): string {
   return r.errors.length ? t('{added} added · {skipped} not supported', { added: r.added, skipped: r.errors.length }) : t(r.added === 1 ? '{n} server added' : '{n} servers added', { n: r.added })
-}
-
-/** Lowest ping first, then the ones not tested yet, then the ones that didn't answer; otherwise as they came. */
-export function byPing<T extends { latency?: number; pingMs?: number }>(list: T[]): T[] {
-  const rank = (x: T) => {
-    const ms = x.latency ?? x.pingMs
-    return ms === undefined ? 1e7 : ms < 0 ? 2e7 : ms
-  }
-  return list.map((x, i) => ({ x, i })).sort((a, b) => rank(a.x) - rank(b.x) || a.i - b.i).map((e) => e.x)
 }
 
 export function Servers({ state, status, run }: PageProps) {

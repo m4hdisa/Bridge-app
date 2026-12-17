@@ -7,7 +7,7 @@ import { WAY_NAMES, type FreeKind, type Hop, type WayKind, type WayTest, type Wa
 import { api, type PageProps } from '../App'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
-import { CloudflareMark, countryName, FASTEST, FirefoxMark, FOX, PsiphonMark, RoundFlag, TorMark, VeepnMark } from '@/components/common'
+import { byPing, CloudflareMark, countryName, FASTEST, FirefoxMark, FOX, LatencyPill, PsiphonMark, RoundFlag, TorMark, VeepnMark } from '@/components/common'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/input'
@@ -391,6 +391,7 @@ export function PlaceSelect({ groups, value, onChange, className, plain, shown }
                   <RoundFlag code={p.code} className="size-4" />
                   <span className="truncate">{p.name}</span>
                   {p.note && <span className="text-muted-foreground text-xs">{p.note}</span>}
+                  {p.end && <span className="ms-auto ps-3">{p.end}</span>}
                 </span>
               </SelectItem>
             ))}
@@ -436,18 +437,22 @@ const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
 
 export const hasPlaces = (kind: WayKind) => kind === 'opera' || kind === 'veepn' || kind === 'vpngate' || kind === 'tor' || kind === 'psiphon' || kind === 'firefox'
 
+/** A place's ping, where its network measures one (Firefox VPN). */
+const pingOf = (p: WayPlace & { pingMs?: number }) => p.pingMs
+
 /** Networks whose places are asked for: VeePN and VPN Gate from their servers, Firefox VPN from its core. */
 const asked = (kind: WayKind) => kind === 'veepn' || kind === 'vpngate' || kind === 'firefox'
 
 /** Where a network can leave from: what it picks by itself, then its places. `loading` while VeePN, VPN Gate or Firefox VPN is asked for its list. */
 function usePlaces(hop: Hop): { groups: Place[][]; loading: boolean } {
-  const [found, setFound] = useState<WayPlace[]>()
+  const [found, setFound] = useState<(WayPlace & { pingMs?: number })[]>()
   useEffect(() => {
     if (hop.kind === 'veepn' || hop.kind === 'vpngate') void api.freePlaces(hop.kind).then(setFound, () => setFound([]))
     // Firefox VPN's countries come from its core, as on its card; the code is the country's.
     if (hop.kind === 'firefox')
       void api.firefoxInfo().then(
-        (i) => setFound(i.locations.map((l) => ({ code: l.code, country: l.code.slice(0, 2).toUpperCase(), name: l.name }))),
+        // Lowest ping first, as on its card.
+        (i) => setFound(byPing(i.locations).map((l) => ({ code: l.code, country: l.code.slice(0, 2).toUpperCase(), name: l.name, pingMs: l.pingMs }))),
         () => setFound([])
       )
   }, [hop.kind])
@@ -455,7 +460,7 @@ function usePlaces(hop: Hop): { groups: Place[][]; loading: boolean } {
   const any: Place = byCountry ? { value: '', name: t('Any country') } : hop.kind === 'firefox' ? { value: '', name: t('Recommended'), code: FASTEST } : { value: '', name: t('Fastest'), code: FASTEST }
   const places: Place[] = byCountry
     ? (hop.kind === 'tor' ? TOR_COUNTRIES : PSIPHON_REGIONS).map((code) => ({ value: code, code, name: countryName(code) }))
-    : (hop.kind === 'opera' ? OPERA_PLACES : (found ?? [])).map((p) => ({ value: p.code, code: p.country, name: p.country ? countryName(p.country) : t(p.name), note: hop.kind === 'veepn' && p.country && p.country !== 'SG' ? t(p.name) : undefined }))
+    : (hop.kind === 'opera' ? OPERA_PLACES : (found ?? [])).map((p) => ({ value: p.code, code: p.country, name: p.country ? countryName(p.country) : t(p.name), note: hop.kind === 'veepn' && p.country && p.country !== 'SG' ? t(p.name) : undefined, end: pingOf(p) !== undefined ? <LatencyPill ms={pingOf(p)} className="shrink-0" /> : undefined }))
   const value = hop.location ?? ''
   // The chosen one stays visible while the network's own list isn't here yet.
   if (value && !places.some((p) => p.value === value)) places.push({ value, name: value })

@@ -38,6 +38,15 @@ export function StatusDot({ tone, pulse, className }: { tone: Tone; pulse?: bool
 }
 
 /** Latency as a colored pill: green < 300 ms, amber < 800 ms, red above or failed. */
+/** Lowest ping first, then the ones not tested yet, then the ones that didn't answer; otherwise as they came. */
+export function byPing<T extends { latency?: number; pingMs?: number }>(list: T[]): T[] {
+  const rank = (x: T) => {
+    const ms = x.latency ?? x.pingMs
+    return ms === undefined ? 1e7 : ms < 0 ? 2e7 : ms
+  }
+  return list.map((x, i) => ({ x, i })).sort((a, b) => rank(a.x) - rank(b.x) || a.i - b.i).map((e) => e.x)
+}
+
 export function LatencyPill({ ms, pinging, className }: { ms?: number; pinging?: boolean; className?: string }) {
   if (pinging) return <LoadingDots className={className} />
   if (ms === undefined) return <span className={cn('text-muted-foreground text-center text-xs', className)}>-</span>
