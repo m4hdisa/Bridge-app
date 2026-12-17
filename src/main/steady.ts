@@ -60,8 +60,10 @@ export interface SteadyHooks {
   name: string
   /** Opens one more tunnel of the kind and proves it carries traffic; throws when it doesn't. A `spare` has time: it takes its ways one by one, not all at once. */
   open: (halt: () => boolean, spare: boolean) => Promise<Opened>
+  /** Without a second tunnel standing by: another is opened only when this one is dead. */
+  noSpare?: boolean
   /** Whether a small request through this local port is answered in time. */
-  answers: (port: number, ms: number) => Promise<boolean>
+  answers: (port: number, ms: number, halt?: () => boolean) => Promise<boolean>
   /** Whether what carries this tunnel answers; the computer's own line when it runs on that. */
   carrier: () => Promise<boolean>
   /** True while connected: a spare is only worth its traffic then. */
@@ -77,11 +79,16 @@ export const STEADY = {
   /** After a spare that didn't open, longer each time. */
   spareAgainMs: 5_000,
   spareAgainMaxMs: 2 * 60_000,
-  /** Nothing heard through the tunnel for this long: it is asked itself, beside the spare. */
+  /** Nothing heard through the tunnel for this long: it is asked itself. */
   quietMs: 3_000,
-  /** How long both get to answer, and the one in use a little more once the spare has. */
+  /**
+   * Silent for this long it counts as dead. On Iranian lines a good tunnel holds everything for 5 to 13 seconds
+   * every half a minute and then goes on with nothing lost (a log of 2026-12-17); 0.9.8 moved after 8, and each
+   * move cut every open connection. Below the 15 s after which Bridge connects all over (FAILOVER_AFTER_MS).
+   */
+  deadMs: 14_000,
+  /** How long a spare gets to answer. */
   answerMs: 5_000,
-  grudgeMs: 1_500,
   /** How long finding another tunnel may keep Bridge from connecting all over. */
   rescueMs: 25_000
 }
@@ -143,7 +150,7 @@ export class SteadyTunnel {
     if (!this.hooks.inUse()) return void (this.lastHeard = Date.now())
     void this.tendSpare()
     const quiet = Date.now() - this.lastHeard >= this.times.quietMs
-    if (this.busy || !(quiet || this.ended(this.active) || this.active.stalled?.())) return
+    if (this.busy || !(quiet || this.ended(this.active))) return
     this.busy = true
     try {
       await this.check()
@@ -155,23 +162,22 @@ export class SteadyTunnel {
   }
 
   private async check(): Promise<void> {
-    const { active, spare } = this
-    const { answerMs, grudgeMs } = this.times
-    const dead = this.ended(active) || !!active.stalled?.()
-    const asked = dead ? Promise.resolve(false) : this.hooks.answers(active.port, answerMs)
-    // Whichever answers; when the spare does first, the one in use gets a little longer, since moving cuts what is open.
-    const first = await new Promise<'active' | 'spare' | undefined>((resolve) => {
-      let silent = spare ? 2 : 1
-      const none = () => --silent === 0 && resolve(undefined)
-      void asked.then((ok) => (ok ? resolve('active') : none()))
-      if (spare) void this.hooks.answers(spare.port, answerMs).then((ok) => (ok ? void Promise.race([asked.then((a) => a || undefined), wait(grudgeMs)]).then((a) => !a && resolve('spare')) : none()))
-    })
-    if (this.closed) return
-    if (first === 'active') {
-      this.rescueSince = 0
-      return this.heard()
+    const { active } = this
+    const { answerMs, deadMs, quietMs } = this.times
+    // The program connects its tunnel again by itself when the line broke it, so only a long silence counts.
+    if (!this.ended(active)) {
+      const since = this.lastHeard
+      const left = deadMs - (Date.now() - since)
+      const ok = await this.hooks.answers(active.port, Math.max(left, quietMs), () => this.closed || this.lastHeard !== since || this.ended(active))
+      if (this.closed) return
+      if (ok || this.lastHeard !== since) {
+        this.rescueSince = 0
+        return void (ok && this.heard())
+      }
     }
-    if (first === 'spare' && spare && this.spare === spare) return this.move(spare, 'went silent, so its spare takes over')
+    const spare = this.spare
+    if (spare && !this.ended(spare) && (await this.hooks.answers(spare.port, answerMs)) && !this.closed && this.spare === spare) return this.move(spare, 'went silent, so its spare takes over')
+    if (this.closed) return
     // What carries it is down: another tunnel through that would be just as silent.
     if (!(await this.hooks.carrier())) return void (this.lastHeard = Date.now() - this.times.quietMs + 1000)
     if (this.closed) return
@@ -223,7 +229,7 @@ export class SteadyTunnel {
     try {
       const { spare } = this
       if (spare) {
-        if (this.ended(spare) || spare.stalled?.()) return this.dropSpare()
+        if (this.ended(spare)) return this.dropSpare()
         if (Date.now() - this.spareChecked < this.times.spareCheckMs) return
         this.spareChecked = Date.now()
         const ok = (await this.hooks.answers(spare.port, this.times.answerMs)) || (await this.hooks.answers(spare.port, this.times.answerMs))
@@ -231,6 +237,7 @@ export class SteadyTunnel {
         if (!ok && this.spare === spare && Date.now() - this.lastHeard < this.times.quietMs) this.dropSpare()
         return
       }
+      if (this.hooks.noSpare) return
       this.spareDue ||= Date.now() + this.times.spareAfterMs
       if (Date.now() < this.spareDue || this.busy) return
       const halt = () => this.closed || !this.hooks.inUse()

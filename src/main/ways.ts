@@ -73,8 +73,8 @@ interface FreeEvent {
   signIn?: boolean
 }
 
-/** The network's own API didn't answer, so there was no server to try. */
-class SignInError extends Error {}
+/** The network's own API didn't answer, or gave this line no server, so there was none to try. */
+export class SignInError extends Error {}
 
 const FREE_READY_MS = 75_000
 /** Signing in through Tor first: Tor's own start, then the sign-in. */
@@ -212,27 +212,33 @@ export class FreeWays {
 
   async openNetwork(kind: PlacesKind, location: string | undefined, o: OpenOptions): Promise<Opened> {
     try {
-      return await this.startNetwork(kind, location, o)
+      return await this.startNetwork(kind, location, o, undefined, !!o.through || !this.installed('tor'))
     } catch (e) {
       if (!(e instanceof SignInError) || o.through || o.cancelled() || !this.installed('tor')) throw e
-      // Only signing in is blocked: do that one thing through Tor, then go straight to the servers.
-      this.log(`${WAY_NAMES[kind]}: its sign-in is blocked on this network (${e.message}), so Bridge signs in through Tor`, 'warn')
+      // Only signing in fails from here: do that one thing through Tor, then go straight to the servers.
+      // Opera's API tells Iranian addresses it has no server, whatever the hour; its servers take them.
+      this.log(`${WAY_NAMES[kind]}: signing in from this network gives no server (${e.message}), so Bridge signs in through Tor`, 'warn')
       o.progress?.(`Signing in to ${WAY_NAMES[kind]} through Tor`)
-      const tor = await this.openTor(undefined, { ...o, progress: undefined, apart: `sign-in-${kind}` })
+      const tor = await this.openTor(undefined, { ...o, progress: undefined, apart: `sign-in-${kind}` }).catch((why: Error) => {
+        if (o.cancelled()) throw why
+        this.log(`${WAY_NAMES[kind]}: Tor didn't open either (${why.message}), so Bridge goes on asking from here`, 'warn')
+      })
+      if (!tor) return await this.startNetwork(kind, location, o, undefined, true)
       try {
-        return await this.startNetwork(kind, location, o, tor.port)
+        return await this.startNetwork(kind, location, o, tor.port, true)
       } finally {
         await tor.stop()
       }
     }
   }
 
-  private async startNetwork(kind: PlacesKind, location: string | undefined, o: OpenOptions, signInThrough?: number): Promise<Opened> {
+  private async startNetwork(kind: PlacesKind, location: string | undefined, o: OpenOptions, signInThrough?: number, patient = false): Promise<Opened> {
     mkdirSync(this.dataDir, { recursive: true })
     const port = await freePort()
     const args = [kind, '--bind', `127.0.0.1:${port}`, '--dir', this.dataDir]
     if (location) args.push('--region', location)
     if (o.through) args.push('--upstream', `127.0.0.1:${o.through}`)
+    if (patient) args.push('--patient')
     if (signInThrough) args.push('--api-proxy', `127.0.0.1:${signInThrough}`)
     let ready = false
     let failure: Error | undefined

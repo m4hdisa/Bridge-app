@@ -189,10 +189,12 @@ const WARP_APART_MS = 40_000
 /** What carries a single way to its network: the computer's own line, or another free way. */
 type RelayKind = WayKind | 'none'
 /** How long a relay may stay silent before the next one starts beside it; Tor takes longer to open. */
-const RELAY_NEXT_MS = 12_000
+const RELAY_NEXT_MS = 20_000
 const RELAY_NEXT_TOR_MS = 20_000
-/** The own line's go when a relay had to help last time: enough to connect if it works again. */
-const RELAY_OWN_LINE_MS = 8_000
+/** The own line's go when a relay had to help last time: enough to connect if it works again, since a relay costs ping. */
+const RELAY_OWN_LINE_MS = 15_000
+/** A network that is signing in through Tor (see openNetwork) goes straight to its servers after that: worth this much more. */
+const RELAY_SIGN_IN_MS = 45_000
 const RELAY_OWN_LINE_TOR_MS = 12_000
 /** How long the relay that worked last is tried first, and one that died last. */
 const RELAY_REMEMBER_MS = 12 * 3600_000
@@ -1442,13 +1444,15 @@ export class Core extends EventEmitter {
     const errors: string[] = []
     let won: { relay: RelayKind; outer?: Opened; opened: Opened } | undefined
     const halt = () => cancelled() || !!won
+    let signingIn = false
     const attempt = async (relay: RelayKind): Promise<void> => {
       let outer: Opened | undefined
       let opened: Opened | undefined
       try {
         if (relay !== 'none') outer = await this.openHop({ kind: relay }, { cancelled: halt }, () => this.openWarpApart(halt))
         if (halt()) throw new Cancelled()
-        opened = await this.openHop(hop, { through: outer?.port, inside: relay === 'none' ? undefined : relay, cancelled: halt }, () => this.openWarpApart(halt))
+        const progress = relay === 'none' ? (text: string) => ((signingIn = true), this.progress(text)) : undefined
+        opened = await this.openHop(hop, { through: outer?.port, inside: relay === 'none' ? undefined : relay, cancelled: halt, progress }, () => this.openWarpApart(halt))
         if ((await quickPing(opened.port, 8000)) === undefined && (await quickPing(opened.port, 8000)) === undefined) throw new Error('connected, but nothing got through')
         if (halt()) throw new Cancelled()
         won = { relay, outer, opened }
@@ -1481,6 +1485,7 @@ export class Core extends EventEmitter {
       const helped = relay === 'none' && !!last && last !== 'none'
       const patience = hop.kind === 'firefox' ? Infinity : helped ? (slow ? RELAY_OWN_LINE_TOR_MS : RELAY_OWN_LINE_MS) : slow ? RELAY_NEXT_TOR_MS : RELAY_NEXT_MS
       await Promise.race([one, pauseUntil(patience, halt)])
+      if (relay === 'none' && signingIn && hop.kind !== 'tor') await Promise.race([one, pauseUntil(RELAY_SIGN_IN_MS, halt)])
     }
     const all = Promise.all(running)
     await Promise.race([all, pauseUntil(Infinity, halt)])
@@ -1658,15 +1663,18 @@ export class Core extends EventEmitter {
    * this network goes first and by itself, and only then the ways Fastest tries, side by side. The first that
    * carries real traffic; one that only says it is connected is no use to what runs inside it. A `spare`
    * goes one by one, on a gateway of its own: a burst of tunnels beside the one in use gets both cut.
+   * WireGuard starts a little later than the others unless it is what keeps working here: it wins nearly every race
+   * and Iranian lines may then hold it back, which everything inside it feels.
    */
   private async openWarpApart(stopped: () => boolean, patient = false, spare = false): Promise<Opened> {
     if (!this.paths.aether || !existsSync(this.paths.aether)) throw new Error('WARP core (aether.exe) not found; reinstall Bridge')
     await this.ensureWarpAccount(stopped)
     const net = await currentNetwork(this.paths.hello)
     const state = this.readWarpState()
-    const methods = this.readyMethods(['h2-hidden', 'h2', 'h3', 'wireguard'])
+    const methods: WarpMethod[] = ['h2-hidden', 'h2', 'h3']
+    const all = this.readyMethods([...methods, 'wireguard'])
     // Two hops are for an exit outside Iran, not for the fastest way.
-    const known = [this.apartWay, fastWay(state, net), knownWay(state, net, methods)].filter((w, i, all) => !!w && methods.includes(w.method) && !this.isChoked(w) && all.findIndex((x) => x?.peer === w.peer && x?.method === w.method) === i) as WarpWay[]
+    const known = [this.apartWay, fastWay(state, net), knownWay(state, net, all)].filter((w, i, ways) => !!w && all.includes(w.method) && !this.isChoked(w) && ways.findIndex((x) => x?.peer === w.peer && x?.method === w.method) === i) as WarpWay[]
     let won: WarpWinner | undefined
     const started: ChildProcess[] = []
     const halt = () => !!won || stopped()
@@ -1684,13 +1692,13 @@ export class Core extends EventEmitter {
     try {
       if (spare) {
         const all: (() => Promise<WarpWinner>)[] = [
-          ...methods.filter((m) => m !== 'wireguard').map((m) => async () => this.launchWarpApart(m, await freePort(), opts)),
+          ...methods.map((m) => async () => this.launchWarpApart(m, await freePort(), opts)),
           ...known.map((w) => async () => this.launchWarp(w.method, await freePort(), { ...opts, peer: w.peer, sni: w.name, style: w.style, timeoutMs: WARP_WAY_MS }))
         ]
         // The kind that works here first.
         const first = this.apartWay?.method
         const at = methods.findIndex((m) => m === first)
-        if (at > 0 && first !== 'wireguard') all.unshift(...all.splice(at, 1))
+        if (at > 0) all.unshift(...all.splice(at, 1))
         for (const launch of all) {
           if (halt()) break
           won = await add(launch()).catch(() => undefined)
@@ -1705,12 +1713,16 @@ export class Core extends EventEmitter {
         if (halt()) break
       }
       if (!halt()) for (const method of methods) add(this.launchWarpApart(method, await freePort(), opts))
+      if (!halt() && all.includes('wireguard')) add(pauseUntil(WARP_HEAD_START_MS, halt).then(async () => {
+        if (halt()) throw new Cancelled()
+        return this.launchWarpApart('wireguard', await freePort(), opts)
+      }))
       won ??= await Promise.any(attempts)
     } catch (e) {
       const check = () => {
         if (stopped()) throw new Cancelled()
       }
-      if (patient && !methods.includes('wireguard') && !stopped()) won = await this.wireguardAtLast(this.ownWarpAccount, check, stopped, opts)
+      if (patient && !all.includes('wireguard') && !stopped()) won = await this.wireguardAtLast(this.ownWarpAccount, check, stopped, opts)
       if (!won) throw new Error(e instanceof AggregateError ? e.errors.map((x) => (x instanceof Error ? x.message : x)).join('; ') : String(e))
     } finally {
       clearInterval(watch)
@@ -1747,7 +1759,9 @@ export class Core extends EventEmitter {
     const tunnel = new SteadyTunnel(keep(first), {
       name,
       open: (halt, spare) => open(halt, spare).then(keep),
-      answers: (port, ms) => answers(port, ms),
+      answers,
+      // Inside another tunnel a second one would only take from the same connection.
+      noSpare: !!through,
       carrier: async () => (through ? answers(through, 5000) : this.status.health?.internet?.ok !== false),
       inUse: () => this.status.state === 'running',
       log: (text, level) => this.log(text, level)

@@ -579,20 +579,32 @@ console.log('MTU finder')
           c.once('data', (d) => (r(Number(d)), c.destroy()))
           c.once('error', () => r(0))
         })
-      const times = { ...STEADY, spareAfterMs: 100, spareCheckMs: 400, spareAgainMs: 200, quietMs: 600, answerMs: 300, grudgeMs: 100 }
+      const times = { ...STEADY, spareAfterMs: 100, spareCheckMs: 400, spareAgainMs: 200, quietMs: 600, deadMs: 1500, answerMs: 300 }
       const first = await tunnel()
-      const t = new SteadyTunnel(first, { name: 'test', open: tunnel, answers: async (port, ms) => (alive.has(port) ? (await pause(10), true) : (await pause(ms), false)), carrier: async () => carrier, inUse: () => true, log: () => undefined }, times)
+      const answered = async (port: number, ms: number, halt = () => false) => {
+        for (const until = Date.now() + ms; Date.now() < until && !halt(); await pause(10)) if (alive.has(port)) return true
+        return false
+      }
+      const t = new SteadyTunnel(first, { name: 'test', open: tunnel, answers: answered, carrier: async () => carrier, inUse: () => true, log: () => undefined }, times)
       const { port } = await t.start()
       await pause(1500)
       same('it stays on the tunnel that works, with one spare', [await through(port), openings, t.moves], [first.port, 2, 0])
       const held = connect(port, '127.0.0.1')
       held.on('error', () => undefined).resume()
       const cut = new Promise<boolean>((r) => held.once('close', () => r(true)))
+      // As on the owner's line: silent for a while, then it goes on.
+      for (let i = 0; i < 2; i++) {
+        alive.delete(first.port)
+        await pause(700)
+        alive.add(first.port)
+        await pause(700)
+      }
+      same('silent for a while only: it stays, and nothing is cut', [t.moves, held.destroyed, await through(port)], [0, false, first.port])
       alive.delete(first.port)
       const t0 = Date.now()
       while (!t.moves && Date.now() - t0 < 5000) await pause(20)
       const second = await through(port)
-      same('silent: the spare takes over, and open connections are told', [second !== first.port && alive.has(second), await Promise.race([cut, pause(500)]), stopped.includes(first.port), Date.now() - t0 < 2500], [true, true, true, true])
+      same('silent: the spare takes over, and open connections are told', [second !== first.port && alive.has(second), await Promise.race([cut, pause(500)]), stopped.includes(first.port), Date.now() - t0 < 3000], [true, true, true, true])
       await pause(1500)
       carrier = false
       const before = openings

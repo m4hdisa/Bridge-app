@@ -93,11 +93,45 @@ func TestStartAsksAgainWhenTheOldServersFail(t *testing.T) {
 	n := &shortNetwork{has: map[string][]Server{}}
 	p := newPool(n, "", filepath.Join(t.TempDir(), "x.json"), &Route{resolver: newResolver()})
 	p.last = []Server{{Address: address, Region: "EU"}}
+	if signIn, err := p.start(context.Background()); err == nil || !signIn || n.asked != 2 {
+		t.Fatalf("nothing is given to this line at all: that is for signing in elsewhere, at once: %v %v %d", signIn, err, n.asked)
+	}
+	p.patient, n.asked = true, 0
 	if signIn, err := p.start(context.Background()); err == nil || signIn {
 		t.Fatalf("nothing works, and that is not the sign-in's fault: %v %v", signIn, err)
 	}
 	if n.asked != 2*shortTries {
 		t.Fatalf("asked %d times", n.asked)
+	}
+}
+
+// The sign-in stays the one the servers worked with, and the network isn't asked first.
+func TestStartsWithTheServersFromLastTime(t *testing.T) {
+	signedIn := make(chan string, 2)
+	server, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer server.Close()
+	go func() {
+		for {
+			c, err := server.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+			signedIn <- "asked"
+		}
+	}()
+	n := &shortNetwork{password: "new", has: map[string][]Server{}}
+	p := newPool(n, "", filepath.Join(t.TempDir(), "x.json"), &Route{resolver: newResolver()})
+	p.last = []Server{{Address: server.Addr().String(), Region: "EU", Password: "old", Seen: time.Now().Unix()}}
+	if p.startBefore(context.Background()) {
+		t.Fatal("a server that hangs up doesn't work")
+	}
+	if <-signedIn; n.asked != 0 || p.last[0].Password != "old" {
+		t.Fatalf("it is tried as it was, before the network is asked: %v %d", p.last, n.asked)
+	}
+	p.last[0].Seen = time.Now().Add(-2 * beforeFor).Unix()
+	if p.startBefore(context.Background()) || len(signedIn) != 0 {
+		t.Fatal("one from long ago is not tried first")
 	}
 }
 
