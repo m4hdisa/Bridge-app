@@ -53,8 +53,9 @@ jobs:
       - name: When the screen goes away
         if: '!cancelled()'
         run: |
+          set +e
           df -h / | tail -1; cat /proc/sys/kernel/core_pattern; ulimit -c
-          for how in pipe screen; do
+          for how in screen; do
             echo "== $how"
             Xvfb :77 -screen 0 1280x800x24 >/dev/null 2>&1 & x=$!
             sleep 2
@@ -66,6 +67,7 @@ jobs:
             ps -eo pid,pcpu,etime,args | grep "[b]ridge-vpn" | cut -c1-160
             sudo find / -xdev -newermt '-60 seconds' -size +20M -not -path '/proc/*' 2>/dev/null | xargs -r -d '\n' sudo ls -lh | head -20
             tail -c 1500 /tmp/app-$how.log 2>/dev/null
+            coredumpctl list --no-pager | tail -20; sudo ls -lhs /var/lib/systemd/coredump | head; coredumpctl info --no-pager -1 2>/dev/null | head -50 | cut -c1-200
             pkill -x bridge-vpn; sleep 2; pkill -9 -x bridge-vpn; kill $x 2>/dev/null; sleep 2
           done
           true
