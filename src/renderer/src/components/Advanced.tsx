@@ -18,6 +18,9 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from '@
 /** A choice under a picture: a soft button, as wide as its neighbours. */
 const quiet = 'h-9 w-full min-w-0 gap-1.5 rounded-lg border-transparent bg-muted/60 ps-3 pe-2.5 font-medium shadow-none hover:bg-muted @max-[34rem]:gap-0.5 @max-[34rem]:ps-2 @max-[34rem]:pe-1 @max-[34rem]:text-xs'
 
+/** Where the relay leaves from: smaller, under its name. */
+const small = 'h-7 w-full min-w-0 gap-1 rounded-md border-transparent bg-muted/35 ps-2.5 pe-2 text-xs font-normal shadow-none hover:bg-muted @max-[34rem]:ps-1.5 @max-[34rem]:pe-1'
+
 /** What carries the tunnel: chosen by Bridge, nothing, or a tunnel of its own. */
 type Carrier = Relay | Hop
 
@@ -178,7 +181,17 @@ function Drawing({ a, run, presets }: { a: ReturnType<typeof useAdvanced>; run: 
           onChange={(v) => choose({ carrier: v === 'auto' || v === 'none' ? v : hopOf(v), tunnel })}
         />
       ),
-      note: relayNote,
+      // A relay with places of its own: where it leaves from. With WARP inside that is WARP's exit too,
+      // as Cloudflare answers from near where the connection comes from; otherwise it is about speed.
+      note:
+        typeof carrier === 'object' && hasPlaces(carrier.kind) ? (
+          <span className="flex w-full flex-col items-center gap-1.5">
+            {relayNote}
+            <HopPlace key={carrier.kind} className={small} hop={carrier} onChange={(location) => choose({ carrier: { ...carrier, location: location || undefined }, tunnel })} />
+          </span>
+        ) : (
+          relayNote
+        ),
       depth: outer || (auto && path === 'idle') ? 2 : 1,
       tunnel: !!outer,
       dashed: !outer
