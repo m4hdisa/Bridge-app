@@ -2,17 +2,20 @@
 // no system proxy change), and prints what each carries. Safe to run on a VPS.
 //   npx tsx scripts/waystest.ts               every way and combination, as the app's full test does
 //   npx tsx scripts/waystest.ts --interrupt   connects while the full test runs
+//   npx tsx scripts/waystest.ts --alone       pretend networks on which WARP fails while other ways are tested
 //   npx tsx scripts/waystest.ts --connect     connects Bridge's core through some of them, as the app does
 //   npx tsx scripts/waystest.ts --only warp>opera,tor
 //   npx tsx scripts/waystest.ts --own links.txt --connect --only opera>server:1   also the servers of these links
 import { mkdirSync, readFileSync } from 'node:fs'
+import { connect as dial, createServer, type AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { Core } from '../src/main/core'
 import { extractLinks, parseLink } from '../src/main/parser'
 import { quickExit, quickPing } from '../src/main/speedtest'
 import { DEFAULT_SETTINGS } from '../src/main/store'
-import { newWayServer } from '../src/main/ways'
-import { waysToTest, type Hop, type WayKind, type WayTry } from '../src/shared/ways'
+import { newWayServer, type Opened } from '../src/main/ways'
+import { runWayTest } from '../src/main/waytest'
+import { waysToTest, type Hop, type WayKind, type WayTest, type WayTry } from '../src/shared/ways'
 
 const root = join(__dirname, '..')
 const arg = (name: string) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined)
@@ -76,7 +79,75 @@ async function interrupt(): Promise<number> {
   return ok && still ? 0 : 1
 }
 
-void (process.argv.includes('--connect') ? connect() : process.argv.includes('--interrupt') ? interrupt() : all()).then(
+/** A local SOCKS proxy on the plain internet; it goes silent `cutAfterMs` after opening. */
+function plainProxy(cutAfterMs = Infinity): Promise<Opened> {
+  const openedAt = Date.now()
+  const silent = () => Date.now() - openedAt > cutAfterMs
+  const server = createServer((c) => {
+    c.on('error', () => undefined)
+    let got = Buffer.alloc(0)
+    let greeted = false
+    const read = (d: Buffer) => {
+      got = Buffer.concat([got, d])
+      if (!greeted && got.length >= 3) (greeted = true), (got = got.subarray(2 + got[1])), c.write(Buffer.from([5, 0]))
+      if (!greeted || got.length < 10) return
+      if (got[1] !== 1) return void c.end(Buffer.from([5, 7, 0, 1, 0, 0, 0, 0, 0, 0]))
+      const name = got[3] === 3
+      const end = name ? 5 + got[4] : 8
+      if (got.length < end + 2) return
+      const host = name ? got.subarray(5, end).toString() : got.subarray(4, 8).join('.')
+      c.off('data', read)
+      const out = dial({ host, port: got.readUInt16BE(end) }, () => c.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0])))
+      out.on('error', () => c.destroy())
+      out.on('close', () => c.destroy())
+      c.on('close', () => out.destroy())
+      c.on('data', (b) => !silent() && out.write(b))
+      out.on('data', (b) => !silent() && c.write(b))
+    }
+    c.on('data', read)
+  })
+  return new Promise((done) => server.listen(0, '127.0.0.1', () => done({ port: (server.address() as AddressInfo).port, stop: async () => void server.close() } as Opened)))
+}
+
+/** What the full test makes of WARP when it does badly in the crowd: each opening of WARP does what its turn in `turns` says. */
+async function alone(): Promise<number> {
+  let failed = 0
+  const cases: { name: string; turns: ('fails' | 'cut' | 'holds')[]; state: string; opened: number }[] = [
+    { name: 'fails among the others, works alone', turns: ['fails', 'fails', 'holds'], state: 'ok', opened: 3 },
+    { name: 'cut among the others, works alone', turns: ['cut', 'holds'], state: 'ok', opened: 2 },
+    { name: 'cut alone once, then holds', turns: ['cut', 'cut', 'holds'], state: 'ok', opened: 3 },
+    { name: 'never works', turns: ['fails', 'fails', 'fails'], state: 'fail', opened: 3 },
+    { name: 'always cut', turns: ['cut', 'cut', 'cut'], state: 'cut', opened: 3 },
+    { name: 'works at once: not tried again', turns: ['holds'], state: 'ok', opened: 1 }
+  ]
+  const results = await Promise.all(
+    cases.map(async (c) => {
+      const test: WayTest = { running: true, startedAt: Date.now(), tries: [{ hops: [{ kind: 'warp' }], state: 'waiting' }, { hops: [{ kind: 'opera' }], state: 'waiting' }] }
+      let turn = 0
+      let before = 0
+      await runWayTest(test, {
+        // The last opening is the one that confirms the winner.
+        open: async (hop) => {
+          if (hop.kind !== 'warp') return plainProxy()
+          if (test.step !== 'confirm') before++
+          const does = c.turns[Math.min(turn++, c.turns.length - 1)]
+          if (does === 'fails') throw new Error('no working gateway')
+          return plainProxy(does === 'cut' ? 12_000 : undefined)
+        },
+        name: (h) => h.kind, log: (text) => process.argv.includes('--verbose') && console.log('   ', c.name, '|', text), show: () => undefined, stopped: () => false
+      })
+      return { c, x: test.tries[0], before, best: test.best }
+    })
+  )
+  for (const { c, x, before, best } of results) {
+    const ok = x.state === c.state && before === c.opened && best !== undefined
+    if (!ok) failed++
+    console.log(`${ok ? 'ok  ' : 'FAIL'} WARP ${c.name}: ${x.state}, opened ${before} times${x.error ? ` (${x.error})` : ''}`)
+  }
+  return failed
+}
+
+void (process.argv.includes('--alone') ? alone() : process.argv.includes('--connect') ? connect() : process.argv.includes('--interrupt') ? interrupt() : all()).then(
   (failed) => process.exit(failed ? 1 : 0),
   (e) => (console.error(e), process.exit(1))
 )

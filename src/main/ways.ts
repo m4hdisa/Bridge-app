@@ -49,6 +49,8 @@ export interface OpenOptions {
   /** What that tunnel is. */
   inside?: string
   cancelled: () => boolean
+  /** Nothing else is being opened: plain WARP takes the time, and the last resort, that connecting has. */
+  patient?: boolean
   /** Set for a Tor that only carries a sign-in: it keeps its files apart, since another Tor may be running. */
   apart?: string
   progress?: (text: string) => void

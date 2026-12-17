@@ -124,8 +124,8 @@ export interface WayTest {
   startedAt: number
   finishedAt?: number
   tries: WayTry[]
-  /** What the test does besides opening the ways: watching the best few, then opening the winner once more. */
-  step?: 'hold' | 'confirm'
+  /** What the test does besides opening the ways: watching the best few, WARP once more with nothing else running, then opening the winner again. */
+  step?: 'hold' | 'alone' | 'confirm'
   /** The best way was closed, opened again from nothing, and still worked. */
   confirmed?: boolean
   /** Index in `tries` of the one Bridge chose. */

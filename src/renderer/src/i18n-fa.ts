@@ -133,6 +133,7 @@ export const fa: Record<string, string> = {
   'only inside a relay': 'فقط داخل رله',
   'None needed: tunnels get through alone': 'لازم نیست: تونل‌ها خودشان رد می‌شوند',
   'Trying once more…': 'یک بار دیگر امتحان می‌شود…',
+  'Trying WARP once more, with nothing else running…': 'WARP یک بار دیگر به‌تنهایی امتحان می‌شود…',
   'Measuring the speed…': 'در حال اندازه‌گیری سرعت…',
   'Checking that it stays up…': 'بررسی می‌شود که قطع نشود…',
   '{n} of {total} requests got lost': '{n} از {total} درخواست گم شد',
