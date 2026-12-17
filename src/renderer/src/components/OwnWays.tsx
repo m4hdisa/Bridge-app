@@ -1,7 +1,7 @@
 // For days when the internet is cut off: emergency mode, and the ways the user sets up once, beforehand
 // (src/main/emergency.ts and ownways.ts).
 import { useEffect, useState, type ReactNode } from 'react'
-import { Check, ClipboardCopy, Copy, FolderOpen, LifeBuoy, LoaderCircle, Luggage, ShieldAlert, Trash2, TriangleAlert, X } from 'lucide-react'
+import { Check, ClipboardCopy, Cloud, Copy, FolderOpen, LifeBuoy, LoaderCircle, Luggage, ShieldAlert, Trash2, TriangleAlert, X } from 'lucide-react'
 import type { AppState, CoreStatus, DnsFound, KitResult, OwnWaysInfo, PrepareInfo, PrepareStep, ServerProfile } from '../../../shared/types'
 import { WAY_NAMES, type OwnKind } from '../../../shared/ways'
 import { api, type PageProps } from '../App'
@@ -190,6 +190,70 @@ export function PrepareRow({ state, open, run, onOwnWays }: { state: AppState; o
         </div>
         <p className="text-warning text-xs">{t('Whoever has your own file can use your servers. Give others only the one for friends.')}</p>
       </div>
+    </WayRow>
+  )
+}
+
+/** Makes a server on the user's Cloudflare account. It then sits among their own servers, so this row has no state. */
+export function CloudRow({ open, run }: { open: OpenWay; run: PageProps['run'] }) {
+  const [token, setToken] = useState('')
+  const [domain, setDomain] = useState('')
+  const [busy, setBusy] = useState(false)
+  const isOpen = open.id === 'cloud'
+  const make = async () => {
+    setBusy(true)
+    await run(
+      async () => {
+        const made = await api.makeCloudServer(token.trim(), domain.trim())
+        setToken('')
+        return made
+      },
+      (r) => t('{host} is now among your own servers. It may take a few minutes to answer.', { host: r.host })
+    )
+    setBusy(false)
+  }
+  return (
+    <WayRow
+      id="cloud"
+      color="#F6821F"
+      icon={<Cloud className="size-5" />}
+      title={t('Your own server on Cloudflare')}
+      description={t('Free, made by Bridge in a few clicks. Works as long as Cloudflare opens.')}
+      selected={false}
+      onUse={isOpen ? undefined : () => open.toggle('cloud')}
+      useLabel={t('Make one')}
+      open={open}
+    >
+      <Steps>
+        {[
+          <span key="1">{t("Make a free account on cloudflare.com. One you use for nothing else is wiser: Cloudflare's terms don't allow VPNs on it, and it may close the account.")}</span>,
+          <span key="2">{t('Under My Profile, API Tokens, press Create Token and take the template “Edit Cloudflare Workers”. Choose your account, and all its domains if you have any.')}</span>,
+          <form
+            key="3"
+            className="flex w-full max-w-xl flex-col gap-3"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void make()
+            }}
+          >
+            <span>{t('Paste the token. Bridge uses it once and does not keep it; afterwards you can delete it on that page.')}</span>
+            <Input dir="ltr" type="password" autoComplete="off" aria-label={t('Cloudflare token')} placeholder={t('Cloudflare token')} value={token} onChange={(e) => setToken(e.target.value)} className="font-mono text-xs" />
+            <Input dir="ltr" aria-label={t('Your own domain (optional)')} placeholder="vpn.example.com" spellCheck={false} value={domain} onChange={(e) => setDomain(e.target.value)} className="font-mono text-xs" />
+            <span className="text-muted-foreground text-xs">
+              {t('Optional: a name under a domain that is already on this Cloudflare account. Without one the server gets a workers.dev address, which many providers in Iran block.')}
+            </span>
+            <Button type="submit" variant="outline" className="self-start" disabled={!token.trim() || busy}>
+              {busy && <LoaderCircle className="animate-spin" />}
+              {busy ? t('Making your server…') : t('Make my server')}
+            </Button>
+          </form>
+        ]}
+      </Steps>
+      <Note>
+        {t(
+          "Web pages, downloads and Telegram, but no voice calls or games: Cloudflare passes no UDP. The free plan allows 100,000 connections a day. Sites that are on Cloudflare themselves go through nat64.net, a public gateway run by others: it sees which sites, not what you do there, and may keep logs. Not made or endorsed by Cloudflare."
+        )}
+      </Note>
     </WayRow>
   )
 }

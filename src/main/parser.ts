@@ -290,6 +290,8 @@ function parseVless(link: string): ServerProfile {
     server_port: u.port,
     uuid: u.user,
     flow: p.get('flow') || undefined,
+    // Bridge's own mark on a server it made on Cloudflare, which passes no UDP (see cloudflare.ts).
+    network: p.get('tcpOnly') === '1' ? 'tcp' : undefined,
     tls: buildTls({
       security: p.get('security'),
       sni: p.get('sni'),

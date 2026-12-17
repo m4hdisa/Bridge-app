@@ -13,7 +13,7 @@ import { AdvancedCard } from '@/components/Advanced'
 import { FoldButton, foldedCard, foldedHeader, foldTitle, useFolded } from '@/components/Fold'
 import { COLOR, FreeRow, PlaceGrid, useTested, warpPlaces, WayIcon, WayRow, type OpenWay, type Place } from '@/components/Ways'
 import type { WayTry } from '../../../shared/ways'
-import { EmergencyRow, OwnWayRow, PrepareRow, useOwnWays } from '@/components/OwnWays'
+import { CloudRow, EmergencyRow, OwnWayRow, PrepareRow, useOwnWays } from '@/components/OwnWays'
 import { FullTestCard } from '@/components/WayTest'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -146,6 +146,7 @@ export function Servers({ state, status, run }: PageProps) {
             {OWN_KINDS.map((kind) => (
               <OwnWayRow key={kind} kind={kind} info={ownWays} onInfo={setOwnWays} server={byKind(kind)} selected={!!pickedId && byKind(kind)?.id === pickedId} open={openWay} run={run} />
             ))}
+            <CloudRow open={openWay} run={run} />
           </div>
         </Card>
 

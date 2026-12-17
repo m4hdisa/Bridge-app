@@ -713,6 +713,8 @@ export interface BridgeApi {
   useOwnWay(kind: OwnKind): Promise<void>
   /** Puts the script for Google on the clipboard. */
   copyGoogleScript(): Promise<void>
+  /** Puts a server of the user's own on their Cloudflare account and adds it. `domain` may be empty. The token isn't kept. */
+  makeCloudServer(token: string, domain: string): Promise<{ host: string; shared: boolean }>
   /** Has Windows trust the Google relay's certificate, or forget it; Windows asks the user itself. */
   setGoogleCert(install: boolean): Promise<OwnWaysInfo>
   /** Puts the command for the user's server on the clipboard. */

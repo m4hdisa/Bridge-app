@@ -54,6 +54,7 @@ const api: BridgeApi = {
   removeOwnWay: invoke('removeOwnWay'),
   useOwnWay: invoke('useOwnWay'),
   copyGoogleScript: invoke('copyGoogleScript'),
+  makeCloudServer: invoke('makeCloudServer'),
   setGoogleCert: invoke('setGoogleCert'),
   copyDnsScript: invoke('copyDnsScript'),
   getPrepareInfo: invoke('getPrepareInfo'),

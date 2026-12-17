@@ -395,6 +395,10 @@ export function createMockBridge(): BridgeApi {
       return structuredClone(ownWays)
     },
     copyGoogleScript: async () => undefined,
+    makeCloudServer: async (_token, domain) => {
+      await wait(1500)
+      return { host: domain || 'site-1a2b3c4d5e.example.workers.dev', shared: !domain }
+    },
     copyDnsScript: async () => undefined,
     findDns: async (near) => {
       const total = near ? 4000 : 60

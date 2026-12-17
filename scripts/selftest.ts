@@ -25,6 +25,7 @@ import { SteadyTunnel, STEADY } from '../src/main/steady'
 import { dnsFrom, dnsLink, dnsServerScript, friendFrom, scriptIds, WebOnlyPort } from '../src/main/ownways'
 import { emergencyOrder, raceWays } from '../src/main/emergency'
 import { readKit } from '../src/main/kit'
+import { cloudLink, CloudflareError, hostName, makeCloudServer } from '../src/main/cloudflare'
 import { downloadTo, sha256Of } from '../src/main/download'
 import { bestWay, canNest, hopsKey, relayOrder, wayScore, waysToTest, wayTitle, type WayTry } from '../src/shared/ways'
 import type { DirectDns } from '../src/main/resolve'
@@ -643,6 +644,38 @@ console.log('MTU finder')
       same('a way that says nothing is left, and Connect ends a download', [silent.includes('nothing arrived'), await failed(downloadTo(url, file, () => new Promise(() => undefined), { signal: stop.signal }))], [true, 'Cancelled'])
       site.close()
       rmSync(dir2, { recursive: true, force: true })
+    }
+    console.log('\nA server on Cloudflare (a stand-in for its API):')
+    {
+      same('a domain as people paste it', ['https://VPN.Example.com/a', 'vpn.example.com.', 'localhost', 'a b.com', '1.2.3.4'].map(hostName), ['vpn.example.com', 'vpn.example.com', undefined, undefined, undefined])
+      const token = 'a'.repeat(40)
+      let calls: string[] = []
+      let metadata: { bindings: { name: string; text: string }[] } | undefined
+      const api = (answers: Record<string, unknown>): typeof fetch => async (url, init) => {
+        const key = `${init?.method} ${String(url).replace('https://api.cloudflare.com/client/v4', '').replace(/\?.*/, '')}`
+        calls.push(key)
+        if (init?.body instanceof FormData) metadata = JSON.parse(await (init.body.get('metadata') as Blob).text())
+        const found = Object.entries(answers).find(([k]) => key === k)
+        if ((init?.headers as Record<string, string>).Authorization !== `Bearer ${token}`) return new Response('{"success":false,"errors":[{"code":9109}]}', { status: 403 })
+        return found ? Response.json({ success: true, errors: [], result: found[1] }) : Response.json({ success: false, errors: [{ code: 10007, message: 'x' }], result: null }, { status: 404 })
+      }
+      const script = '/accounts/acc/workers/scripts/site-' + (await import('node:crypto')).createHash('sha256').update('acc').digest('hex').slice(0, 10)
+      const name = script.split('/').pop()!
+      const base = { 'GET /accounts': [{ id: 'acc' }], 'PUT /accounts/acc/workers/subdomain': { subdomain: 'new' }, [`PUT ${script}`]: {}, [`POST ${script}/subdomain`]: {} }
+      const known = 'b831381d-6324-4d53-ad4f-8cda48b30811'
+      const first = await makeCloudServer({ token: `Bearer ${token}`, idFor: () => undefined }, api(base))
+      const server = parseLink(first.link)
+      same('a new account: a workers.dev name is taken first, and the link carries the very ID that was uploaded', [first.host, first.shared, calls.length, server.outbound.uuid === metadata?.bindings[0].text, server.outbound.network], [`${name}.new.workers.dev`, true, 5, true, 'tcp'])
+      const own = { ...base, 'GET /accounts/acc/workers/subdomain': { subdomain: 'old' }, 'GET /zones': [{ id: 'z', name: 'example.com' }, { id: 'z2', name: 'b.example.com' }], 'GET /zones/z2/dns_records': [], 'GET /accounts/acc/workers/domains': [], 'PUT /accounts/acc/workers/domains': {} }
+      const second = await makeCloudServer({ token, domain: 'a.b.example.com', idFor: (h) => (h.includes('a.b.example.com') ? known : undefined) }, api(own))
+      same('a domain of their own; a server already in use keeps its ID', [second.host, second.shared, metadata?.bindings[0].text, second.link.startsWith(`vless://${known}@a.b.example.com:443`)], ['a.b.example.com', false, known, true])
+      const refusal = (o: { token?: string; domain?: string }, answers: Record<string, unknown>) => ((calls = []), makeCloudServer({ token, idFor: () => undefined, ...o }, api(answers)).then(() => 'made', (e: Error) => (e instanceof CloudflareError ? e.message.split(/[;,.]/)[0] : 'other')))
+      const inUse = await refusal({ domain: 'a.b.example.com' }, { ...own, 'GET /zones/z2/dns_records': [{}] })
+      same('a name that is in use is left alone', [inUse, calls.some((c) => !c.startsWith('GET'))], ['This name is already in use', false])
+      same('refusals are told apart from a blocked network', [await refusal({ token: 'x' }, base), await refusal({ token: 'b'.repeat(40) }, base), await refusal({ domain: 'a.other.com' }, own), await refusal({}, { ...base, 'GET /accounts': [{ id: 'a' }, { id: 'b' }] })], ["This isn't a Cloudflare token", 'Cloudflare refused the token', "This domain isn't in the Cloudflare account", 'This token opens more than one account'])
+      const blocked = await makeCloudServer({ token, idFor: () => undefined }, async () => new Response('<html>', { status: 403 })).catch((e) => e)
+      same('a block page is not Cloudflare refusing', blocked instanceof CloudflareError, false)
+      same('the link opens the same in a kit', parseLink(cloudLink(known, 'x.example.com')).outbound.network, 'tcp')
     }
     console.log('\nWays the user sets up:')
     {

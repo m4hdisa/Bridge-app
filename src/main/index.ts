@@ -17,6 +17,7 @@ import { forgetLan } from './lan'
 import { clearSystemProxy, flushDns, isAdmin, listProcesses, relaunchAsAdmin, stopLeftoverEngines } from './system'
 import { checkForUpdate, latestRelease, runInstaller, type Release } from './updater'
 import { downloadTo, type Fetcher } from './download'
+import { CloudflareError, makeCloudServer } from './cloudflare'
 import { KIT_MAX_BYTES, kitReadme, readKit, type Kit } from './kit'
 import { isWarp, isWarpConfig, newWarpConfig, newWarpServer } from './warp'
 import { isFirefox, newFirefoxServer } from './firefox'
@@ -699,23 +700,23 @@ function setUpdate(u: UpdateStatus): void {
 }
 
 /**
- * Asks GitHub on this network itself, then through the VPN when connected. `open`: the user waits for it, so
+ * Asks a site on this network itself, then through the VPN when connected. `open`: the user waits for it, so
  * when neither answers Bridge also opens a way only for this.
  */
-async function reachGithub<T>(what: string, open: boolean, use: (get: Fetcher, signal?: AbortSignal) => Promise<T>): Promise<T> {
+async function reach<T>(what: string, open: boolean, use: (get: Fetcher, signal?: AbortSignal) => Promise<T>): Promise<T> {
   try {
     // net.fetch uses Chromium's network stack, so it follows the Windows proxy settings.
     return await use((url, init) => net.fetch(url, init))
   } catch (e) {
-    if (!core.vpnPort && !open) throw e
-    core.log(`${what}: GitHub didn't answer directly (${e instanceof Error ? e.message : e}), trying ${core.vpnPort ? 'through the VPN' : 'every other way'}`)
+    if ((!core.vpnPort && !open) || e instanceof CloudflareError) throw e
+    core.log(`${what}: no answer directly (${e instanceof Error ? e.message : e}), trying ${core.vpnPort ? 'through the VPN' : 'every other way'}`)
     return core.withAnyWay((port, signal) => use(fetcherVia(port), signal))
   }
 }
 
 /** Into `file`, going on over the next way where the last one stopped, and checked against GitHub's own hash. */
 async function downloadInstaller(r: Pick<Release, 'installerUrl' | 'size' | 'sha256'>, file: string, onProgress?: (fraction: number) => void): Promise<void> {
-  await reachGithub('Bridge download', true, (get, signal) => downloadTo(r.installerUrl!, file, get, { size: r.size, sha256: r.sha256, signal, onProgress }))
+  await reach('Bridge download', true, (get, signal) => downloadTo(r.installerUrl!, file, get, { size: r.size, sha256: r.sha256, signal, onProgress }))
 }
 
 /** Background checks stay quiet on failure (no internet, GitHub blocked); the UI check shows the error. */
@@ -724,7 +725,7 @@ async function checkUpdate(quiet: boolean): Promise<void> {
   const before = update
   setUpdate({ ...update, state: 'checking', error: undefined })
   try {
-    const result = await reachGithub('Update check', !quiet, (get) => withTime(checkForUpdate(get), 15_000))
+    const result = await reach('Update check', !quiet, (get) => withTime(checkForUpdate(get), 15_000))
     if (result.update && result.update.version !== before.update?.version) core.log(`Bridge ${result.update.version} is available (this is ${result.current})`)
     setUpdate(result)
   } catch (e) {
@@ -842,7 +843,7 @@ async function saveKit(): Promise<{ folder: string; installer: boolean } | undef
   let installer: string | undefined
   setPreparing('installer')
   try {
-    const latest = await reachGithub('Installer for the kit', true, (get) => withTime(latestRelease(get), 15_000))
+    const latest = await reach('Installer for the kit', true, (get) => withTime(latestRelease(get), 15_000))
     if (latest.installerUrl) {
       const name = `Bridge Setup ${latest.version}.exe`
       await downloadInstaller(latest, join(folder, name))
@@ -1130,6 +1131,14 @@ handle('setDns', (setup: string | DnsSetup) => {
   return core.own.info()
 })
 handle('copyDnsScript', (domain: string) => clipboard.writeText(dnsServerScript(String(domain ?? ''))))
+/** The token is used for this and forgotten; the result is a server like any other. */
+handle('makeCloudServer', async (token: string, domain: string) => {
+  const idFor = (hosts: string[]) => store.state.servers.map((s) => s.outbound).find((x) => x.type === 'vless' && x.network === 'tcp' && hosts.includes(String(x.server)))?.uuid as string | undefined
+  const made = await reach('Cloudflare', true, (get) => makeCloudServer({ token: String(token), domain: String(domain ?? ''), idFor }, get))
+  addLinks([made.link])
+  core.log(`Your server on Cloudflare is ready: ${made.host}`)
+  return { host: made.host, shared: made.shared }
+})
 handle('getPrepareInfo', () => prepareInfo())
 handle('prepare', () => prepare())
 handle('saveKit', () => saveKit())

@@ -956,6 +956,31 @@ export const fa: Record<string, string> = {
   'There was nothing new in this kit': 'چیز تازه‌ای در این بسته نبود',
   'Bridge is busy; try again in a moment': 'Bridge مشغول است؛ کمی بعد دوباره امتحان کنید',
 
+  // A server on Cloudflare
+  'Your own server on Cloudflare': 'سرور شخصی روی Cloudflare',
+  'Free, made by Bridge in a few clicks. Works as long as Cloudflare opens.': 'رایگان، و Bridge آن را با چند کلیک می‌سازد. تا وقتی Cloudflare باز شود کار می‌کند.',
+  'Make one': 'ساختن',
+  "Make a free account on cloudflare.com. One you use for nothing else is wiser: Cloudflare's terms don't allow VPNs on it, and it may close the account.":
+    'در cloudflare.com یک حساب رایگان بسازید. بهتر است حسابی باشد که برای کار دیگری لازمش ندارید: قوانین Cloudflare اجازه‌ی VPN نمی‌دهد و ممکن است حساب را ببندد.',
+  'Under My Profile, API Tokens, press Create Token and take the template “Edit Cloudflare Workers”. Choose your account, and all its domains if you have any.':
+    'در My Profile، بخش API Tokens، دکمه‌ی Create Token را بزنید و قالب «Edit Cloudflare Workers» را بردارید. حساب خودتان را انتخاب کنید و اگر دامنه دارید، همه‌ی دامنه‌هایش را.',
+  'Paste the token. Bridge uses it once and does not keep it; afterwards you can delete it on that page.': 'توکن را اینجا بچسبانید. Bridge یک بار از آن استفاده می‌کند و نگهش نمی‌دارد؛ بعد از آن می‌توانید در همان صفحه پاکش کنید.',
+  'Cloudflare token': 'توکن Cloudflare',
+  'Your own domain (optional)': 'دامنه‌ی خودتان (اختیاری)',
+  'Optional: a name under a domain that is already on this Cloudflare account. Without one the server gets a workers.dev address, which many providers in Iran block.':
+    'اختیاری: نامی زیر دامنه‌ای که همین حالا روی این حساب Cloudflare است. بدون آن، سرور نشانی workers.dev می‌گیرد که خیلی از اینترنت‌های ایران آن را بسته‌اند.',
+  'Making your server…': 'در حال ساختن سرور…',
+  'Make my server': 'سرورم را بساز',
+  '{host} is now among your own servers. It may take a few minutes to answer.': '{host} به سرورهای خودتان اضافه شد. شاید چند دقیقه طول بکشد تا جواب بدهد.',
+  "Web pages, downloads and Telegram, but no voice calls or games: Cloudflare passes no UDP. The free plan allows 100,000 connections a day. Sites that are on Cloudflare themselves go through nat64.net, a public gateway run by others: it sees which sites, not what you do there, and may keep logs. Not made or endorsed by Cloudflare.":
+    'برای سایت‌ها، دانلود و تلگرام؛ نه تماس صوتی و بازی، چون Cloudflare از UDP پشتیبانی نمی‌کند. طرح رایگان روزی ۱۰۰٬۰۰۰ اتصال می‌دهد. سایت‌هایی که خودشان روی Cloudflare هستند از nat64.net می‌گذرند، درگاهی عمومی که دیگران اداره‌اش می‌کنند: می‌بیند کدام سایت‌ها باز می‌شوند، نه اینکه در آن‌ها چه می‌کنید، و شاید گزارش نگه دارد. ساخته یا تأییدشده‌ی Cloudflare نیست.',
+  "This isn't a Cloudflare token": 'این توکن Cloudflare نیست',
+  "This isn't a domain name": 'این نام دامنه نیست',
+  'Cloudflare refused the token. Make it with the template “Edit Cloudflare Workers”': 'Cloudflare توکن را نپذیرفت. آن را با قالب «Edit Cloudflare Workers» بسازید',
+  'This token opens more than one account; choose one when you make it': 'این توکن به بیش از یک حساب دسترسی دارد؛ موقع ساختنش فقط یکی را انتخاب کنید',
+  "This domain isn't in the Cloudflare account, or the token may not use it": 'این دامنه در حساب Cloudflare نیست، یا توکن اجازه‌ی استفاده از آن را ندارد',
+  'This name is already in use; choose another, such as a new subdomain': 'این نام الان در حال استفاده است؛ نام دیگری انتخاب کنید، مثلاً یک زیردامنه‌ی تازه',
+
   // Time
   '{time} ago': '{time} پیش'
 }

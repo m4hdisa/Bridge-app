@@ -355,7 +355,7 @@ const APP_SLOTS_SPARE = 8
 /** Whether a server passes TCP alone: its kind says so, or the local program behind it does. */
 async function carriesTcpOnly(server: ServerProfile): Promise<boolean> {
   const o = server.outbound as Record<string, unknown>
-  if (o.type === 'http' || o.type === 'ssh') return true
+  if (o.type === 'http' || o.type === 'ssh' || o.network === 'tcp') return true
   return o.type === 'socks' && o.server === '127.0.0.1' && typeof o.server_port === 'number' ? refusesUdp(o.server_port) : false
 }
 
