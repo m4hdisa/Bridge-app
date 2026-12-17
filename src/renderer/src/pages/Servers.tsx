@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
 import { FREE_KINDS } from '../../../shared/ways'
 import { byPing, CloudflareMark, countryName, FASTEST, Flag, LatencyPill, PageHeader, RoundFlag, warpLocation, warpUsesPsiphon, FirefoxMark } from '@/components/common'
+import { byPublicScore } from '../../../shared/publicscore'
 import { AdvancedCard } from '@/components/Advanced'
 import { FoldButton, foldedCard, foldedHeader, foldTitle, useFolded } from '@/components/Fold'
 import { COLOR, FreeRow, PlaceGrid, useTested, warpPlaces, WayIcon, WayRow, type OpenWay, type Place } from '@/components/Ways'
@@ -118,7 +119,7 @@ export function Servers({ state, status, run }: PageProps) {
             <FirefoxRow server={firefox} selectedId={pickedId} connected={connected} tested={tested('firefox')} open={openWay} run={run} />
             <PublicRow
               sub={publicSub}
-              servers={publicSub ? byPing(state.servers.filter((s) => s.subscriptionId === publicSub.id)) : []}
+              servers={publicSub ? byPublicScore(state.servers.filter((s) => s.subscriptionId === publicSub.id)) : []}
               selectedId={state.selectedServerId}
               pinging={state.pinging}
               status={state.publicStatus}
@@ -211,7 +212,7 @@ function publicStep(status: NonNullable<AppState['publicStatus']>): string {
     case 'measure':
       return t('Trying real traffic through {n} of them…', { n: status.n ?? 0 })
     case 'speed':
-      return t('Measuring the speed and ping of the best {n}…', { n: status.n ?? 0 })
+      return t('Checking how fast and steady the best {n} are…', { n: status.n ?? 0 })
   }
 }
 
@@ -296,7 +297,7 @@ function PublicDialog({ open, onOpenChange, run }: { open: boolean; onOpenChange
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t('Use free public configs?')}</DialogTitle>
-          <DialogDescription>{t('Bridge downloads public lists from GitHub, tests about 400 configs on your network and keeps the {n} fastest. This takes up to 3 minutes and uses up to 100 MB.', { n: 8 })}</DialogDescription>
+          <DialogDescription>{t('Bridge downloads public lists from GitHub, tests about 400 configs on your network and keeps the {n} best: fast, steady, and able to open blocked sites. This takes up to 4 minutes and uses up to 100 MB.', { n: 12 })}</DialogDescription>
         </DialogHeader>
         <Alert>
           <TriangleAlert />
@@ -810,7 +811,11 @@ function ServerRow({ server: s, selected, pinging, run }: { server: ServerProfil
                   ↓ {s.publicConfig.downMbps}
                 </span>
               </TooltipTrigger>
-              <TooltipContent>{t('Speed in Mbps when this config was found')}</TooltipContent>
+              <TooltipContent>
+                <p>{t('Speed in Mbps when this config was found')}</p>
+                {s.publicConfig.sites && <p>{t('{ok} of {of} blocked sites opened', s.publicConfig.sites)}</p>}
+                {!!s.publicConfig.probes && <p>{t('{lost} of {n} requests got no answer', { lost: s.publicConfig.lost ?? 0, n: s.publicConfig.probes })}</p>}
+              </TooltipContent>
             </Tooltip>
           )}
           {s.publicConfig.exit && (

@@ -7,6 +7,8 @@ import { fetcherVia, fetchTextVia, lookupExit } from './geo'
 import { SNI_LIST_FETCH_MS, SniList } from './snilist'
 import { describeLink, extractLinks, parseLink } from './parser'
 import { choosePublicCandidates, fetchPublicLinks, PUBLIC_KEEP, publicKey } from './publicconfigs'
+import { SlowWatch } from './slowwatch'
+import { byPublicScore, publicScore } from '../shared/publicscore'
 import { installPerAppDriver, perAppDriverReady, removeOldProxiFyre, restoreDns } from './perapp'
 import { Store } from './store'
 import { fetchSubscription, SubscriptionAnswer, type SubscriptionResult } from './subscription'
@@ -18,7 +20,7 @@ import { isWay, newWayServer } from './ways'
 import { canNest, FREE_KINDS, hopsKey, INNER_KINDS, waysToTest, wayTitle, type FreeKind, type Hop, type Relay } from '../shared/ways'
 import { normalizeSite } from '../shared/sites'
 import { AUTO_SERVER, PSIPHON_REGIONS, usesTun } from '../shared/types'
-import type { AppRule, AppState, CoreStatus, Engine, ImportResult, LogLine, PlacesKind, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, Subscription, UpdateStatus, WarpOptions } from '../shared/types'
+import type { AppRule, AppState, CoreStatus, Engine, ImportResult, LogLine, PlacesKind, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, Subscription, TrafficStats, UpdateStatus, WarpOptions } from '../shared/types'
 
 if (!app.requestSingleInstanceLock()) app.quit()
 
@@ -244,7 +246,10 @@ core.on('status', (s) => {
     refreshSniListSoon(core.probePort)
   }
 })
-core.on('stats', (s) => send('stats', s))
+core.on('stats', (s: TrafficStats) => {
+  downSpeed = s.downSpeed
+  send('stats', s)
+})
 // The SNI finder Bridge runs by itself while connected (see Core.keepSniReserve).
 core.on('warpDiagnosis', (d) => send('warpDiagnosis', d))
 core.on('firefoxInfo', (i) => send('firefoxInfo', i))
@@ -386,7 +391,7 @@ const DEFAULT_UPDATE_HOURS = 12
 // ---------- public configs ----------
 
 /** Fewer than this still answering, and it's time to look for more. */
-const PUBLIC_MIN_ALIVE = 3
+const PUBLIC_MIN_ALIVE = 4
 const PUBLIC_RETRY_MS = 3600_000
 const PUBLIC_REFRESH_MS = 24 * 3600_000
 let publicRun: Promise<ImportResult> | undefined
@@ -403,7 +408,7 @@ async function directText(url: string): Promise<string> {
 }
 
 /** The lists, from the network itself if it lets them through, otherwise through the VPN or a temporary WARP tunnel. */
-async function downloadPublicLinks(): Promise<{ links: string[]; clean: string[] }> {
+async function downloadPublicLinks(): Promise<{ links: string[]; first: string[][] }> {
   const log = (text: string) => core.log(text)
   setPublicStatus({ step: 'download' })
   const direct = await fetchPublicLinks(directText, log)
@@ -427,10 +432,10 @@ function refreshPublicConfigs(): Promise<ImportResult> {
     }
     const { id } = sub
     try {
-      const { links, clean } = await downloadPublicLinks()
+      const { links, first } = await downloadPublicLinks()
       if (!links.length) throw new Error("The public lists can't be reached on this network right now")
       const old = store.state.servers.filter((s) => s.subscriptionId === id)
-      const candidates = choosePublicCandidates(links, new Set(old.map(publicKey)), undefined, undefined, clean)
+      const candidates = choosePublicCandidates(links, new Set(old.map(publicKey)), undefined, undefined, first)
       const found = await core.findPublicConfigs([...old, ...candidates], store.state.settings.testUrl, (step, n) => setPublicStatus({ step, n }))
       if (!found.length) throw new Error('None of the public configs works on this network right now')
       const kept: ServerProfile[] = found.slice(0, PUBLIC_KEEP).map((f, i) => ({
@@ -439,7 +444,7 @@ function refreshPublicConfigs(): Promise<ImportResult> {
         name: `Public ${i + 1}`,
         subscriptionId: id,
         latency: f.latency,
-        publicConfig: { downMbps: f.downMbps, exit: f.exit }
+        publicConfig: { downMbps: f.downMbps, exit: f.exit, jitterMs: f.jitterMs, probes: f.probes, lost: f.lost, sites: f.sites }
       }))
       // The test can miss the config this PC is connected through; it stays until the user moves.
       const inUse = old.find((s) => s.id === core.status.serverId && !kept.some((k) => k.id === s.id))
@@ -516,13 +521,18 @@ const isBuiltIn = (s: ServerProfile) => isWarp(s) || isFirefox(s) || isWay(s)
 const ownServers = () => store.state.servers.filter((s) => !s.publicConfig)
 const publicServers = () => store.state.servers.filter((s) => s.publicConfig)
 
+/** The best responding public config: not the lowest ping, which says little about how well one carries. */
+function bestPublic(exclude?: string): ServerProfile | undefined {
+  return byPublicScore(publicServers().filter((s) => s.id !== exclude && publicScore(s) > 0))[0]
+}
+
 /**
  * The server Auto should use. Public configs only count for someone who has no server of their
  * own: traffic must never move from a server they chose to one nobody knows, without them asking.
  */
 function bestServer(exclude?: string): ServerProfile | undefined {
   const own = ownServers().filter((s) => !isBuiltIn(s))
-  return lowestLatency(own.length ? own : publicServers(), exclude)
+  return own.length ? lowestLatency(own, exclude) : bestPublic(exclude)
 }
 
 /** Auto: selects the best-ping server, pinging first unless the last results are fresh. */
@@ -568,6 +578,24 @@ function recoverTunnel(name: string): void {
       failedChecks = 0
     })
 }
+const slowWatch = new SlowWatch()
+let downSpeed = 0
+
+/** The public config in use answers, but badly, and that is how most of them end: moves to one that is clearly better now. */
+async function leaveSlowPublic(current: ServerProfile, slow: { why: string; ms: number }): Promise<void> {
+  core.log(`${current.name} has become slow (${slow.why}), looking for a better public config`, 'warn')
+  await ping(publicServers())
+  // The user may have picked something else, or disconnected, meanwhile.
+  if (core.status.state !== 'running' || core.status.serverId !== current.id || store.state.selectedServerId !== current.id) return
+  const best = bestPublic(current.id)
+  if (!best || best.latency! > slow.ms / 2) return core.log('No other public config is clearly better now, so Bridge stays on this one')
+  // Not by reconnecting: one that can't be switched to at once isn't worth an interruption.
+  if (!(await core.switchServer(best).catch(() => false))) return
+  store.update((st) => (st.selectedServerId = best.id))
+  pushState()
+  core.log(`Switched to ${best.name} (${best.latency} ms)`)
+}
+
 function watchHealth(s: CoreStatus): void {
   const h = s.health?.server
   if (s.state !== 'running') {
@@ -580,7 +608,23 @@ function watchHealth(s: CoreStatus): void {
   if (h.ok || failedChecks === 1) failingSince = h.checkedAt
   if (h.ok) warpRecoveries = 0
   // Public configs come and go, so someone on one moves to the next public one, even with Auto off.
-  const onPublic = !!store.state.servers.find((x) => x.id === store.state.selectedServerId)?.publicConfig
+  const selected = store.state.servers.find((x) => x.id === store.state.selectedServerId)
+  const onPublic = !!selected?.publicConfig
+  if (selected && onPublic && s.serverId === selected.id && !failingOver) {
+    const internet = s.health?.internet
+    const slow = slowWatch.note(selected.id, selected.latency, { at: h.checkedAt, ms: h.ok ? h.latency : undefined, down: downSpeed, internet: internet && { ok: internet.ok, ms: internet.latency } })
+    if (slow) {
+      failingOver = true
+      void leaveSlowPublic(selected, slow)
+        .catch((e) => core.log(`Public configs: ${e instanceof Error ? e.message : e}`, 'warn'))
+        .finally(() => {
+          slowWatch.rest(Date.now())
+          failingOver = false
+          failedChecks = 0
+        })
+      return
+    }
+  }
   if (failedChecks < 2 || h.checkedAt - failingSince < FAILOVER_AFTER_MS || failingOver) return
   if (!(store.state.settings.autoServer || onPublic)) {
     // Connecting again can't help when the computer's own internet is down too.
@@ -594,10 +638,10 @@ function watchHealth(s: CoreStatus): void {
     core.log('Auto: the server stopped responding, looking for another one', 'warn')
     await pingAll('server stopped responding')
     if ((store.state.servers.find((x) => x.id === current)?.latency ?? -1) >= 0) return core.log('Auto: the server responds again, staying on it')
-    let best = onPublic ? lowestLatency(publicServers(), current) : bestServer(current)
+    let best = onPublic ? bestPublic(current) : bestServer(current)
     if (!best && onPublic) {
       await refreshPublicConfigs().catch((e) => core.log(`Public configs: ${e instanceof Error ? e.message : e}`, 'warn'))
-      best = lowestLatency(publicServers(), current)
+      best = bestPublic(current)
     }
     if (!best) return core.log('Auto: no other server responds either, staying on the current one', 'warn')
     store.update((st) => (st.selectedServerId = best.id))

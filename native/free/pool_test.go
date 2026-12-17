@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -32,6 +33,79 @@ func TestOrderLeavesFullServers(t *testing.T) {
 	p.full["c"] = time.Now().Add(time.Minute)
 	if got := names(); got != "abc" {
 		t.Fatalf("a server that said it is full goes last: %s", got)
+	}
+}
+
+// shortNetwork has servers only in the regions of `has`, and takes the ones it doesn't list.
+type shortNetwork struct {
+	has      map[string][]Server
+	password string
+	asked    int
+}
+
+func (n *shortNetwork) Load(json.RawMessage)        {}
+func (n *shortNetwork) Save() any                   { return nil }
+func (n *shortNetwork) Login(context.Context) error { return nil }
+func (n *shortNetwork) Locations(context.Context) ([]Location, error) {
+	return []Location{{Code: "AS", Name: "Asia"}, {Code: "EU", Name: "Europe"}}, nil
+}
+func (n *shortNetwork) Servers(_ context.Context, region string) ([]Server, error) {
+	n.asked++
+	if s := n.has[region]; len(s) > 0 {
+		return s, nil
+	}
+	return nil, &apiError{"No Available Proxies for Region (801)"}
+}
+func (n *shortNetwork) Renew(s Server) Server {
+	s.Password = n.password
+	return s
+}
+
+func TestShortageKeepsGoodServers(t *testing.T) {
+	n := &shortNetwork{password: "new", has: map[string][]Server{"AS": {{Address: "as1", Region: "AS", Password: "new"}}}}
+	p := newPool(n, "", filepath.Join(t.TempDir(), "x.json"), nil)
+	p.last = []Server{{Address: "eu1", Region: "EU", Password: "old"}, {Address: "as1", Region: "AS", Password: "old"}}
+	got, err := p.discover(context.Background())
+	if err != nil || len(got) != 2 || got[1].Address != "eu1" || got[1].Password != "new" {
+		t.Fatalf("Europe has none to give now, but the one that worked is tried with the new sign-in: %v %v", got, err)
+	}
+	if !p.short || nextRenewal(p.short, 0) != shortRetry || nextRenewal(true, 20) != renewEvery || nextRenewal(false, 3) != renewEvery {
+		t.Fatal("after a shortage it asks again soon, then less often")
+	}
+	n.has["EU"] = []Server{{Address: "eu2", Region: "EU"}}
+	if got, _ = p.discover(context.Background()); len(got) != 3 || p.short {
+		t.Fatalf("with servers everywhere there is no shortage: %v", got)
+	}
+	p.region, p.last, n.has = "EU", nil, nil
+	var none *shortage
+	if _, err = p.discover(context.Background()); !errors.As(err, &none) {
+		t.Fatalf("nothing to give is told apart from not answering: %v", err)
+	}
+}
+
+func TestRemember(t *testing.T) {
+	now := time.Now()
+	day := int64(24 * 3600)
+	before := []Server{{Address: "a", Region: "EU", Seen: now.Unix() - day}, {Address: "b", Region: "AS", Seen: now.Unix() - day}, {Address: "c", Region: "EU", Seen: now.Unix() - 4*day}}
+	names := func(list []Server) (s string) {
+		for _, x := range list {
+			s += x.Address
+		}
+		return
+	}
+	working := []Server{{Address: "b", Region: "AS"}}
+	if got := remember(working, before, now, true); names(got) != "ba" || got[0].Seen != now.Unix() {
+		t.Fatalf("what worked lately stays, what is old goes: %v", got)
+	}
+	if got := remember(working, before, now, false); names(got) != "b" {
+		t.Fatalf("other networks keep only what works: %v", got)
+	}
+	many := []Server{}
+	for i := range 20 {
+		many = append(many, Server{Address: string(rune('a' + i)), Region: "EU", Seen: now.Unix()})
+	}
+	if got := remember(nil, many, now, true); len(got) != rememberEach {
+		t.Fatalf("%d of one location", len(got))
 	}
 }
 

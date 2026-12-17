@@ -7,8 +7,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Core } from '../src/main/core'
 import { parseLink } from '../src/main/parser'
-import { choosePublicCandidates, fetchPublicLinks, isPrivateAddress, middleOf, PUBLIC_CLEAN_LIST, PUBLIC_CLOUDFLARE_LIST, PUBLIC_KEEP, PUBLIC_SOURCE_LISTS, publicRefusal, rankPublic, spreadOut } from '../src/main/publicconfigs'
+import { choosePublicCandidates, fetchPublicLinks, isPrivateAddress, middleOf, pickSample, PUBLIC_ANONYMOUS_LIST, PUBLIC_CLEAN_LIST, PUBLIC_CLOUDFLARE_LIST, PUBLIC_KEEP, PUBLIC_SOURCE_LISTS, publicRefusal, rankPublic, spreadOut } from '../src/main/publicconfigs'
+import { SlowWatch, type SlowSample } from '../src/main/slowwatch'
 import { DEFAULT_SETTINGS } from '../src/main/store'
+import { byPublicScore, publicScore } from '../src/shared/publicscore'
 
 const root = join(__dirname, '..')
 let failed = 0
@@ -57,13 +59,54 @@ function offline() {
   const spread = spreadOut([...neighbours, ...others], 6)
   check(spread.length === 6 && spread.filter((s) => s.server.startsWith('203.0.113.')).length === 3 && spread.slice(0, 2).every((s) => s.server.startsWith('203.0.113.')), `the best stay first, but neighbours don't fill the list (${spread.filter((s) => s.server.startsWith('203.0.113.')).length} of 6 from one range)`)
   check(spreadOut(neighbours, 6).length === 6, 'with nothing else to take, neighbours fill up')
-  const firstUp = choosePublicCandidates(links, new Set(), 10, Math.random, Array.from({ length: 8 }, (_, i) => reality('192.0.2.' + (i + 1))))
+  const firstUp = choosePublicCandidates(links, new Set(), 10, Math.random, [Array.from({ length: 8 }, (_, i) => reality('192.0.2.' + (i + 1)))])
   check(firstUp.length === 10 && firstUp.slice(0, 5).every((s) => s.server.startsWith('192.0.2.')) && firstUp.slice(5).every((s) => !s.server.startsWith('192.0.2.')), 'the clean list goes first, but only takes half')
+  const two = choosePublicCandidates(links, new Set(), 12, Math.random, [Array.from({ length: 8 }, (_, i) => reality('192.0.2.' + (i + 1))), Array.from({ length: 8 }, (_, i) => reality('192.0.3.' + (i + 1)))])
+  check(two.length === 12 && two.filter((s) => s.server.startsWith('192.0.2.')).length === 3 && two.filter((s) => s.server.startsWith('192.0.3.')).length === 3, 'two lists that go first share that half')
+  const answered = Array.from({ length: 100 }, (_, i) => parseLink(reality(`10${Math.floor(i / 10)}.${i % 10}.5.1`)))
+  const times = new Map(answered.map((s, i) => [s.id, 50 + i * 20]))
+  answered[90].publicConfig = { downMbps: 30 }
+  const tried = pickSample(answered, times, 20)
+  check(tried.length === 20 && new Set(tried).size === 20 && tried[0] === answered[90] && tried.filter((s) => times.get(s.id)! > 500).length >= 6, 'the ones already held get a try, and so do higher pings')
+  check(tried.slice(1).every((s) => times.get(s.id)! <= 1500), 'a ping that makes pages crawl gets none while there are others')
   console.log('Ranking')
-  const ranked = rankPublic([{ downMbps: 90, latency: 2500 }, { downMbps: 5, latency: 100 }, { downMbps: 40, latency: 900 }, { latency: 50 }, { downMbps: 40, latency: 300 }])
-  check(ranked.map((f) => `${f.downMbps}/${f.latency}`).join() === '40/300,40/900,5/100,undefined/50,90/2500', `speed decides, ties go by ping, a very slow ping goes last (${ranked.map((f) => `${f.downMbps}/${f.latency}`).join(', ')})`)
+  const names = (list: { name: string }[]) => list.map((x) => x.name).join()
+  const good = { probes: 12, lost: 0, jitterMs: 20, sites: { ok: 5, of: 5 } }
+  const ranked = rankPublic([
+    { name: 'crawls', latency: 2500, downMbps: 90, ...good },
+    { name: 'near but slow', latency: 80, downMbps: 2, ...good },
+    { name: 'far but fast', latency: 700, downMbps: 40, ...good },
+    { name: 'drops', latency: 120, downMbps: 40, ...good, lost: 3 },
+    { name: 'no sites', latency: 120, downMbps: 40, ...good, sites: { ok: 0, of: 5 } },
+    { name: 'best', latency: 300, downMbps: 40, ...good }
+  ])
+  check(names(ranked) === 'best,far but fast,drops,near but slow,no sites,crawls', `speed, steadiness and sites decide, not the ping alone (${names(ranked)})`)
+  check(publicScore({ latency: -1, publicConfig: { downMbps: 90 } }) === 0 && publicScore({}) === 0, 'one that does not answer is worth nothing')
+  check(names(byPublicScore([{ name: 'dead', latency: -1 }, { name: 'untested' }, { name: 'ok', latency: 900, publicConfig: { downMbps: 3 } }])) === 'ok,untested,dead', 'the list shows the ones that do not answer last')
+
+  console.log('Leaving a config that has become slow')
+  const run = (samples: Partial<SlowSample>[], usual = 200, step = 1000) => {
+    const w = new SlowWatch()
+    const said = samples.map((s, i) => w.note('a', usual, { at: 1e6 + i * step, down: 0, ms: 200, internet: { ok: true, ms: 30 }, ...s }))
+    return said.findIndex(Boolean)
+  }
+  const many = (n: number, s: Partial<SlowSample>) => Array.from({ length: n }, () => s)
+  check(run(many(60, {})) === -1, 'a good one stays')
+  check(run(many(60, { ms: 3000 })) === 30, 'slow answers for half a minute are enough')
+  check(run([...many(60, {}), ...many(5, { ms: 5000 }), ...many(60, {})]) === -1, 'a bad moment is not')
+  check(run(Array.from({ length: 60 }, (_, i) => (i % 2 ? {} : { ms: undefined }))) === 30, 'one that loses half of its checks is not kept')
+  check(run(many(60, { ms: 3000, down: 2_000_000 })) === -1, 'a big download slows the checks, not the server')
+  check(run(many(60, { ms: 3000, internet: { ok: true, ms: 900 } })) === -1 && run(many(60, { ms: undefined, internet: { ok: false } })) === -1, "nor is it the server's fault when the own internet is slow or down")
+  check(run(many(60, { ms: 2000 }), 900) === -1, 'one that always was far away may take longer')
+  check(run(many(12, { ms: 4000 }), 200, 4000) === 8, 'checks that each take long still count')
+  const rested = new SlowWatch()
+  for (let i = 0; i < 31; i++) rested.note('a', 200, { at: 1e6 + i * 1000, down: 0, ms: 3000 })
+  rested.rest(1e6 + 31_000)
+  let again = -1
+  for (let i = 32; i < 400 && again < 0; i++) if (rested.note('a', 200, { at: 1e6 + i * 1000, down: 0, ms: 3000 })) again = i
+  check(again >= 331, `then it is left alone for five minutes (${again} s)`)
   check(middleOf([900, 120, 150]) === 150 && middleOf([100, 300]) === 100, 'one odd ping does not count')
-  check([PUBLIC_CLEAN_LIST, PUBLIC_CLOUDFLARE_LIST, ...PUBLIC_SOURCE_LISTS].every((urls) => urls.length === 2 && urls[0].startsWith('https://raw.githubusercontent.com/') && urls[1].startsWith('https://cdn.jsdelivr.net/gh/')), 'every list has a second place to download it')
+  check([PUBLIC_CLEAN_LIST, PUBLIC_CLOUDFLARE_LIST, PUBLIC_ANONYMOUS_LIST, ...PUBLIC_SOURCE_LISTS].every((urls) => urls.length === 2 && urls[0].startsWith('https://raw.githubusercontent.com/') && urls[1].startsWith('https://cdn.jsdelivr.net/gh/')), 'every list has a second place to download it')
 }
 
 async function fallback() {
@@ -77,15 +120,15 @@ async function fallback() {
     },
     () => undefined
   )
-  check(asked.filter((u) => u.includes('jsdelivr')).length === PUBLIC_SOURCE_LISTS.length + 2, 'a blocked GitHub falls back to the CDN')
-  check(links.links.length === 2 && links.clean.length === 2, 'the same link from several lists counts once, and the clean list is told apart')
+  check(asked.filter((u) => u.includes('jsdelivr')).length === PUBLIC_SOURCE_LISTS.length + 3, 'a blocked GitHub falls back to the CDN')
+  check(links.links.length === 2 && links.first.length === 2 && links.first.every((l) => l.length === 2), 'the same link from several lists counts once, and the lists that go first are told apart')
   check((await fetchPublicLinks(() => Promise.reject(new Error('blocked')), () => undefined)).links.length === 0, 'nothing reachable gives no links instead of an error')
 }
 
 async function live() {
   console.log('Live: the real lists on this network')
   const started = Date.now()
-  const { links } = await fetchPublicLinks(
+  const { links, first } = await fetchPublicLinks(
     async (url) => {
       const res = await fetch(url, { signal: AbortSignal.timeout(20000) })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -93,8 +136,9 @@ async function live() {
     },
     (t) => console.log(`  ${t}`)
   )
-  check(links.length > 500, `the lists give ${links.length} links`)
-  const candidates = choosePublicCandidates(links, new Set())
+  check(links.length > 500 && first.length === 2, `the lists give ${links.length} links, ${first.map((l) => l.length).join(' and ')} of them from the ones that go first`)
+  const candidates = choosePublicCandidates(links, new Set(), undefined, undefined, first)
+  const anonymous = new Set(first[1])
   check(candidates.length > 100, `${candidates.length} candidates after the filters (${candidates.filter((s) => s.engine === 'xray').length} on Xray)`)
 
   const dataDir = mkdtempSync(join(tmpdir(), 'bridge-public-'))
@@ -110,12 +154,12 @@ async function live() {
   const found = await core.findPublicConfigs(candidates, DEFAULT_SETTINGS.testUrl, (step, n) => marks.push(`${step} ${n} at ${Math.round((Date.now() - started) / 1000)} s`))
   const seconds = Math.round((Date.now() - started) / 1000)
   console.log(`  ${marks.join(', ')}; finished at ${seconds} s`)
-  console.log(`  kept: ${found.map((f) => `${f.server.protocol} ${f.exit} ${f.latency} ms ${f.downMbps ?? '?'} Mbps`).join(' | ')}`)
+  console.log(`  kept: ${found.map((f) => `${f.server.protocol} ${f.exit} ${f.latency} ms ${f.downMbps ?? '?'} Mbps, jitter ${f.jitterMs}, lost ${f.lost}/${f.probes}, sites ${f.sites?.ok}${anonymous.has(f.server.link) ? ', Anonymous' : ''}`).join(' | ')}`)
   check(found.length > 0, `${found.length} configs carry real HTTPS traffic`)
   check(found.length <= PUBLIC_KEEP, 'keeps no more than the limit')
   check(found.every((f) => f.exit !== 'IR'), 'none leaves in Iran')
-  check(found.every((f, i) => !i || (found[i - 1].downMbps ?? 0) >= (f.downMbps ?? 0)), 'fastest first')
-  check(seconds < 200, `done in ${seconds} s`)
+  check(found.every((f, i) => !i || publicScore({ latency: found[i - 1].latency, publicConfig: found[i - 1] }) >= publicScore({ latency: f.latency, publicConfig: f })), 'best first')
+  check(seconds < 240, `done in ${seconds} s`)
   await core.stop().catch(() => undefined)
   rmSync(dataDir, { recursive: true, force: true })
 }

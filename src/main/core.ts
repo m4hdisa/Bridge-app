@@ -19,12 +19,13 @@ import { handoffCandidates } from './handoff'
 import { findPathMtu, MTU_TARGETS } from './mtu'
 import { FIREFOX_SIGN_IN, FirefoxVpn, isFirefox } from './firefox'
 import { adapterDialer, directPing, measure, quickDown, quickExit, quickPing, quickSpeed, quickUp, runPath, socksDialer, tcpPing, tlsScreen } from './speedtest'
-import { isPrivateAddress, middleOf, PUBLIC_KEEP, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MAX, PUBLIC_MEASURE_MS, PUBLIC_SAMPLE_BYTES, PUBLIC_SAMPLE_MAX, PUBLIC_SAMPLE_MS, PUBLIC_SAMPLE_WORKERS, rankPublic, spreadOut } from './publicconfigs'
+import { isPrivateAddress, middleOf, pickSample, PUBLIC_KEEP, PUBLIC_LOST_MAX, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MAX, PUBLIC_MEASURE_MS, PUBLIC_SAMPLE_BYTES, PUBLIC_SAMPLE_MAX, PUBLIC_SAMPLE_MS, PUBLIC_SAMPLE_WORKERS, PUBLIC_WATCH_MS, PUBLIC_WATCH_WORKERS, rankPublic, spreadOut } from './publicconfigs'
 import { getWarpAccount, isWarpKey, putWarpLicense, WarpApiError, warpCredentials, type WarpAccountInfo, type WarpCredentials } from './warpplus'
-import { refusesUdp, runWayTest } from './waytest'
+import { checkSites, jitterOf, refusesUdp, runWayTest, watchTunnel } from './waytest'
 import { FreeWays, isWay, type OpenOptions, type Opened } from './ways'
 import { relayOrder, WAY_NAMES, wayScore, type Hop, type WayKind, type WayTest, type WayTry } from '../shared/ways'
 import { HEALTH_INTERVAL_MS, usesTun, WARP_FIREFOX, WARP_FULL_SPEED_REGIONS, warpFullSpeedRegion } from '../shared/types'
+import type { PublicMeasured } from '../shared/publicscore'
 import type { AppRoute, AppRule, AppTraffic, CoreStatus, FirefoxInfo, HealthCheck, LogLine, MtuResult, ServerProfile, Settings, SpeedPath, SpeedResult, SpeedTestResult, TrafficStats, WarpCheck, WarpDiagnosis, WarpFirefox, WarpSpeedFind, WarpSpeedTry, WarpFound, WarpMethod, WarpNameResult, WarpNames } from '../shared/types'
 
 export interface CorePaths {
@@ -140,11 +141,10 @@ export interface PublicSample {
 }
 
 /** A config from a public list that proved itself on this network. */
-export interface PublicFound {
+export interface PublicFound extends PublicMeasured {
   server: ServerProfile
   latency: number
   exit: string
-  downMbps?: number
 }
 
 /** Thrown when the user disconnects while Bridge is still connecting. */
@@ -2376,7 +2376,8 @@ export class Core extends EventEmitter {
   /**
    * Tests configs from public lists on the real network: which answer at all, then which of those
    * really carry HTTPS with valid certificates, leave outside Iran and move data quickly, and
-   * finally the speed and steadiness of the best. Returns those it would keep, best first.
+   * finally, for the best, whether they stay steady, which blocked sites open and how fast they
+   * are. Returns those it would keep, best first.
    */
   async findPublicConfigs(candidates: ServerProfile[], testUrl: string, progress: (step: 'test' | 'measure' | 'speed', n: number) => void): Promise<PublicFound[]> {
     const usable = await this.publicOutsideOwnNetwork(candidates)
@@ -2385,28 +2386,47 @@ export class Core extends EventEmitter {
     const answering = usable.filter((s) => (latency.get(s.id) ?? -1) >= 0).sort((a, b) => latency.get(a.id)! - latency.get(b.id)!)
     this.log(`Public configs: ${answering.length} of ${usable.length} answer on this network`)
 
-    const shortlist = spreadOut(answering, PUBLIC_SAMPLE_MAX)
+    const shortlist = pickSample(answering, latency, PUBLIC_SAMPLE_MAX)
     progress('measure', shortlist.length)
     const sampled = await this.samplePublic(shortlist, PUBLIC_SAMPLE_WORKERS)
     sampled.sort((a, b) => (b.rough ?? 0) - (a.rough ?? 0) || latency.get(a.server.id)! - latency.get(b.server.id)!)
     const finalists = sampled.slice(0, PUBLIC_MEASURE_MAX)
 
-    // The best ones get two more pings, so one lucky answer doesn't count for much, and then the
-    // line to themselves for a proper reading.
+    // The best ones get two more pings, so one lucky answer doesn't count for much.
     progress('speed', finalists.length)
     const servers = finalists.map((f) => f.server)
     const rounds = [latency]
     for (let round = 0; round < 2 && servers.length; round++) rounds.push(await this.testLatency(servers, testUrl, { workers: 12, timeoutMs: 5000, name: 'public-test', quiet: true, tries: 1 }))
+
+    // Then they are watched for a while, several at once: requests one after another, and the sites people connect for.
+    const steady: PublicFound[] = []
+    const queue = [...finalists]
+    const watch = async (slot: number) => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        const { server, exit, rough } = next
+        const pings = rounds.map((r) => r.get(server.id) ?? -1).filter((ms) => ms >= 0)
+        // Answered only once out of three: too unsteady to hand to anyone.
+        if (pings.length < 2) continue
+        await this.withLocalProxy(server, `public-test-proxy-${slot}`, async (port) => {
+          const [held, sites] = await Promise.all([watchTunnel(port, Date.now() + PUBLIC_WATCH_MS, 800, () => false), checkSites(port)])
+          const probes = held.times.length + held.lost
+          const ok = sites.filter((s) => s.state === 'ok').length
+          if (held.cut || held.lost / probes > PUBLIC_LOST_MAX || !sites.some((s) => s.state !== 'dead')) return
+          steady.push({ server, exit, latency: middleOf(pings), downMbps: rough, jitterMs: jitterOf(held.times), probes, lost: held.lost, sites: { ok, of: sites.length } })
+        }).catch(() => undefined)
+      }
+    }
+    await Promise.all(Array.from({ length: PUBLIC_WATCH_WORKERS }, (_, slot) => watch(slot)))
+    this.log(`Public configs: ${steady.length} of ${finalists.length} stay steady and open blocked sites`)
+
+    // And the line to themselves for a proper reading of the speed.
     const found: PublicFound[] = []
-    for (const { server, exit, rough } of finalists) {
-      const pings = rounds.map((r) => r.get(server.id) ?? -1).filter((ms) => ms >= 0)
-      // Answered only once out of three: too unsteady to hand to anyone.
-      if (pings.length < 2) continue
-      const measured = await this.withLocalProxy(server, 'public-test-proxy-0', (port) => quickDown(port, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MS)).catch(() => undefined)
-      found.push({ server, exit, latency: middleOf(pings), downMbps: measured ?? rough })
+    for (const f of steady) {
+      const measured = await this.withLocalProxy(f.server, 'public-test-proxy-0', (port) => quickDown(port, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MS)).catch(() => undefined)
+      found.push({ ...f, downMbps: measured ?? f.downMbps })
     }
     const kept = rankPublic(found).slice(0, PUBLIC_KEEP)
-    this.log(`Public configs: ${kept.length} kept, ${kept.map((f) => `${f.downMbps ?? '?'} Mbps / ${f.latency} ms`).join(', ')}`)
+    this.log(`Public configs: ${kept.length} kept, ${kept.map((f) => `${f.downMbps ?? '?'} Mbps / ${f.latency} ms / ${f.sites?.ok} sites${f.lost ? ` / ${f.lost} lost` : ''}`).join(', ')}`)
     return kept
   }
 

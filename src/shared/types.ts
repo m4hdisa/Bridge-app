@@ -1,5 +1,6 @@
 // Types shared by the main process (Node) and the renderer (UI).
 import type { FreeKind, Hop, Relay, WayKind, WayTest } from './ways'
+import type { PublicMeasured } from './publicscore'
 
 export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp' | 'firefox' | 'psiphon' | 'opera' | 'veepn' | 'vpngate' | 'tor' | 'chain'
 
@@ -31,7 +32,7 @@ export interface ServerProfile {
   /** Set on the built-in free WARP server (engine "aether"); its `outbound` is only a placeholder. */
   warp?: WarpOptions
   /** Set on configs from public lists, whose operators nobody knows: what was measured when found. Auto only uses them when there is nothing else. */
-  publicConfig?: { downMbps?: number; exit?: string }
+  publicConfig?: PublicMeasured
   /** Set on the Firefox VPN server (Mozilla's free proxies through Arman VPN's core); `outbound` is only a placeholder. `location` is a country code, missing for the recommended one. `psiphon`: Psiphon runs inside it, leaving from that country ('auto': any). */
   firefox?: { location?: string; psiphon?: string }
   /**

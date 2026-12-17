@@ -430,13 +430,13 @@ export const fa: Record<string, string> = {
   'I understand, find configs': 'متوجه شدم، پیدا کن',
   'Nobody knows who runs these servers. They can see your IP address and which sites you open, and any of them could be run by someone watching its users. Use them to get online and for ordinary browsing, not for logins, banking or anything sensitive.':
     'معلوم نیست این سرورها را چه کسی اداره می‌کند. آن‌ها آی‌پی شما و سایت‌هایی را که باز می‌کنید می‌بینند و ممکن است هر کدام دست کسی باشد که کاربرانش را زیر نظر دارد. فقط برای وصل شدن به اینترنت و گشت‌وگذار معمولی از آن‌ها استفاده کنید، نه برای ورود به حساب‌ها، کارهای بانکی یا هر کار حساسی.',
-  'Bridge downloads public lists from GitHub, tests about 400 configs on your network and keeps the {n} fastest. This takes up to 3 minutes and uses up to 100 MB.':
-    'Bridge فهرست‌های عمومی را از GitHub می‌گیرد، حدود ۴۰۰ کانفیگ را روی شبکه‌ی شما تست می‌کند و {n} تای سریع‌تر را نگه می‌دارد. این کار تا ۳ دقیقه طول می‌کشد و تا ۱۰۰ مگابایت مصرف می‌کند.',
+  'Bridge downloads public lists from GitHub, tests about 400 configs on your network and keeps the {n} best: fast, steady, and able to open blocked sites. This takes up to 4 minutes and uses up to 100 MB.':
+    'Bridge فهرست‌های عمومی را از GitHub می‌گیرد، حدود ۴۰۰ کانفیگ را روی شبکه‌ی شما تست می‌کند و {n} تای بهتر را نگه می‌دارد: سریع، پایدار و با دسترسی به سایت‌های فیلترشده. این کار تا ۴ دقیقه طول می‌کشد و تا ۱۰۰ مگابایت مصرف می‌کند.',
   'Downloading the public lists…': 'در حال گرفتن فهرست‌های عمومی…',
   'The lists are blocked on this network. Downloading them through WARP…': 'فهرست‌ها روی این شبکه مسدودند. در حال گرفتنشان از طریق WARP…',
   'Testing {n} configs on your network…': 'در حال تست {n} کانفیگ روی شبکه‌ی شما…',
   'Trying real traffic through {n} of them…': 'در حال امتحان ترافیک واقعی روی {n} کانفیگ…',
-  'Measuring the speed and ping of the best {n}…': 'در حال اندازه‌گیری سرعت و پینگ {n} کانفیگ برتر…',
+  'Checking how fast and steady the best {n} are…': 'در حال سنجش سرعت و پایداری {n} کانفیگ برتر…',
   'Look for new configs': 'جست‌وجوی کانفیگ‌های تازه',
   'Remove public configs': 'حذف کانفیگ‌های عمومی',
   'Public configs removed': 'کانفیگ‌های عمومی حذف شدند',
@@ -449,6 +449,8 @@ export const fa: Record<string, string> = {
   'Share link copied. It has its own WARP account, so send it only to people you trust.': 'لینک اشتراک کپی شد. این لینک حساب WARP خودش را دارد، پس فقط برای کسانی بفرستید که به آن‌ها اعتماد دارید.',
   Received: 'دریافتی',
   'Speed in Mbps when this config was found': 'سرعت بر حسب مگابیت، وقتی این کانفیگ پیدا شد',
+  '{ok} of {of} blocked sites opened': '{ok} سایت از {of} سایت فیلترشده باز شد',
+  '{lost} of {n} requests got no answer': '{lost} درخواست از {n} درخواست بی‌جواب ماند',
   'Gool (WARP in WARP)': 'Gool (WARP داخل WARP)',
   'Gool over HTTP/3': 'Gool روی HTTP/3',
   'Gool with a faster download than plain Gool. Needs UDP, which some networks block.': 'Gool با دانلود سریع‌تر از Gool معمولی. به UDP نیاز دارد که بعضی شبکه‌ها مسدودش می‌کنند.',

@@ -26,6 +26,8 @@ type Server struct {
 	Verify   string `json:"verify"`        // the name its certificate must carry
 	User     string `json:"user"`
 	Password string `json:"password"`
+	// When it last carried a request, in Unix seconds.
+	Seen int64 `json:"seen,omitempty"`
 
 	ms int64
 }
@@ -41,6 +43,14 @@ const (
 	// The guest's sign-in and the servers' passwords are renewed this often.
 	renewEvery = 4 * time.Hour
 	renewRetry = 2 * time.Minute
+	// When a location had no server to give, it is asked again this soon, then after twice as long each time.
+	shortRetry = 3 * time.Minute
+	// With nothing to connect to, it is asked this often before giving up.
+	shortTries = 5
+	shortPause = 4 * time.Second
+	// Servers that worked are remembered this long, at most this many of each location.
+	rememberFor  = 3 * 24 * time.Hour
+	rememberEach = 12
 	// At least this long between two searches after connections failed on every server.
 	researchWait = 30 * time.Second
 	warmConns    = 3
@@ -52,6 +62,10 @@ const (
 	fullFor  = 15 * time.Second
 	warmLife = 25 * time.Second
 )
+
+// renewer is a network whose servers all take the guest's present sign-in, so one that worked before is
+// worth trying also when the network doesn't list it now.
+type renewer interface{ Renew(Server) Server }
 
 // Pool keeps the servers that work, fastest first.
 type Pool struct {
@@ -73,6 +87,8 @@ type Pool struct {
 	warming    bool
 	lastSearch time.Time
 	again      chan struct{}
+	// short: a location gave no server the last time it was asked, so there may soon be better ones.
+	short bool
 
 	open   map[string]int       // connections open now, by server address
 	full   map[string]time.Time // servers that said they are full, until when
@@ -113,6 +129,64 @@ func (p *Pool) save() {
 	}
 }
 
+// renewAll gives the servers in use and the remembered ones the sign-in just made; p.login is held.
+func (p *Pool) renewAll() {
+	r, ok := p.network.(renewer)
+	if !ok {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, list := range [][]Server{p.servers, p.last} {
+		for i := range list {
+			list[i] = r.Renew(list[i])
+		}
+	}
+}
+
+// remembered is the servers of the chosen location that worked before, without those in `but`.
+func (p *Pool) remembered(but []Server) []Server {
+	known := map[string]bool{}
+	for _, s := range but {
+		known[s.Address] = true
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []Server
+	for _, s := range p.last {
+		if !known[s.Address] && (p.region == "" || strings.EqualFold(s.Region, p.region)) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// remember is what to keep of the servers that worked: the ones that do now, then, where the network
+// takes them back, the ones that did lately. working and before are fastest or latest first.
+func remember(working, before []Server, now time.Time, keepOld bool) []Server {
+	out := make([]Server, 0, len(working))
+	seen := map[string]bool{}
+	each := map[string]int{}
+	for _, s := range working {
+		s.Seen = now.Unix()
+		seen[s.Address] = true
+		each[s.Region]++
+		out = append(out, s)
+	}
+	if !keepOld {
+		return out
+	}
+	for _, s := range before {
+		if seen[s.Address] || each[s.Region] >= rememberEach || now.Sub(time.Unix(s.Seen, 0)) > rememberFor {
+			continue
+		}
+		seen[s.Address] = true
+		each[s.Region]++
+		out = append(out, s)
+	}
+	return out
+}
+
 // noteGuest keeps the guest as it is now; p.login is held.
 func (p *Pool) noteGuest() {
 	id, err := json.Marshal(p.network.Save())
@@ -132,6 +206,7 @@ func (p *Pool) locations(ctx context.Context) ([]Location, error) {
 		return nil, err
 	}
 	p.noteGuest()
+	p.renewAll()
 	places, err := p.network.Locations(ctx)
 	if err != nil {
 		return nil, err
@@ -147,8 +222,10 @@ func (p *Pool) locations(ctx context.Context) ([]Location, error) {
 	return places, nil
 }
 
-// discover returns every server of the chosen location, or of all of them.
+// discover returns every server of the chosen location, or of all of them: the ones listed now, and
+// where the network takes them, the ones that worked before.
 func (p *Pool) discover(ctx context.Context) ([]Server, error) {
+	p.setShort(true)
 	places, err := p.locations(ctx)
 	if err != nil {
 		return nil, err
@@ -167,25 +244,64 @@ func (p *Pool) discover(ctx context.Context) ([]Server, error) {
 	defer p.login.Unlock()
 	var all []Server
 	var failed error
+	gave, answered := 0, false
 	// One after the other, as the networks' own programs ask.
 	for _, r := range regions {
 		found, err := p.network.Servers(ctx, r)
 		if err != nil {
 			failed = err
+			var no *apiError
+			answered = answered || errors.As(err, &no)
 			warnf("%s: %v", p.nameOf(r), err)
 			continue
+		}
+		if len(found) > 0 {
+			gave++
 		}
 		all = append(all, found...)
 	}
 	p.noteGuest()
+	p.setShort(gave < len(regions))
+	listed := len(all)
+	if _, ok := p.network.(renewer); ok {
+		all = append(all, p.remembered(all)...)
+	}
 	if len(all) == 0 {
 		if failed == nil {
-			failed = errors.New("the network gave no server")
+			failed, answered = errors.New("the network gave no server"), true
+		}
+		if answered {
+			return nil, &shortage{failed}
 		}
 		return nil, failed
 	}
-	logf("%d server(s) in %d location(s)", len(all), len(regions))
+	if before := len(all) - listed; before > 0 {
+		logf("%d server(s) in %d location(s), and %d that worked before", listed, gave, before)
+	} else {
+		logf("%d server(s) in %d location(s)", listed, gave)
+	}
 	return all, nil
+}
+
+// shortage is the network answering that it has no server to give now, which passes by itself.
+type shortage struct{ why error }
+
+func (s *shortage) Error() string { return s.why.Error() }
+
+func (p *Pool) setShort(short bool) {
+	p.mu.Lock()
+	p.short = short
+	p.mu.Unlock()
+}
+
+// nextRenewal is how long to wait before signing in again; `shorts` counts the waits in a row since a
+// location had nothing to give.
+func nextRenewal(short bool, shorts int) time.Duration {
+	if !short {
+		return renewEvery
+	}
+	wait := shortRetry << min(shorts, 7)
+	return min(wait, renewEvery)
 }
 
 // start finds servers that work. signIn tells that the error came from the API, not from them.
@@ -193,15 +309,25 @@ func (p *Pool) start(ctx context.Context) (signIn bool, err error) {
 	c, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
 	found, err := p.discover(c)
+	var none *shortage
+	for try := 1; try < shortTries && errors.As(err, &none); try++ {
+		select {
+		case <-c.Done():
+		case <-time.After(shortPause):
+		}
+		if c.Err() != nil {
+			break
+		}
+		found, err = p.discover(c)
+	}
 	if err == nil {
 		return false, p.keepWorking(ctx, found)
 	}
-	// The API may be blocked here while the servers are not.
-	for _, s := range p.last {
-		if p.region == "" || strings.EqualFold(s.Region, p.region) {
-			found = append(found, s)
-		}
+	if errors.As(err, &none) {
+		return false, err
 	}
+	// The API may be blocked here while the servers are not.
+	found = p.remembered(nil)
 	if len(found) > 0 && ctx.Err() == nil {
 		warnf("couldn't sign in (%v); trying the %d server(s) that worked before", err, len(found))
 		if p.keepWorking(ctx, found) == nil {
@@ -236,7 +362,8 @@ func (p *Pool) keepWorking(ctx context.Context, found []Server) error {
 		sort.SliceStable(working, func(i, j int) bool { return working[i].ms < working[j].ms })
 		p.mu.Lock()
 		p.servers = append([]Server(nil), working...)
-		p.last = append([]Server(nil), working...)
+		_, keepOld := p.network.(renewer)
+		p.last = remember(working, p.last, time.Now(), keepOld)
 		p.mu.Unlock()
 		p.save()
 	}
@@ -291,7 +418,19 @@ func (p *Pool) nameOf(region string) string {
 
 // keep renews the sign-in, and looks for servers again when all of them fail.
 func (p *Pool) keep(ctx context.Context) {
-	wait := renewEvery
+	shorts := 0
+	due := func() time.Duration {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		wait := nextRenewal(p.short, shorts)
+		if p.short {
+			shorts++
+		} else {
+			shorts = 0
+		}
+		return wait
+	}
+	wait := due()
 	for {
 		select {
 		case <-ctx.Done():
@@ -307,10 +446,10 @@ func (p *Pool) keep(ctx context.Context) {
 		if err == nil {
 			err = p.keepWorking(ctx, found)
 		}
-		wait = renewEvery
+		wait = due()
 		if err != nil && ctx.Err() == nil {
 			warnf("that didn't work (%v); the servers found before stay in use", err)
-			wait = renewRetry
+			wait = max(min(wait, renewEvery/8), renewRetry)
 		}
 	}
 }
