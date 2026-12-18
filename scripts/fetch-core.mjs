@@ -370,7 +370,8 @@ function buildLantern() {
   console.log(`Building ${exe('bridge-lantern')}`)
   execFileSync(goTool(), ['build', '-tags', `novpn,${RADIANCE_TAGS}`, '-trimpath', '-buildvcs=false', '-ldflags', '-s -w -buildid=', '-o', join(lanternDir, exe('bridge-lantern')), './cmd/bridge-lantern'], {
     cwd: work,
-    env: { ...process.env, GOOS: LINUX ? 'linux' : 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' },
+    // On Linux one of radiance's libraries (outline-sdk's smart DNS) looks names up through the C library.
+    env: { ...process.env, GOOS: LINUX ? 'linux' : 'windows', GOARCH: 'amd64', CGO_ENABLED: LINUX ? '1' : '0' },
     stdio: 'inherit'
   })
   cpSync(join(work, 'LICENSE'), join(lanternDir, 'LICENSE-GPL-3.0.txt'))
