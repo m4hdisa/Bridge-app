@@ -385,7 +385,7 @@ async function fetchOwnWays() {
   rmSync(ownWaysDir, { recursive: true, force: true })
   mkdirSync(ownWaysDir, { recursive: true })
   for (const [name, url, sha, wantedFile, as] of [
-    ['dns', `https://github.com/${dnsRepo}/releases/download/${DNS_TUNNEL_VERSION}/MasterDnsVPN_Client_${LINUX ? 'Linux_AMD64.tar.gz' : 'Windows_AMD64.zip'}`, DNS_TUNNEL_SHA256, LINUX ? /^MasterDnsVPN_Client_[^.]*$/ : /^MasterDnsVPN_Client_.*\.exe$/, exe('masterdnsvpn')],
+    ['dns', `https://github.com/${dnsRepo}/releases/download/${DNS_TUNNEL_VERSION}/MasterDnsVPN_Client_${LINUX ? 'Linux_AMD64.tar.gz' : 'Windows_AMD64.zip'}`, DNS_TUNNEL_SHA256, LINUX ? /^MasterDnsVPN_Client_Linux_AMD64(_v[\w.-]+)?$/ : /^MasterDnsVPN_Client_.*\.exe$/, exe('masterdnsvpn')],
     ['google', `https://github.com/${googleRepo}/releases/download/${GOOGLE_RELAY_VERSION}/mhrv-rs-${LINUX ? 'linux-musl-amd64.tar.gz' : 'windows-amd64.zip'}`, GOOGLE_RELAY_SHA256, LINUX ? /^mhrv-rs$/ : /^mhrv-rs\.exe$/, exe('mhrv-rs')]
   ]) {
     const dir = join(work, name)
