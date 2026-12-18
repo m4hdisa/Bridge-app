@@ -9,7 +9,7 @@ import { describeLink, extractLinks, parseLink } from '../src/main/parser'
 import { buildConfig, buildTestConfig, serverTag } from '../src/main/config'
 import { appSlots, buildPerAppConfig, perAppName } from '../src/main/perapp'
 import { usageFromNames } from '../src/main/subscription'
-import { isNewer, pickAsset } from '../src/shared/version'
+import { isNewer, linuxVersionOf, pickAsset } from '../src/shared/version'
 import { processPathRegex } from '../src/main/config'
 import { discordPipe } from '../src/main/discord'
 import { parseDefaultRoutes, parseDnsServers, withoutMount } from '../src/main/linux'
@@ -809,6 +809,7 @@ console.log('MTU finder')
     same('Discord as a Flatpak', discordPipe(0, 'linux', { XDG_RUNTIME_DIR: '/run/user/1000' }).includes('/run/user/1000/app/com.discordapp.Discord/discord-ipc-0'), true)
     const assets = ['Bridge-1.0.0-linux-x86_64.AppImage', 'Bridge-1.0.0-linux-amd64.deb', 'Bridge.Setup.1.0.0.exe'].map((name) => ({ name }))
     same('updates', [pickAsset(assets, true, true).asset?.name, pickAsset(assets, true, false), pickAsset(assets.slice(2), true, true).none, pickAsset(assets, false, false).asset?.name], [assets[0].name, { asset: undefined, none: false }, true, assets[2].name])
+    same("Linux's own version, from its files in a release tagged with Windows' one", [linuxVersionOf([{ name: 'Bridge.Setup.0.9.10.exe' }, { name: 'Bridge-0.1.0-linux-amd64.deb' }]), linuxVersionOf(assets.slice(2))], ['0.1.0', undefined])
     same('the permission is for bridge-tun alone', policy('a.b', '/x/bridge-tun').includes('exec.path">/x/bridge-tun<'), true)
 
     if (!WINDOWS) return

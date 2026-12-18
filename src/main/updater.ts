@@ -4,7 +4,7 @@ import { accessSync, chmodSync, constants, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
 import type { UpdateStatus } from '../shared/types'
-import { isNewer, pickAsset } from '../shared/version'
+import { isNewer, linuxVersionOf, pickAsset } from '../shared/version'
 import type { Fetcher } from './download'
 import { LINUX } from './platform'
 
@@ -54,11 +54,13 @@ export async function latestRelease(get: Fetcher, forKit = false): Promise<Relea
   })
   if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status}`)
   const r = (await res.json()) as GithubRelease
-  const version = r.tag_name.replace(/^v/, '')
+  // On Linux the version of the Linux files, which count on their own.
+  const linux = LINUX ? linuxVersionOf(r.assets) : undefined
+  const version = linux ?? r.tag_name.replace(/^v/, '')
   const { asset, none } = pickAsset(r.assets, LINUX, forKit || !!ownAppImage())
   return {
     version,
-    title: r.name || `Bridge ${version}`,
+    title: (!linux && r.name) || `Bridge ${version}`,
     notes: r.body || '',
     pageUrl: r.html_url,
     installerUrl: asset?.browser_download_url,

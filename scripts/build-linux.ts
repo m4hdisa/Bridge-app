@@ -12,7 +12,9 @@ import { policy } from '../src/main/tunhelper'
 const root = join(__dirname, '..')
 const dist = join(root, 'dist')
 const extra = join(dist, 'linux')
-const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string }
+// Linux counts its own versions (package.json's linuxVersion), from 0.1.0; "version" stays Windows'. The deb, the
+// AppImage and the package.json inside the app all get it, so Bridge on Linux reports it and updates by it.
+const { linuxVersion: version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { linuxVersion: string }
 const NAME = 'bridge-vpn'
 
 // Pinned as first used. The runtime goes into what people run; its project replaces it in place, so a mismatch means: look at the new one, then change this.
@@ -62,7 +64,7 @@ async function main() {
   const template = readFileSync(join(root, 'node_modules/app-builder-lib/templates/linux/after-install.tpl'), 'utf8')
   // As Chrome's own package does: the sandbox then works also where user namespaces are off.
   writeFileSync(join(extra, 'after-install.tpl'), `${template}\nchmod 4755 '/opt/\${sanitizedProductName}/chrome-sandbox' || true\n`)
-  run('npx', ['electron-builder', '--linux', 'deb', '--x64', '--publish', 'never'])
+  run('npx', ['electron-builder', '--linux', 'deb', '--x64', '--publish', 'never', `-c.extraMetadata.version=${version}`])
 
   const appDir = join(extra, 'AppDir')
   mkdirSync(appDir)

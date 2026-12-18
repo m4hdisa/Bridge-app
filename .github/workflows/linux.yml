@@ -43,6 +43,14 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq desktop-file-utils pkexec polkitd xvfb dbus-x11 gsettings-desktop-schemas dconf-gsettings-backend libglib2.0-bin libkf5config-bin
       - run: npm run dist:linux
+      # Linux counts its own versions (package.json's linuxVersion); the files and the app inside must all say it.
+      - name: Linux's own version
+        run: |
+          v=$(node -p "require('./package.json').linuxVersion")
+          test -f "dist/Bridge-$v-linux-x86_64.AppImage"
+          test "$(dpkg-deb -f "dist/Bridge-$v-linux-amd64.deb" Version)" = "$v"
+          test "$(node -p "JSON.parse(require('@electron/asar').extractFile('dist/linux-unpacked/resources/app.asar', 'package.json')).version")" = "$v"
+          echo "Linux $v"
       - uses: actions/upload-artifact@v4
         with:
           name: bridge-linux
