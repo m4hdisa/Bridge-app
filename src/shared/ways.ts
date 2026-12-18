@@ -40,8 +40,8 @@ export const WAY_NAMES: Record<Exclude<WayKind, 'server'>, string> = {
 
 /** What can be the outer tunnel, the one the internet provider sees. */
 export const OUTER_KINDS: WayKind[] = ['warp', 'firefox', 'psiphon', 'lantern', 'opera', 'veepn', 'vpngate', 'tor', 'server']
-/** What can run inside it: the sites see this one. */
-export const INNER_KINDS: WayKind[] = ['warp', 'psiphon', 'lantern', 'firefox', 'opera', 'veepn', 'vpngate', 'tor', 'server']
+/** What can run inside it: the sites see this one. Not Lantern: its core dials its servers only on this computer's own line. */
+export const INNER_KINDS: WayKind[] = ['warp', 'psiphon', 'firefox', 'opera', 'veepn', 'vpngate', 'tor', 'server']
 
 /** Whether `inner` can run inside `outer`. A network inside itself adds nothing. */
 export function canNest(outer: Hop, inner: Hop): boolean {
@@ -79,6 +79,8 @@ const RELAYS: (WayKind | 'none')[] = ['none', 'warp', 'opera', 'veepn', 'tor']
  * The ones it saw failing come after those it didn't try. One that just died, also the own line, waits for the end.
  */
 export function relayOrder(inner: WayKind, last?: WayKind | 'none', dead?: WayKind | 'none', seen: Partial<Record<WayKind, boolean>> = {}): (WayKind | 'none')[] {
+  // Lantern's core reaches its servers only on this computer's own line.
+  if (inner === 'lantern') return ['none']
   const all = RELAYS.filter((r) => r !== inner)
   const rank = (r: WayKind | 'none') => (r === dead ? 5 : r === 'none' ? 0 : r === last ? 1 : seen[r] ? 2 : seen[r] === undefined ? 3 : 4)
   return all.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).map((x) => x.r)
