@@ -64,6 +64,8 @@ export interface CorePaths {
   ownways?: string
   /** tor.exe, the Tor Project's own; its lyrebird.exe, pt_config.json and geoip are beside it. */
   tor?: string
+  /** bridge-lantern.exe, Lantern's own client core as a local proxy (see native/lantern). */
+  lantern?: string
 }
 
 function socksOutbound(port: number): ServerProfile['outbound'] {
@@ -522,6 +524,7 @@ export class Core extends EventEmitter {
     this.free = new FreeWays(
       paths.free,
       paths.tor,
+      paths.lantern,
       join(paths.dataDir, 'free'),
       (text, level) => this.log(text, level),
       (child) => {
@@ -1113,6 +1116,8 @@ export class Core extends EventEmitter {
         return this.free.openNetwork(hop.kind, hop.location, o)
       case 'tor':
         return this.free.openTor(hop.location, o)
+      case 'lantern':
+        return this.free.openLantern(o)
       case 'firefox':
         return {
           port: await this.firefox.connect(hop.location, async (p) => (await quickPing(p, 6000)) !== undefined, o.cancelled, undefined, o.through),
@@ -1640,7 +1645,7 @@ export class Core extends EventEmitter {
 
   /** What the full test showed about relays: for each network, the best thing to reach it through. */
   private learnRelays(tries: WayTry[]): void {
-    for (const kind of ['psiphon', 'opera', 'veepn', 'vpngate', 'tor', 'warp'] as const) {
+    for (const kind of ['psiphon', 'lantern', 'opera', 'veepn', 'vpngate', 'tor', 'warp'] as const) {
       const usable = relayOrder(kind)
       const worked = tries.flatMap((x) => {
         const relay: RelayKind = x.hops.length > 1 ? x.hops[0].kind : 'none'
@@ -3697,7 +3702,7 @@ export class Core extends EventEmitter {
           // xray.exe's traffic (a safety net; it is bound to the real adapter) and aether.exe's
           // (which can't be bound on Windows, so it does reach TUN) must not loop back into the VPN.
           // bridge-hello.exe finds its own way past TUN (see dial in native/hello). aether.exe always: the network test and SNI finder run it while connected to any server.
-          bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...[this.paths.aether, this.paths.hello, ...(usesWarp || usesWay ? [this.paths.fox] : []), ...(usesWay || this.warpRelayed ? [this.paths.psiphon, this.paths.free, this.own.googleExe, this.paths.tor, ...(this.paths.tor ? [join(dirname(this.paths.tor), 'lyrebird.exe')] : [])] : [])].flatMap((p) => p ?? [])],
+          bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...[this.paths.aether, this.paths.hello, ...(usesWarp || usesWay ? [this.paths.fox] : []), ...(usesWay || this.warpRelayed ? [this.paths.psiphon, this.paths.free, this.own.googleExe, this.paths.tor, this.paths.lantern, ...(this.paths.tor ? [join(dirname(this.paths.tor), 'lyrebird.exe')] : [])] : [])].flatMap((p) => p ?? [])],
           dnsProcess: usesWay ? this.own.dnsExe : undefined,
           ownDirect: LINUX && tun ? { program: process.execPath, addresses: [adapterIpv4(net.interfaceAlias), internetIpv6(net.interfaceAlias)].filter((a): a is string => !!a) } : undefined,
           defaultInterface,
@@ -4049,7 +4054,7 @@ export class Core extends EventEmitter {
 
   /** Bridge's own programs, which the Per-App driver must never hand back to Bridge. */
   private ownPrograms(): string[] {
-    return [process.execPath, this.paths.singBox, this.paths.xray, this.paths.aether, this.paths.psiphon, this.paths.perApp, this.paths.hello, this.paths.free, this.paths.tor, this.paths.tor && join(dirname(this.paths.tor), exeName('lyrebird'))].filter((p): p is string => !!p)
+    return [process.execPath, this.paths.singBox, this.paths.xray, this.paths.aether, this.paths.psiphon, this.paths.perApp, this.paths.hello, this.paths.free, this.paths.tor, this.paths.lantern, this.paths.tor && join(dirname(this.paths.tor), exeName('lyrebird'))].filter((p): p is string => !!p)
   }
 
   /** The rules bridge-perapp.exe reads. */

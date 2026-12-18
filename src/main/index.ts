@@ -60,6 +60,7 @@ const core = new Core({
   free: freeHelper,
   ownways: join(resourcesDir, 'ownways'),
   tor: torExe,
+  lantern: lanternExe,
   rulesDir: join(resourcesDir, 'rules'),
   dataDir: join(dataDir, 'core')
 })
@@ -1493,7 +1494,7 @@ app.whenReady().then(async () => {
   // If a previous run crashed while connected, undo what it left behind: its engines (a sing-box
   // left in a TUN mode would keep slowing every app), the system proxy setting, and fake IPs in
   // the system's DNS cache.
-  const engines = [singBox, join(resourcesDir, 'xray', exeName('xray')), join(resourcesDir, 'aether', exeName('aether')), join(resourcesDir, 'aether', 'pt', exeName('psiphon-tunnel-core')), perAppHelper, helloHelper, freeHelper, torExe, join(resourcesDir, 'tor', exeName('lyrebird')), ...(LINUX ? [join(resourcesDir, 'fox', 'bridge-fox')] : []), join(resourcesDir, 'ownways', exeName('masterdnsvpn')), join(resourcesDir, 'ownways', exeName('mhrv-rs'))]
+  const engines = [singBox, join(resourcesDir, 'xray', exeName('xray')), join(resourcesDir, 'aether', exeName('aether')), join(resourcesDir, 'aether', 'pt', exeName('psiphon-tunnel-core')), perAppHelper, helloHelper, freeHelper, torExe, lanternExe, join(resourcesDir, 'tor', exeName('lyrebird')), ...(LINUX ? [join(resourcesDir, 'fox', 'bridge-fox')] : []), join(resourcesDir, 'ownways', exeName('masterdnsvpn')), join(resourcesDir, 'ownways', exeName('mhrv-rs'))]
   const leftover = await stopLeftoverEngines(engines).catch(() => 0)
   if (leftover) core.log(`Stopped ${leftover} engine program(s) a previous run of Bridge left running`, 'warn')
   await clearSystemProxy(store.state.settings.mixedPort).catch(() => undefined)

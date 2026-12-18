@@ -12,6 +12,7 @@ resources/free/
 resources/ownways/
 resources/tor/
 resources/fox/
+resources/lantern/
 *.log
 *.tsbuildinfo
 
