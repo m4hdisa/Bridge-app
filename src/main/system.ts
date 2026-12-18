@@ -6,7 +6,7 @@ import { createServer } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { promisify } from 'node:util'
 import type { RunningProcess } from '../shared/types'
-import { linuxFlushDns, linuxNetworkInfo, linuxStopLeftovers } from './linux'
+import { linuxFlushDns, linuxNetworkInfo, linuxStopLeftovers, linuxStopOrphans } from './linux'
 import { linuxApps } from './linuxapps'
 import { clearLinuxProxy, setLinuxProxy } from './linuxproxy'
 import { LINUX } from './platform'
@@ -51,6 +51,16 @@ export async function stopLeftoverEngines(paths: string[]): Promise<number> {
   const { stdout } = await powershell(
     `$p = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (@(${list}) -contains $_.Path) }); ` +
       `$p | Stop-Process -Force -ErrorAction SilentlyContinue; $p.Count`
+  )
+  return Number(stdout.trim()) || 0
+}
+
+/** The same for one engine that works in `folder` and whose own parent is gone, while Bridge runs. */
+export async function stopOrphans(exe: string, folder: string): Promise<number> {
+  if (LINUX) return linuxStopOrphans(exe, folder)
+  const { stdout } = await powershell(
+    `$p = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq ${psQuote(exe)} -and "$($_.CommandLine)".Contains(${psQuote(folder)}) -and -not (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue) }); ` +
+      `$p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; $p.Count`
   )
   return Number(stdout.trim()) || 0
 }

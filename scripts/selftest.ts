@@ -1,7 +1,8 @@
 // Offline self-test: parses sample links, builds configs for every mode and
 // validates them with `sing-box check`. Does NOT start a VPN or touch the network.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { connect, createServer, type AddressInfo } from 'node:net'
 import { tmpdir, type NetworkInterfaceInfo } from 'node:os'
 import { join } from 'node:path'
 import { describeLink, extractLinks, parseLink } from '../src/main/parser'
@@ -22,11 +23,19 @@ import { answerAddresses } from '../src/main/dnsrelay'
 import { hasInternetIpv6, proxyCleanupCommand } from '../src/main/system'
 import { findPathMtu, recommendMtu } from '../src/main/mtu'
 import { adapterDialer, averageMbps } from '../src/main/speedtest'
+import { lanAddresses } from '../src/main/lan'
 import { fastestTry, fastWay, newWarpServer, speedFindTries } from '../src/main/warp'
 import { Store } from '../src/main/store'
 import { bridgeLines, newWayServer, torrc } from '../src/main/ways'
-import { bestWay, canNest, relayOrder, wayScore, waysToTest, wayTitle, type WayTry } from '../src/shared/ways'
-import type { DirectDns } from '../src/main/resolve'
+import { killProcess } from '../src/main/core'
+import { SteadyTunnel, STEADY } from '../src/main/steady'
+import { dnsFrom, dnsLink, dnsServerScript, friendFrom, scriptIds, WebOnlyPort } from '../src/main/ownways'
+import { emergencyOrder, raceWays } from '../src/main/emergency'
+import { readKit } from '../src/main/kit'
+import { cloudLink, CloudflareError, hostName, makeCloudServer } from '../src/main/cloudflare'
+import { downloadTo, sha256Of } from '../src/main/download'
+import { bestWay, canNest, hopsKey, relayOrder, wayScore, waysToTest, wayTitle, type WayTry } from '../src/shared/ways'
+import { answering, type DirectDns } from '../src/main/resolve'
 import type { AppRule, ConnectionMode, ServerProfile, Settings } from '../src/shared/types'
 
 const root = join(__dirname, '..')
@@ -59,11 +68,14 @@ const settings: Settings = {
   buttonStyle: 'dashboard',
   warpPsiphon: '',
   autoPing: false,
+  cutoffWays: false,
   autoServer: false,
   showInDiscord: false,
   language: 'en',
   bypassIran: true,
   mixedPort: 2080,
+  lanShare: false,
+  lanPassword: '',
   testUrl: 'https://www.gstatic.com/generate_204',
   strictRoute: false,
   dnsMode: 'real',
@@ -173,6 +185,16 @@ for (const mode of ['system-proxy', 'tun', 'per-app', 'proxy-only'] as Connectio
 check('Linux: Bridge\'s own lookups go past the adapter', buildConfig({ server: profiles[0], settings: { ...settings, mode: 'tun' }, appRules: [], clashApi: { port: 19090, secret: 'x' }, appRulesDir: join(dir, 'app-rules'), ownDirect: { program: '/opt/Bridge/bridge-vpn', addresses: ['192.168.1.5', '2001:db8::5'] } }))
 check('Other VPN apps bound to another adapter', buildConfig({ server: profiles[0], settings: { ...settings, mode: 'per-app' }, appRules: [{ id: 'd', name: 'Discord.exe', path: 'C:\\Users\\me\\AppData\\Local\\Discord\\app-1.0\\Discord.exe', action: 'other', enabled: true }], clashApi: { port: 19090, secret: 'x' }, appRulesDir: join(dir, 'app-rules'), otherInterface: 'Ezconnect Virtual Adapter', defaultInterface: 'Wi-Fi' }))
 check('VPN-only probe port (per-app)', buildConfig({ server: profiles[0], settings: { ...settings, mode: 'per-app' }, appRules: [], clashApi: { port: 19090, secret: 'x' }, appRulesDir: join(dir, 'app-rules'), probePort: 19095 }))
+for (const mode of ['tun', 'per-app', 'proxy-only'] as const) {
+  const shared = buildConfig({ server: profiles[0], settings: { ...settings, mode, lanShare: true, lanPassword: 'abc' }, appRules: [], clashApi: { port: 19090, secret: 'x' }, rulesDir, appRulesDir: join(dir, 'app-rules'), lanListen: '0.0.0.0' })
+  check(`shared over LAN (${mode})`, shared)
+}
+{
+  const v4 = (address: string, internal = false) => ({ address, family: 'IPv4' as const, internal, netmask: '255.255.255.0', mac: '00:00:00:00:00:00', cidr: null })
+  const got = lanAddresses(['Other VPN'], { 'Ethernet 2': [v4('10.0.0.5')], 'Wi-Fi': [v4('192.168.1.20')], Bridge: [v4('172.19.0.1')], 'Other VPN': [v4('10.8.0.2')], 'vEthernet (WSL)': [v4('172.20.0.1')], Public: [v4('203.0.113.7')], Lo: [v4('127.0.0.1', true)] })
+  if (got.join() === '192.168.1.20,10.0.0.5') ok('only addresses other devices can reach are shown for sharing over LAN')
+  else fail('LAN addresses', got.join())
+}
 check('FakeIP DNS mode', buildConfig({ server: profiles[0], settings: { ...settings, dnsMode: 'fakeip' }, appRules: [], clashApi: { port: 19090, secret: 'x' }, appRulesDir: join(dir, 'app-rules') }))
 check('explicit local DNS server', buildConfig({ server: profiles[0], settings, appRules: [], clashApi: { port: 19090, secret: 'x' }, appRulesDir: join(dir, 'app-rules'), localDns: { type: 'https', server: '1.1.1.1' }, defaultInterface: 'Wi-Fi', bypassProcesses: ['C:\\Program Files\\Bridge\\resources\\xray\\xray.exe'] }))
 check('latency test config', buildTestConfig(profiles, { port: 19091, secret: 'x' }))
@@ -416,6 +438,8 @@ console.log('Defaults (a PC with no other VPN or game tool open)')
     const tries = speedFindTries(['chatgpt.com', 'openai.com', 'stackoverflow.com', 'claude.ai'])
     if (tries.length === 8 && ['h3', 'h2-hidden'].every((m) => tries.filter((x) => x.method === m).length === 1) && !tries.some((x) => x.name === 'claude.ai')) ok('the speed finder measures HTTP/2 and the split ClientHello for the three best names, and a hidden name and HTTP/3 once')
     else fail('speed finder ways', JSON.stringify(tries))
+    if (speedFindTries(['a.com'], true).map((x) => x.method).join() === 'h2,h2-fragment,h2-hidden,h3,wireguard') ok('and WireGuard once, when it has its account')
+    else fail('speed finder with WireGuard', JSON.stringify(speedFindTries(['a.com'], true)))
     const best = fastestTry([
       { method: 'h2', name: 'a.com', state: 'cut', peer: '1.1.1.1:443', mbps: 40 },
       { method: 'h2-fragment', name: 'a.com', state: 'ok', peer: '1.1.1.2:443', mbps: 12 },
@@ -515,6 +539,7 @@ console.log('MTU finder')
     same('the full test: each alone and each inside each other, none of your own servers', [tested.length, tested.some((w) => w.some((h) => h.kind === 'server')), tested.some((w) => w.map((h) => h.kind).join() === 'firefox,opera'), waysToTest(false).some((w) => w.some((h) => h.kind === 'firefox'))], [41, false, true, false])
     const pairs = (kind: string) => tested.filter((w) => w.length === 2 && w.some((h) => h.kind === kind)).map((w) => w.map((h) => h.kind).join('>'))
     same('the full test: VPN Gate alone and inside the fast ways only, never outside', pairs('vpngate'), ['warp>vpngate', 'firefox>vpngate', 'opera>vpngate', 'veepn>vpngate'])
+    same('relays: what the full test saw working before what it did not try, what failed after', relayOrder('tor', undefined, undefined, { warp: false, veepn: true }), ['none', 'veepn', 'opera', 'warp'])
     same('relays: never VPN Gate, whose servers belong to volunteers', relayOrder('opera').includes('vpngate'), false)
     {
       const file = join(dir, 'old-state.json')
@@ -538,6 +563,222 @@ console.log('MTU finder')
     same('only whole Tor bridge lines are taken', bridgeLines('Bridge obfs4 192.0.2.4:443 ABCD cert=x iat-mode=0\n# note\nobfs4 example.com:443 AB\nwebtunnel [2001:db8::1]:443 AB url=https://a.example/x\nobfs4 192.0.2.4:443 ABCD cert=x iat-mode=0'), ['obfs4 192.0.2.4:443 ABCD cert=x iat-mode=0', 'webtunnel [2001:db8::1]:443 AB url=https://a.example/x'])
     const rc = torrc({ port: 9050, data: 'C:\\a b\\tor', geoip: 'C:\\a b\\geoip', country: 'DE', through: 1080 })
     same('Tor: the country, the outer tunnel, and paths with spaces', [/ExitNodes \{de\}/i.test(rc), rc.includes('Socks5Proxy 127.0.0.1:1080'), rc.includes('"C:/a b/tor"')], [true, true, true])
+
+    console.log('\nA tunnel with another standing by:')
+    {
+      const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+      const alive = new Set<number>()
+      const stopped: number[] = []
+      let openings = 0
+      let carrier = true
+      // Each answers with its own port, so what came through tells which tunnel it was.
+      const tunnel = async () => {
+        if (!carrier) throw new Error('the line is down')
+        openings++
+        const server = createServer((c) => (c.on('error', () => undefined), c.write(String((server.address() as AddressInfo).port))))
+        await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+        const port = (server.address() as AddressInfo).port
+        alive.add(port)
+        return { port, stop: async () => (alive.delete(port), stopped.push(port), void server.close()) }
+      }
+      const through = (port: number) =>
+        new Promise<number>((r) => {
+          const c = connect(port, '127.0.0.1')
+          c.once('data', (d) => (r(Number(d)), c.destroy()))
+          c.once('error', () => r(0))
+        })
+      const times = { ...STEADY, spareAfterMs: 100, spareCheckMs: 400, spareAgainMs: 200, quietMs: 600, deadMs: 1500, answerMs: 300 }
+      const first = await tunnel()
+      const answered = async (port: number, ms: number, halt = () => false) => {
+        for (const until = Date.now() + ms; Date.now() < until && !halt(); await pause(10)) if (alive.has(port)) return true
+        return false
+      }
+      {
+        // Blocked resolvers take 3 s to fail, and connecting doesn't wait for them once another works.
+        const began = Date.now()
+        const took: Record<string, number> = { a: 900, b: 50, c: 120 }
+        const found = await answering(['a', 'b', 'c'], (s) => pause(took[s]).then(() => true), 200)
+        const none = await answering(['a', 'b'], () => Promise.resolve(false), 200)
+        if (found.join() === 'b,c' && none.length === 0 && Date.now() - began < 800) ok('the DNS check ends soon after the first answer')
+        else fail('the DNS check', `${found} ${none} ${Date.now() - began} ms`)
+      }
+      const t = new SteadyTunnel(first, { name: 'test', open: tunnel, answers: answered, carrier: async () => carrier, inUse: () => true, log: () => undefined }, times)
+      const { port } = await t.start()
+      await pause(1500)
+      same('it stays on the tunnel that works, with one spare', [await through(port), openings, t.moves], [first.port, 2, 0])
+      const held = connect(port, '127.0.0.1')
+      held.on('error', () => undefined).resume()
+      const cut = new Promise<boolean>((r) => held.once('close', () => r(true)))
+      // As on the owner's line: silent for a while, then it goes on.
+      for (let i = 0; i < 2; i++) {
+        alive.delete(first.port)
+        await pause(700)
+        alive.add(first.port)
+        await pause(700)
+      }
+      same('silent for a while only: it stays, and nothing is cut', [t.moves, held.destroyed, await through(port)], [0, false, first.port])
+      alive.delete(first.port)
+      const t0 = Date.now()
+      while (!t.moves && Date.now() - t0 < 5000) await pause(20)
+      const second = await through(port)
+      same('silent: the spare takes over, and open connections are told', [second !== first.port && alive.has(second), await Promise.race([cut, pause(500)]), stopped.includes(first.port), Date.now() - t0 < 3000], [true, true, true, true])
+      await pause(1500)
+      carrier = false
+      const before = openings
+      alive.clear()
+      await pause(2000)
+      same('what carries it is down: no new tunnels are opened for that', [openings - before, t.moves], [0, 1])
+      carrier = true
+      const t1 = Date.now()
+      while (t.moves < 2 && Date.now() - t1 < 5000) await pause(20)
+      same('both silent: another is opened in its place', [t.moves, alive.has(await through(port))], [2, true])
+      await t.close()
+      same('closed: nothing is left running', [await through(port), alive.size], [0, 0])
+    }
+
+    console.log('\nPreparing for a shutdown:')
+    {
+      const refused = (x: string) => { try { readKit(x); return false } catch (e) { return String(e).includes("isn't a Bridge kit") } }
+      same('a kit: another file is refused, with words', [refused('hello'), refused('null'), refused('{"bridgeKit":2}'), refused('[]')], [true, true, true, true])
+      const obfs4 = `obfs4 1.2.3.4:443 ${'A'.repeat(40)} cert=abc iat-mode=0`
+      const kit = readKit(JSON.stringify({ bridgeKit: 1, for: 'anyone', madeAt: 'x', servers: ['trojan://a@b.example:443', 7, 'no link', 'x'.repeat(9000)], subscriptions: [{ url: 'file:///c:/x', links: [] }, null, { name: 5, url: 'https://s.example/a', links: ['ss://x', {}] }], publicConfigs: 'x', bridges: [obfs4, 'ClientTransportPlugin obfs4 exec C:\\x.exe'], ownBridges: [obfs4 + '\nExtORPort 1'] }))
+      same('a kit: only what has the right shape is taken', [kit.for, kit.madeAt, kit.servers, kit.subscriptions, kit.publicConfigs, kit.bridges, kit.ownBridges], ['friends', 0, ['trojan://a@b.example:443'], [{ name: '5', url: 'https://s.example/a', links: ['ss://x'] }], [], [obfs4], [obfs4]])
+
+      const { createServer: http } = await import('node:http')
+      const body = Buffer.alloc(3_000_000, 'bridge!')
+      const asked: (string | undefined)[] = []
+      let cut = true
+      const site = http((req, res) => {
+        asked.push(req.headers.range)
+        const from = Number(req.headers.range?.match(/bytes=(\d+)-/)?.[1] ?? 0)
+        res.writeHead(from ? 206 : 200, { 'content-length': body.length - from })
+        if (!cut) return void res.end(body.subarray(from))
+        cut = false
+        res.write(body.subarray(0, 1_000_000), () => setTimeout(() => res.destroy(), 100))
+      })
+      await new Promise<void>((r) => site.listen(0, '127.0.0.1', r))
+      const url = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`
+      const dir2 = mkdtempSync(join(tmpdir(), 'bridge-dl-'))
+      const file = join(dir2, 'a.exe')
+      const failed = (p: Promise<unknown>) => p.then(() => 'no', (e: Error) => e.message)
+      const { createHash } = await import('node:crypto')
+      const sha256 = createHash('sha256').update(body).digest('hex')
+      const first = await failed(downloadTo(url, file, fetch, { size: body.length, sha256 }))
+      const had = readFileSync(file).length
+      await downloadTo(url, file, fetch, { size: body.length, sha256 })
+      same('an update cut off halfway goes on over the next way', [first !== 'no', had > 0 && had < body.length, asked, await sha256Of(file)], [true, true, [undefined, `bytes=${had}-`], sha256])
+      same('a file that isn\'t the published one is deleted', [(await failed(downloadTo(url, file, fetch, { size: body.length, sha256: 'a'.repeat(64) }))).includes('deleted'), await failed(sha256Of(file)) !== 'no'], [true, true])
+      const silent = await failed(downloadTo(url, file, () => new Promise(() => undefined), { stallMs: 100 }))
+      const stop = new AbortController()
+      setTimeout(() => stop.abort(), 50)
+      same('a way that says nothing is left, and Connect ends a download', [silent.includes('nothing arrived'), await failed(downloadTo(url, file, () => new Promise(() => undefined), { signal: stop.signal }))], [true, 'Cancelled'])
+      site.close()
+      rmSync(dir2, { recursive: true, force: true })
+    }
+    console.log('\nA server on Cloudflare (a stand-in for its API):')
+    {
+      same('a domain as people paste it', ['https://VPN.Example.com/a', 'vpn.example.com.', 'localhost', 'a b.com', '1.2.3.4'].map(hostName), ['vpn.example.com', 'vpn.example.com', undefined, undefined, undefined])
+      const token = 'a'.repeat(40)
+      let calls: string[] = []
+      let metadata: { bindings: { name: string; text: string }[] } | undefined
+      const api = (answers: Record<string, unknown>): typeof fetch => async (url, init) => {
+        const key = `${init?.method} ${String(url).replace('https://api.cloudflare.com/client/v4', '').replace(/\?.*/, '')}`
+        calls.push(key)
+        if (init?.body instanceof FormData) metadata = JSON.parse(await (init.body.get('metadata') as Blob).text())
+        const found = Object.entries(answers).find(([k]) => key === k)
+        if ((init?.headers as Record<string, string>).Authorization !== `Bearer ${token}`) return new Response('{"success":false,"errors":[{"code":9109}]}', { status: 403 })
+        return found ? Response.json({ success: true, errors: [], result: found[1] }) : Response.json({ success: false, errors: [{ code: 10007, message: 'x' }], result: null }, { status: 404 })
+      }
+      const script = '/accounts/acc/workers/scripts/site-' + (await import('node:crypto')).createHash('sha256').update('acc').digest('hex').slice(0, 10)
+      const name = script.split('/').pop()!
+      const base = { 'GET /accounts': [{ id: 'acc' }], 'PUT /accounts/acc/workers/subdomain': { subdomain: 'new' }, [`PUT ${script}`]: {}, [`POST ${script}/subdomain`]: {} }
+      const known = 'b831381d-6324-4d53-ad4f-8cda48b30811'
+      const first = await makeCloudServer({ token: `Bearer ${token}`, idFor: () => undefined }, api(base))
+      const server = parseLink(first.link)
+      same('a new account: a workers.dev name is taken first, and the link carries the very ID that was uploaded', [first.host, first.shared, calls.length, server.outbound.uuid === metadata?.bindings[0].text, server.outbound.network], [`${name}.new.workers.dev`, true, 5, true, 'tcp'])
+      const own = { ...base, 'GET /accounts/acc/workers/subdomain': { subdomain: 'old' }, 'GET /zones': [{ id: 'z', name: 'example.com' }, { id: 'z2', name: 'b.example.com' }], 'GET /zones/z2/dns_records': [], 'GET /accounts/acc/workers/domains': [], 'PUT /accounts/acc/workers/domains': {} }
+      const second = await makeCloudServer({ token, domain: 'a.b.example.com', idFor: (h) => (h.includes('a.b.example.com') ? known : undefined) }, api(own))
+      same('a domain of their own; a server already in use keeps its ID', [second.host, second.shared, metadata?.bindings[0].text, second.link.startsWith(`vless://${known}@a.b.example.com:443`)], ['a.b.example.com', false, known, true])
+      const refusal = (o: { token?: string; domain?: string }, answers: Record<string, unknown>) => ((calls = []), makeCloudServer({ token, idFor: () => undefined, ...o }, api(answers)).then(() => 'made', (e: Error) => (e instanceof CloudflareError ? e.message.split(/[;,.]/)[0] : 'other')))
+      const inUse = await refusal({ domain: 'a.b.example.com' }, { ...own, 'GET /zones/z2/dns_records': [{}] })
+      same('a name that is in use is left alone', [inUse, calls.some((c) => !c.startsWith('GET'))], ['This name is already in use', false])
+      same('refusals are told apart from a blocked network', [await refusal({ token: 'x' }, base), await refusal({ token: 'b'.repeat(40) }, base), await refusal({ domain: 'a.other.com' }, own), await refusal({}, { ...base, 'GET /accounts': [{ id: 'a' }, { id: 'b' }] })], ["This isn't a Cloudflare token", 'Cloudflare refused the token', "This domain isn't in the Cloudflare account", 'This token opens more than one account'])
+      const blocked = await makeCloudServer({ token, idFor: () => undefined }, async () => new Response('<html>', { status: 403 })).catch((e) => e)
+      same('a block page is not Cloudflare refusing', blocked instanceof CloudflareError, false)
+      same('the link opens the same in a kit', parseLink(cloudLink(known, 'x.example.com')).outbound.network, 'tcp')
+    }
+    console.log('\nWays the user sets up:')
+    {
+      const id = Buffer.from('friend-friend-friend-friend-1234').toString('base64').replace(/=+$/, '')
+      const pair = Buffer.from(JSON.stringify({ v: '1', data: { id, name: 'Sara <b>' } })).toString('base64url')
+      same('a friend: the link, the address around it, and the bare ID', [friendFrom(`psiphon://pair/${pair}`), friendFrom(` https://conduit.example/pair/${pair} `), friendFrom(id)], [{ id, name: 'Sara b' }, { id, name: 'Sara b' }, { id }])
+      same('a friend: nothing else is taken', [friendFrom('psiphon://pair/abc'), friendFrom('hello'), friendFrom('vless://x')], [undefined, undefined, undefined])
+      const dns = { domain: 't.example.com', key: 'cc28d4a12eb9d7df2693d8e19503ffba' }
+      same('the DNS tunnel: its link carries it whole', dnsFrom(dnsLink(dns)), dns)
+      const refused = (x: Parameters<typeof dnsFrom>[0]) => { try { dnsFrom(x); return false } catch { return true } }
+      same('the DNS tunnel: nothing that could change its settings file', [refused({ domain: 't.example.com"]\nX', key: dns.key }), refused({ domain: dns.domain, key: 'a"\nLISTEN_IP = "0.0.0.0' }), refused('bridge://dns/e30'), refused('vless://x')], [true, true, true, true])
+      same("Google's address or the bare ID", scriptIds('https://script.google.com/macros/s/AKfycbx12345678901234567890/exec AKfycbx12345678901234567890 x'), ['AKfycbx12345678901234567890'])
+      const bash = spawnSync('bash', ['-n'], { input: dnsServerScript('t.example.com') })
+      if (bash.error) ok('(no bash here to read the server script with)')
+      else same("the server's script reads as bash", [bash.status, dnsServerScript('T.Example.com').includes('DOMAIN = ["t.example.com"]')], [0, true])
+
+      // The gate before the Google relay: only the web may pass, the rest would leave past the VPN.
+      const seen: string[] = []
+      const relay = createServer((c) => {
+        let step = 0
+        c.on('error', () => undefined).on('data', (d) => {
+          if (step === 0) (step = 1), c.write(Buffer.from([5, 0]))
+          else if (step === 1) (step = 2), c.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]))
+          else seen.push(d.toString('latin1')), c.write('back')
+        })
+      })
+      await new Promise<void>((r) => relay.listen(0, '127.0.0.1', r))
+      const gate = new WebOnlyPort()
+      const port = await gate.open((relay.address() as AddressInfo).port)
+      const send = (to: number, first: Buffer) =>
+        new Promise<string>((r) => {
+          const host = Buffer.from('a.example')
+          const c = connect(port, '127.0.0.1', () => c.write(Buffer.from([5, 1, 0])))
+          let step = 0
+          c.on('error', () => r('closed')).on('close', () => r('closed')).on('data', (d) => {
+            if (step === 0) (step = 1), c.write(Buffer.concat([Buffer.from([5, 1, 0, 3, host.length]), host, Buffer.from([to >> 8, to & 255])]))
+            else if (step === 1) d[1] ? (r(`refused ${d[1]}`), c.destroy()) : ((step = 2), c.write(first))
+            else r(d.toString()), c.destroy()
+          })
+        })
+      const hello = Buffer.from([0x16, 3, 1, 0, 5, 1, 0, 0, 1, 3])
+      same('web pages pass, with nothing lost', [await send(443, hello), await send(80, Buffer.from('GET / HTTP/1.1\r\n')), seen], ['back', 'back', [hello.toString('latin1'), 'GET / HTTP/1.1\r\n']])
+      same('Telegram on port 443, and any other port, do not', [await send(443, Buffer.from('ef0102030405', 'hex')), await send(80, hello), await send(5222, hello), seen.length], ['closed', 'closed', 'refused 2', 2])
+      gate.close()
+      relay.close()
+    }
+    {
+      const now = 1e12
+      const c = (kind: string): { hops: { kind: string }[]; name: string } => ({ hops: [{ kind }], name: kind })
+      const all = ['tor', 'vpngate', 'dns', 'opera', 'psiphon', 'warp', 'server'].map(c) as Parameters<typeof emergencyOrder>[0]
+      const order = (m: Parameters<typeof emergencyOrder>[1]) => emergencyOrder(all, m, now).map((x) => x.hops[0].kind)
+      same('emergency mode: fast ways first, the ones for messages only later', order({ ok: {}, dead: {} }), ['warp', 'server', 'psiphon', 'opera', 'tor', 'dns', 'vpngate'])
+      same('emergency mode: what worked here goes first, what just died last', order({ ok: { [hopsKey([{ kind: 'opera' }])]: now - 1000 }, dead: { [hopsKey([{ kind: 'warp' }])]: now - 1000 } }), ['opera', 'server', 'psiphon', 'tor', 'dns', 'vpngate', 'warp'])
+      const stopped: string[] = []
+      const raced = await raceWays(['warp', 'opera', 'psiphon'].map(c) as Parameters<typeof raceWays>[0], {
+        staggerMs: 60, cancelled: () => false,
+        open: async (x, halt) => {
+          if (x.name === 'warp') await new Promise<void>((r) => { const t = setInterval(() => halt() && (clearInterval(t), r()), 10) })
+          if (x.name === 'opera') throw new Error('blocked')
+          return { port: 1, stop: async () => void stopped.push(x.name) }
+        }
+      })
+      await new Promise((r) => setTimeout(r, 60))
+      same('emergency mode: a slow one does not hold the next up, and is closed once another won', [raced?.way.name, stopped], ['psiphon', ['warp']])
+    }
+    {
+      // Two parts of Bridge can end the same program at once (disconnecting while a connect gives up on it).
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => 0, 1000)'], { stdio: 'ignore' })
+      await new Promise((r) => child.once('spawn', r))
+      const both = Promise.all([killProcess(child), killProcess(child)]).then(() => 'ended')
+      same('a program ended from two places at once: neither waits for ever', await Promise.race([both, new Promise((r) => setTimeout(() => r('waiting'), 5000))]), 'ended')
+    }
+
 
     console.log('\nLinux:')
     // sing-box reads these as Go regular expressions; (?i) is the i flag here.

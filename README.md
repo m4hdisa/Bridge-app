@@ -114,7 +114,8 @@ Bridge connects to **Cloudflare WARP** through the [Aether](https://github.com/C
 | **HTTP/2 + fragment** | TCP, split TLS handshake | Networks that reset the handshake, some home internet. |
 | **HTTP/2 over IPv6** | TCP over IPv6 | Hamrah-e Aval (MCI), which filters Cloudflare's IPv4 addresses. |
 | **Gool** / **MASQUE in MASQUE** | Two hops | Tried by *Find configs*. Sometimes gets a foreign exit, but from Iran usually not. Slow. |
-| **WireGuard** | UDP | Classic WARP. Usually blocked in Iran, so Bridge doesn't try it on its own. |
+| **HTTP/3 over IPv6** | UDP over IPv6 | Hamrah-e Aval too, and faster than HTTP/2. |
+| **WireGuard** | UDP | As fast as HTTP/3 and shows no server name. Gets through on Irancell, usually not on Hamrah-e Aval. It needs an account of its own, which Bridge makes by itself after the first connection. |
 
 ### Saved configs and sharing
 
@@ -130,7 +131,7 @@ Bridge connects to **Cloudflare WARP** through the [Aether](https://github.com/C
 
 - **Network test** (the stethoscope on the Free WARP card) shows where WARP is blocked on your network and which names get through. You can also type a name of your own, test it, or use it straight away.
 - **SNI finder** (Tools) checks dozens of names on your network and keeps the clean ones; Free WARP moves through those first.
-- **WARP speed finder** (Tools) measures the download of each way in (HTTP/2, HTTP/2 with a split ClientHello, HTTP/3) with your best clean names, keeps the fastest that isn't cut within half a minute, and Fastest connects with it on the same Cloudflare gateway.
+- **WARP speed finder** (Tools) measures the download of each way in (HTTP/2, HTTP/2 with a split ClientHello, HTTP/3, WireGuard) with your best clean names, keeps the fastest that isn't cut within half a minute, and Fastest connects with it on the same Cloudflare gateway.
 
 > [!NOTE]
 > If no name gets through, the firewall is blocking WARP itself. Try another network (a mobile hotspot, for example), a location through Psiphon, or a server of your own.
@@ -173,6 +174,20 @@ It runs through the core of [Arman VPN](https://github.com/armanlife/arman-vpn-c
 
 ---
 
+## For days when the internet is cut off
+
+Hidden until you need it: turn on *Ways for days when the internet is cut off* under Settings, and the section appears on the Servers page. If a connection fails, the Dashboard offers emergency mode either way.
+
+- **Emergency mode:** one choice that tries every way Bridge has, several at once, until one carries real traffic. When that one dies, it moves to the next without disconnecting.
+- **Get ready:** one button brings your subscriptions, public configs, Tor bridges and DNS servers up to date, and shows what would be there if the internet closed now. It also saves **a kit** to a USB stick: your own file (private), one for friends with nothing of yours in it, and Bridge's installer.
+- **Ways you set up once, beforehand.** Emergency mode then uses them by itself:
+  - **Psiphon through a friend:** someone you trust abroad runs Psiphon's [Conduit](https://conduit.psiphon.ca) and sends you their pairing link.
+  - **Google relay:** a script in your own Google account fetches web pages for browsers, as long as Google opens. It needs a certificate on your computer; Bridge says what that means before you install it.
+  - **DNS tunnel:** to a server and domain of your own abroad, hidden in DNS questions. Slow, but often the last way that works. Bridge finds the DNS servers that still reach it.
+  - **Your own server on Cloudflare:** paste a token, and Bridge makes the server in your free Cloudflare account.
+
+Google's and Cloudflare's terms don't allow this use of an account, so use one you need for nothing else.
+
 ## All features
 
 <details open>
@@ -185,6 +200,7 @@ It runs through the core of [Arman VPN](https://github.com/armanlife/arman-vpn-c
   - **Full VPN**: the whole system goes through the VPN.
   - **System Proxy**: sets the Windows proxy.
   - **Proxy only**: a local SOCKS5/HTTP proxy on `127.0.0.1:2080`, with no system changes.
+- **Share with other devices (LAN):** turn on *Share over LAN* under Settings, and phones, TVs and computers on the same modem or cable use this computer's VPN in every mode. Set their proxy to the address Bridge shows (HTTP or SOCKS5, port 2081). Only your own network gets in, a password is optional, and the other devices can't reach this computer or your modem through it. Devices and apps without a proxy setting stay on their normal internet.
 - **Switching servers without reconnecting:** servers that answered their last test are kept ready, so picking another one while connected moves the VPN at once.
 - **Auto server:** pings every server in the background. **Auto (best ping)** connects to the fastest one and moves to another if it stops responding.
 - **Iranian sites go direct** (`.ir` and the Iran geoip/geosite lists).
@@ -205,7 +221,7 @@ It runs through the core of [Arman VPN](https://github.com/armanlife/arman-vpn-c
 
 - **More kinds of subscription:** besides share links, Bridge reads whole Xray, sing-box and Clash config files in JSON, keeping fragment settings. For a [BPB Panel](https://github.com/bia-pain-bache/BPB-Worker-Panel), you can add any of its subscription links or just the panel's own address. WireGuard-only subscriptions aren't imported.
 - **Subscriptions:** shows traffic left, days left and config count, and updates automatically. When a panel doesn't send usage headers, Bridge reads usage from the config names.
-- **Free public configs (off until you turn them on):** Add servers, Free public configs downloads [a list rebuilt and tested every day](https://github.com/m4hdisa/Bridge-configs) and other public lists from GitHub, tests about 400 configs on your own network and keeps up to 8, fastest first, that really carry HTTPS, leave outside Iran and answer steadily. **Nobody knows who runs these servers.** They can see your IP address and which sites you open, so use them to get online and for ordinary browsing, not for logins or anything sensitive. Auto only uses them if you have no server of your own. Configs behind Cloudflare come from [a second daily list](https://github.com/m4hdisa/Bridge-configs) moved onto a Cloudflare address that answers from Iran, an idea from [patterniha/Free-Configs](https://github.com/patterniha/Free-Configs). Lists: [barry-far](https://github.com/barry-far/V2ray-Config), [MatinGhanbari](https://github.com/MatinGhanbari/v2ray-configs), [Danialsamadi](https://github.com/Danialsamadi/v2go), [Rayan-Config](https://github.com/Rayan-Config/C-Sub), [TGParse](https://github.com/Surfboardv2ray/TGParse), [hamedcode](https://github.com/hamedcode/port-based-v2ray-configs), [nyeinkokoaung404](https://github.com/nyeinkokoaung404/V2ray-Configs), [V2RayAggregator](https://github.com/mahdibland/V2RayAggregator).
+- **Free public configs (off until you turn them on):** Add servers, Free public configs downloads [a list rebuilt and tested every day](https://github.com/m4hdisa/Bridge-configs) and other public lists from GitHub, tests about 400 configs on your own network and keeps up to 12 that really carry HTTPS, leave outside Iran, answer steadily and open blocked sites. They are ranked by download, upload, ping, lost requests and those sites together, and when the one in use becomes slow, Bridge moves to a better one. **Nobody knows who runs these servers.** They can see your IP address and which sites you open, so use them to get online and for ordinary browsing, not for logins or anything sensitive. Auto only uses them if you have no server of your own. Configs behind Cloudflare come from [a second daily list](https://github.com/m4hdisa/Bridge-configs) moved onto a Cloudflare address that answers from Iran, an idea from [patterniha/Free-Configs](https://github.com/patterniha/Free-Configs). Lists: [Anonymous](https://github.com/4n0nymou3/multi-proxy-config-fetcher), [barry-far](https://github.com/barry-far/V2ray-Config), [MatinGhanbari](https://github.com/MatinGhanbari/v2ray-configs), [Danialsamadi](https://github.com/Danialsamadi/v2go), [Rayan-Config](https://github.com/Rayan-Config/C-Sub), [TGParse](https://github.com/Surfboardv2ray/TGParse), [hamedcode](https://github.com/hamedcode/port-based-v2ray-configs), [nyeinkokoaung404](https://github.com/nyeinkokoaung404/V2ray-Configs), [V2RayAggregator](https://github.com/mahdibland/V2RayAggregator).
 
 </details>
 
@@ -216,7 +232,7 @@ It runs through the core of [Arman VPN](https://github.com/armanlife/arman-vpn-c
 - **Tools:** a speed test that also shows how much the VPN adapter costs, and an MTU finder for your line. The speed test contacts Cloudflare (speed.cloudflare.com) only when you start it.
 - **Discord activity:** shows your connection (server, mode, exit country with its flag) on your Discord profile. Your IP address is never shown. Can be turned off in Settings.
 - **English and Persian:** the whole interface, right to left in Persian.
-- **Updates:** Bridge checks this repository's releases and installs a new version in one click.
+- **Updates:** Bridge checks this repository's releases and installs a new version in one click, after checking it against GitHub's SHA-256. When GitHub is blocked, the download goes through the VPN or any way that opens.
 
 </details>
 
@@ -251,6 +267,7 @@ The installer bundles these programs. They are downloaded at build time, checked
 - [Aether](https://github.com/CluvexStudio/Aether) by CluvexStudio ([Telegram](https://t.me/CluvexStudio)), AGPL-3.0, for the free WARP server, with [Psiphon](https://github.com/Psiphon-Labs/psiphon-tunnel-core) (GPL-3.0) from the same Aether release for WARP + Psiphon. Bridge runs the official `aether.exe` and `psiphon-tunnel-core.exe` unmodified, as a separate program. Source: https://github.com/CluvexStudio/Aether
 - [Tor](https://www.torproject.org/) and [lyrebird](https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird) by the Tor Project (BSD licenses, in `resources/tor/licenses`): the official Tor Expert Bundle, unmodified and checked against a pinned SHA-256 hash, run as a separate program. Tor is a trademark of The Tor Project, which has no part in Bridge and does not endorse it.
 - [opera-proxy](https://github.com/Snawoot/opera-proxy) (MIT), whose description of Opera's sign-in Bridge's own `bridge-free.exe` (source in `native/free`) follows, and [VPeeN](https://github.com/SirBNL/VPeeN) (MIT), the same for VeePN. Bridge is not affiliated with Opera or VeePN.
+- [MasterDnsVPN](https://github.com/masterking32/MasterDnsVPN) (MIT) for the DNS tunnel and [MasterHttpRelayVPN-RUST](https://github.com/therealaleph/MasterHttpRelayVPN-RUST) (MIT) for the Google relay, both unmodified and run as separate programs.
 - [Arman VPN](https://github.com/armanlife/arman-vpn-client) by armanlife, GPL-3.0, for Firefox VPN. Bridge ships its `arman-vpn-core.exe` as `bridge-fox.exe` (renamed, otherwise unmodified) and runs it as a separate program. Source: https://github.com/armanlife/arman-vpn-client
 - [Iran sing-box rule-sets](https://github.com/Chocolate4U/Iran-sing-box-rules) by Chocolate4U.
 - [Telegram Animated Emojis](https://github.com/Tarikul-Islam-Anik/Telegram-Animated-Emojis) by Tarikul Islam Anik, the animated emoji in the app (the emoji artwork is Telegram's).

@@ -4,22 +4,30 @@
 import { isIP } from 'node:net'
 import { extractLinks, parseLink } from './parser'
 import { needsRelay, type XrayOutbound } from './xray'
+import { publicScore, type PublicMeasured } from '../shared/publicscore'
 import type { ServerProfile } from '../shared/types'
 
 /** How many configs are tested on the user's network each time. */
 export const PUBLIC_TEST_MAX = 400
 /** How many of those that answer get a quick try of real traffic, a few at a time. */
-export const PUBLIC_SAMPLE_MAX = 30
+export const PUBLIC_SAMPLE_MAX = 36
 export const PUBLIC_SAMPLE_WORKERS = 5
 export const PUBLIC_SAMPLE_BYTES = 1_000_000
 export const PUBLIC_SAMPLE_MS = 2500
-/** How many of those get a proper reading, with the line to themselves. */
-export const PUBLIC_MEASURE_MAX = 12
-export const PUBLIC_MEASURE_BYTES = 5_000_000
+/** How many of those are watched for a while, several at once, and then get a proper reading with the line to themselves. */
+export const PUBLIC_MEASURE_MAX = 16
+export const PUBLIC_MEASURE_BYTES = 4_000_000
 export const PUBLIC_MEASURE_MS = 4000
-/** How many are kept. */
-export const PUBLIC_KEEP = 8
-/** A ping worse than this makes pages crawl whatever the speed, so such a config ranks last. */
+/** The upload each of those makes; one that can't send it in this time counts as held back. */
+export const PUBLIC_UP_BYTES = 1_500_000
+export const PUBLIC_UP_MS = 6000
+export const PUBLIC_WATCH_WORKERS = 8
+export const PUBLIC_WATCH_MS = 10_000
+/** One that loses more of its requests than this isn't handed to anyone. */
+export const PUBLIC_LOST_MAX = 0.3
+/** How many are kept: public configs die by the day, so most of these are spares. */
+export const PUBLIC_KEEP = 12
+/** A ping worse than this makes pages crawl whatever the speed, so it isn't worth a try. */
 const SLOW_PING_MS = 1500
 /** Share of the tests that goes to TLS and Reality, which get through filtering most often. */
 const STRONG_SHARE = 0.8
@@ -47,6 +55,11 @@ export const PUBLIC_SOURCE_LISTS = SOURCES.map(where)
 export const PUBLIC_CLEAN_LIST = where({ repo: 'm4hdisa/Bridge-configs', path: 'clean.txt' })
 /** Its configs behind Cloudflare's CDN, moved onto a Cloudflare address that answers from Iran (see cloudflarecdn.ts). */
 export const PUBLIC_CLOUDFLARE_LIST = where({ repo: 'm4hdisa/Bridge-configs', path: 'cloudflare.txt' })
+/**
+ * The "Anonymous" list, which Hiddify offers too. It is tested several times over every few hours, but never for
+ * speed, and it holds configs Bridge refuses, so it goes through the same filters and tests as the rest.
+ */
+export const PUBLIC_ANONYMOUS_LIST = where({ repo: '4n0nymou3/multi-proxy-config-fetcher', path: 'configs/proxy_configs_tested.txt' })
 
 /**
  * More lists, only for the daily run in Bridge-configs: they are big, and Bridge itself shouldn't
@@ -96,17 +109,33 @@ export function middleOf(values: number[]): number {
   return [...values].sort((a, b) => a - b)[Math.floor((values.length - 1) / 2)]
 }
 
-/** Best first: speed decides, unless the ping is so bad that the speed wouldn't help. Ties go by ping. */
-export function rankPublic<T extends { downMbps?: number; latency: number }>(found: T[]): T[] {
-  const slow = (f: T) => (f.latency > SLOW_PING_MS ? 1 : 0)
-  return [...found].sort((a, b) => slow(a) - slow(b) || (b.downMbps ?? 0) - (a.downMbps ?? 0) || a.latency - b.latency)
+/** Best first, by everything that was measured (see publicScore). */
+export function rankPublic<T extends PublicMeasured & { latency: number }>(found: T[]): T[] {
+  const score = (f: T) => publicScore({ latency: f.latency, publicConfig: f })
+  return [...found].sort((a, b) => score(b) - score(a) || a.latency - b.latency)
+}
+
+/**
+ * Which of the configs that answered (lowest ping first) get a try of real traffic: the ones already held,
+ * then the lowest pings for half of the places, and for the other half an even pick from the rest. The
+ * lowest pings are mostly servers behind a CDN that everyone uses, and those are often the slow ones.
+ */
+export function pickSample(answering: ServerProfile[], latency: Map<string, number>, max: number): ServerProfile[] {
+  const held = answering.filter((s) => s.publicConfig).slice(0, Math.floor(max / 2))
+  const others = answering.filter((s) => !held.includes(s))
+  const near = spreadOut(others, Math.ceil((max - held.length) / 2))
+  const far = others.filter((s) => !near.includes(s) && latency.get(s.id)! <= SLOW_PING_MS)
+  const places = max - held.length - near.length
+  const even = far.length <= places ? far : Array.from({ length: places }, (_, i) => far[Math.floor((i * far.length) / places)])
+  const picked = [...held, ...near, ...even]
+  return [...picked, ...others.filter((s) => !picked.includes(s))].slice(0, max)
 }
 
 /**
  * Downloads every list it can. A list that fails is skipped; no links at all means nothing got
- * through. `clean` is what came from Bridge's own daily list, which gets tested first.
+ * through. `first` is what came from Bridge's own daily lists and from Anonymous, which get tested first.
  */
-export async function fetchPublicLinks(get: (url: string) => Promise<string>, log: (text: string) => void, sources = [PUBLIC_CLEAN_LIST, PUBLIC_CLOUDFLARE_LIST, ...PUBLIC_SOURCE_LISTS]): Promise<{ links: string[]; clean: string[] }> {
+export async function fetchPublicLinks(get: (url: string) => Promise<string>, log: (text: string) => void, sources = [PUBLIC_CLEAN_LIST, PUBLIC_CLOUDFLARE_LIST, PUBLIC_ANONYMOUS_LIST, ...PUBLIC_SOURCE_LISTS]): Promise<{ links: string[]; first: string[][] }> {
   const lists = await Promise.all(
     sources.map(async (urls) => {
       for (const url of urls) {
@@ -120,8 +149,8 @@ export async function fetchPublicLinks(get: (url: string) => Promise<string>, lo
       return []
     })
   )
-  const own = sources.filter((s) => s === PUBLIC_CLEAN_LIST || s === PUBLIC_CLOUDFLARE_LIST).map((s) => lists[sources.indexOf(s)])
-  return { links: [...new Set(lists.flat())], clean: [...new Set(own.flat())] }
+  const from = (...urls: string[][]) => [...new Set(urls.flatMap((u) => lists[sources.indexOf(u)] ?? []))]
+  return { links: [...new Set(lists.flat())], first: [from(PUBLIC_CLEAN_LIST, PUBLIC_CLOUDFLARE_LIST), from(PUBLIC_ANONYMOUS_LIST)].filter((l) => l.length) }
 }
 
 /** Addresses on the user's own machine or network, which a list has no business pointing at. */
@@ -185,13 +214,19 @@ function isStrong(s: ServerProfile): boolean {
 /**
  * Picks which configs to test: one for each address, none that `publicRefusal` turns down and none
  * in `skip` (their publicKey, the ones already held), at random so that each try looks at different ones.
- * Those in `first` take their places before the rest, but no more than half: filtering can kill a
- * list that looked fine from abroad, and the others are the way out of that.
+ * The lists in `first` take their places before the rest, in equal shares, but no more than half
+ * together: filtering can kill a list that looked fine from abroad, and the others are the way out of that.
  */
-export function choosePublicCandidates(links: string[], skip: Set<string>, max = PUBLIC_TEST_MAX, random: () => number = Math.random, first: string[] = []): ServerProfile[] {
+export function choosePublicCandidates(links: string[], skip: Set<string>, max = PUBLIC_TEST_MAX, random: () => number = Math.random, first: string[][] = []): ServerProfile[] {
   if (first.length) {
-    const chosen = choosePublicCandidates(first, skip, Math.floor(max / 2), random)
-    const held = new Set([...skip, ...chosen.map(publicKey)])
+    const chosen: ServerProfile[] = []
+    const held = new Set(skip)
+    for (const list of first) {
+      for (const s of choosePublicCandidates(list, held, Math.floor(max / 2 / first.length), random)) {
+        chosen.push(s)
+        held.add(publicKey(s))
+      }
+    }
     return [...chosen, ...choosePublicCandidates(links, held, max - chosen.length, random)]
   }
   const seen = new Set(skip)

@@ -251,7 +251,9 @@ export function FullTestCard({ servers, connected, run }: { servers: ServerProfi
           {running
             ? test!.step === 'confirm'
                 ? t('Opening the best one again, to be sure…')
-                : t('Testing: {n} of {total} done', { n: done, total: tries.length })
+                : test!.step === 'alone'
+                  ? t('Trying WARP once more, with nothing else running…')
+                  : t('Testing: {n} of {total} done', { n: done, total: tries.length })
             : best && test?.finishedAt
               ? t('Last test {when}. Best: {name}', { when: ago(test.finishedAt), name: best.hops.map((h) => hopName(h, servers)).join(' + ') })
               : t('Opens every free way, alone and one inside another, and checks blocked sites, speed and calls. Then it picks the best.')}

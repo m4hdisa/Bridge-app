@@ -3,9 +3,10 @@ productName: Bridge
 directories:
   output: dist
 files:
-  - out/**/*
-  # What scripts/waystest.ts leaves behind (network state, logs), never part of the app.
-  - "!out/waystest/**"
+  # Only what the app is. The test scripts keep their files in out/ too: network state, logs, throwaway accounts.
+  - out/main/**/*
+  - out/preload/**/*
+  - out/renderer/**/*
   - package.json
 # Chromium's own strings (menus, dialogs) only in the app's two languages; the other 50 or so add 40 MB.
 electronLanguages:
@@ -30,6 +31,8 @@ extraResources:
     to: free
   - from: resources/tor
     to: tor
+  - from: resources/ownways
+    to: ownways
   - from: resources/icon.png
     to: icon.png
   # The copy of m4hdisa/Bridge-sni's list for the first run (see src/main/snilist.ts).

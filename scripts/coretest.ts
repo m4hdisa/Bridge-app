@@ -3,7 +3,7 @@
 // runs the latency test flow, then stops. Safe to run on a VPS.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { request } from 'node:http'
+import { createServer, request } from 'node:http'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,7 +19,8 @@ const core = new Core({
   xray: join(root, 'resources', 'xray', 'xray.exe'),
   rulesDir: join(root, 'resources', 'rules'),
   dataDir,
-  manageSystemProxy: false
+  manageSystemProxy: false,
+  lanListen: '127.0.0.1'
 })
 
 // A fake server: connecting through it will fail, which is expected.
@@ -104,6 +105,56 @@ async function main() {
   const mixed = await core.testLatency([fake, broken, fake2], DEFAULT_SETTINGS.testUrl)
   check(mixed.size === 3 && mixed.get('broken') === -1, `broken server skipped, others still tested (${[...mixed.entries()].map(([k, v]) => `${k.slice(0, 6)}=${v}`).join(' ')})`)
   check(core.logs.some((l) => /skipping "Broken"/.test(l.text)), 'skip is explained in the log')
+
+  console.log('Sharing over LAN (listening on 127.0.0.1 only, for the test)')
+  {
+    const uuid = 'b831381d-6324-4d53-ad4f-8cda48b30811'
+    const [vless, shared] = [port + 30, port + 31]
+    const file = join(dataDir, 'lan-server.json')
+    writeFileSync(file, JSON.stringify({ log: { disabled: true }, inbounds: [{ type: 'vless', listen: '127.0.0.1', listen_port: vless, users: [{ uuid }] }], outbounds: [{ type: 'direct' }] }))
+    const child = spawn(join(root, 'resources', 'core', 'sing-box.exe'), ['run', '-c', file], { windowsHide: true })
+    const own = createServer((_, res) => res.end('own')).listen(port + 33, '127.0.0.1')
+    const get = (through: number, url: string, auth?: string) =>
+      new Promise<number>((resolve) => {
+        const req = request({ agent: false, host: '127.0.0.1', port: through, path: url, headers: { Host: new URL(url).host, ...(auth ? { 'Proxy-Authorization': `Basic ${Buffer.from(auth).toString('base64')}` } : {}) }, timeout: 8000 }, (res) => {
+          res.resume()
+          resolve(res.statusCode || 0)
+        })
+        req.on('error', () => resolve(-1))
+        req.on('timeout', () => req.destroy())
+        req.end()
+      })
+    const site = 'http://www.gstatic.com/generate_204'
+    try {
+      await new Promise((r) => setTimeout(r, 1500))
+      const server = parseLink(`vless://${uuid}@127.0.0.1:${vless}?security=none&type=tcp#Lan`)
+      const settings = { ...DEFAULT_SETTINGS, mode: 'proxy-only' as const, mixedPort: shared, lanShare: true }
+      await core.start(server, settings, [])
+      check(core.status.lan?.port === shared + 1, `shared on port ${core.status.lan?.port}`)
+      check((await get(shared + 1, site)) === 204, 'another device reaches the internet through it')
+      check((await get(shared, `http://127.0.0.1:${port + 33}/`)) === 200 && (await get(shared + 1, `http://127.0.0.1:${port + 33}/`)) !== 200 && (await get(shared + 1, `http://localhost:${port + 33}/`)) !== 200, "but not this computer's own programs")
+      await core.stop()
+      await core.start(server, { ...settings, lanPassword: 'secret' }, [])
+      const asked = [await get(shared + 1, site), await get(shared + 1, site, 'bridge:wrong'), await get(shared + 1, site, 'bridge:secret')]
+      // A wrong password is answered with 407, or the connection is simply dropped.
+      check(asked[0] === 407 && asked[1] !== 204 && asked[2] === 204, `with a password, only those who have it get in (${asked.join()})`)
+      check((await get(shared, site)) === 204, "this computer's own proxy still asks for none")
+      await core.stop()
+      const busy = createServer().listen(shared + 1, '127.0.0.1')
+      await new Promise((r) => busy.once('listening', r))
+      await core.start(server, settings, [])
+      check(core.status.state === 'running' && !core.status.lan && core.logs.some((l) => /Sharing with other devices is off for now/.test(l.text)), 'a taken port turns only the sharing off')
+      busy.close()
+      await core.stop()
+      await core.start(server, { ...settings, lanShare: false }, [])
+      check(!core.status.lan && (await get(shared + 1, site)) === -1, 'off: nothing listens')
+      await core.stop()
+    } finally {
+      await core.stop()
+      own.close()
+      child.kill()
+    }
+  }
 
   console.log('Switching servers without reconnecting (two local VLESS servers)')
   {

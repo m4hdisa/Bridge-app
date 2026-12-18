@@ -5,7 +5,7 @@ import { createSocket } from 'node:dgram'
 import { connect } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
 import { bestWay, wayScore, type Hop, type SiteCheck, type WayKind, type WayTest, type WayTry } from '../shared/ways'
-import { quickDown, quickExit, quickPing, quickUp, socksDialer } from './speedtest'
+import { quickDown, quickExit, quickPing, quickUp, socksDialer, trustFor } from './speedtest'
 import type { Opened, OpenOptions } from './ways'
 
 /**
@@ -26,7 +26,7 @@ const SITE_MS = 7_000
 async function siteStatus(port: number, host: string, path: string): Promise<number | undefined> {
   const raw = await socksDialer(port, host)()
   return new Promise((resolve) => {
-    const s = tlsConnect({ socket: raw, servername: host, ALPNProtocols: ['http/1.1'] })
+    const s = tlsConnect({ socket: raw, servername: host, ALPNProtocols: ['http/1.1'], ...trustFor(port) })
     const end = (status?: number) => {
       clearTimeout(timer)
       s.destroy()
@@ -44,6 +44,14 @@ async function siteStatus(port: number, host: string, path: string): Promise<num
     s.once('error', () => end())
     s.once('close', () => end())
   })
+}
+
+/** Whether any of the blocked sites answers through it, as soon as one does. */
+export async function opensBlocked(port: number): Promise<boolean> {
+  const asked = SITES.map(async ({ host, path }) => {
+    if ((await Promise.race([siteStatus(port, host, path).catch(() => undefined), new Promise<undefined>((r) => setTimeout(() => r(undefined), SITE_MS + 2000))])) === undefined) throw new Error('dead')
+  })
+  return Promise.any(asked).then(() => true, () => false)
 }
 
 export async function checkSites(port: number): Promise<SiteCheck[]> {
@@ -183,6 +191,15 @@ const AT_ONCE = 8
 const FINALISTS = 3
 const HOLD_MS = 20_000
 const CONFIRM_HOLD_MS = 5_000
+/** Nothing else runs then, so a slow line may take as long as connecting may. */
+const ALONE_MS = 75_000
+/** The others wait this long for WARP to open. */
+const WARP_FIRST_MS = 12_000
+/** How long the ways inside WARP get when it only worked alone. */
+const INSIDE_LATER_MS = 45_000
+/** How long one of the best few may upload. */
+const UP_BYTES = 3_000_000
+const UP_MS = 4_000
 /** At most this much is downloaded per way, for at most this long. */
 const DOWN_BYTES = 3_000_000
 const DOWN_MS = 2_500
@@ -217,13 +234,17 @@ const middleOf = (times: number[]): number => [...times].sort((a, b) => a - b)[M
  * Opens each way in `test` with real traffic and picks the best. All the outer tunnels open side by side
  * and stay for the tunnels inside them. Each one has to open blocked sites; speeds are measured one at a
  * time, or each would look slower, and not at all where it couldn't change the outcome. The best few are
- * then watched together, and the winner is opened once more from nothing before Bridge believes it.
+ * then watched together. WARP, when it failed or was cut in that crowd, is tried once more with nothing
+ * else running, the way connecting opens it. The winner is opened once more from nothing before Bridge
+ * believes it.
  */
 export async function runWayTest(test: WayTest, host: WayTestHost): Promise<void> {
   const { tries } = test
   const { stopped, show } = host
   const began = Date.now()
-  const late = () => Date.now() - began > (tries.filter((x) => x.state === 'ok').length >= ENOUGH ? ENOUGH_MS : OPEN_MS)
+  /** Set while WARP, which only worked alone, carries the ways inside it after all. */
+  let extra = 0
+  const late = () => Date.now() > extra && Date.now() - began > (tries.filter((x) => x.state === 'ok').length >= ENOUGH ? ENOUGH_MS : OPEN_MS)
   const label = (x: WayTry) => x.hops.map(host.name).join(' > ')
   const usesFirefox = (x: WayTry) => x.hops.some((h) => h.kind === 'firefox')
 
@@ -256,7 +277,8 @@ export async function runWayTest(test: WayTest, host: WayTestHost): Promise<void
   }
 
   const check = async (x: WayTry, port: number, outer?: WayTry): Promise<void> => {
-    const first = await watchTunnel(port, Date.now() + 600, 200, stopped, 2)
+    // As patient as connecting is; on a line that loses packets two answers may come late without the way being bad.
+    const first = await watchTunnel(port, Date.now() + 600, 200, stopped, 3)
     if (!first.times.length) throw new Error('connected, but nothing got through')
     x.pingMs = Math.round(middleOf(first.times))
     ;[x.sites, x.udp, x.exit] = await Promise.all([checkSites(port), checkUdp(port), quickExit(port).catch(() => undefined)])
@@ -278,7 +300,7 @@ export async function runWayTest(test: WayTest, host: WayTestHost): Promise<void
     x.state = 'ok'
   }
 
-  const tryOnce = async (x: WayTry, outer?: { x: WayTry; t: Tunnel }): Promise<Tunnel | undefined> => {
+  const tryOnce = async (x: WayTry, outer?: { x: WayTry; t: Tunnel }, isOpen?: () => void): Promise<Tunnel | undefined> => {
     const at = Date.now()
     const until = at + (outer ? INNER_MS : OUTER_MS)
     const off = () => stopped() || late() || Date.now() > until
@@ -291,6 +313,7 @@ export async function runWayTest(test: WayTest, host: WayTestHost): Promise<void
       t = { opened, at: Date.now(), users: 1, below: outer?.t }
       x.readyMs = t.at - at
       x.via = opened.via
+      isOpen?.()
       await check(x, opened.port, outer?.x)
     } catch (e) {
       x.state = 'fail'
@@ -312,19 +335,27 @@ export async function runWayTest(test: WayTest, host: WayTestHost): Promise<void
     return undefined
   }
 
+  let warpOpened = !tries.some((x) => x.hops[0].kind === 'warp')
   const group = async (kind: WayKind, firefoxFree: Promise<void>): Promise<void> => {
+    // WARP gets the line to itself at first: filtering chokes it when a dozen tunnels open beside it.
+    if (kind !== 'warp') {
+      const until = Date.now() + WARP_FIRST_MS
+      await gaveUp(() => warpOpened || stopped() || Date.now() > until)
+      if (stopped()) return
+    }
     const alone = tries.find((x) => x.hops.length === 1 && x.hops[0].kind === kind)
     const inner = tries.filter((x) => x.hops.length === 2 && x.hops[0].kind === kind)
     // Only there to carry the others when it isn't asked for itself.
     const x: WayTry = alone ?? { hops: inner[0].hops.slice(0, 1), state: 'waiting' }
     const at = Date.now()
-    let t = await tryOnce(x)
+    let t = await tryOnce(x, undefined, () => kind === 'warp' && (warpOpened = true))
     if (!t && !stopped() && !late() && Date.now() - at < RETRY_WITHIN_MS) {
       const { hops } = x
       for (const key of Object.keys(x)) delete (x as unknown as Record<string, unknown>)[key]
       Object.assign(x, { hops, again: true })
       t = await tryOnce(x)
     }
+    if (kind === 'warp') warpOpened = true
     if (stopped()) return
     if (!t) {
       for (const i of inner) Object.assign(i, { state: 'fail', error: `${host.name(x.hops[0])} didn't work` })
@@ -369,26 +400,20 @@ export async function runWayTest(test: WayTest, host: WayTestHost): Promise<void
     test.step = 'hold'
     for (const { x } of podium) x.state = 'holding'
     show()
-    await Promise.all(
-      podium.map(async ({ x, t }) => {
-        // Filtering often lets a tunnel open and cuts it some seconds later.
-        const [held] = await Promise.all([
-          watchTunnel(t.opened.port, Math.max(Date.now() + 6000, t.at + HOLD_MS), 1000, stopped),
-          oneAtATime(async () => {
-            if (!stopped()) x.upMbps = await quickUp(t.opened.port)
-          })
-        ])
-        if (stopped()) return
-        x.probes = (x.probes ?? 0) + held.times.length + held.lost
-        x.lost = (x.lost ?? 0) + held.lost
-        x.jitterMs = jitterOf(held.times) ?? x.jitterMs
-        if (held.times.length) x.pingMs = Math.round(middleOf(held.times))
-        x.state = held.cut ? 'cut' : 'ok'
-        host.log(`Full test: ${label(x)}: ${held.cut ? 'was cut' : 'stayed up'}, up ${x.upMbps ?? '?'} Mbps, lost ${x.lost}/${x.probes}`)
-        show()
-      })
-    )
+    // Before the watching: on a line whose upload is held back, an upload leaves no room for anything
+    // else, and every tunnel would look cut.
+    for (const { x, t } of podium) if (!stopped()) x.upMbps = (await quickUp(t.opened.port, UP_BYTES, UP_MS)) || undefined
+    await Promise.all(podium.map(({ x, t }) => hold(x, t.opened.port, t.at)))
     for (const { t } of podium) await release(t)
+    podium.length = 0
+  }
+  if (stopped()) return
+
+  const warp = tries.find((x) => x.hops.length === 1 && x.hops[0].kind === 'warp')
+  if (warp && (warp.state === 'fail' || warp.state === 'cut')) {
+    test.step = 'alone'
+    await tryAlone(warp)
+    if (stopped()) return
   }
 
   test.step = 'confirm'
@@ -407,12 +432,80 @@ export async function runWayTest(test: WayTest, host: WayTestHost): Promise<void
   host.log('Full test: no way got through on this network now', 'warn')
   test.error = 'No way got through on this network right now. Try again in a few minutes, or on another connection.'
 
+  /** Filtering often lets a tunnel open and cuts it some seconds later. */
+  async function hold(x: WayTry, port: number, openedAt: number): Promise<void> {
+    const held = await watchTunnel(port, Math.max(Date.now() + 6000, openedAt + HOLD_MS), 1000, stopped)
+    if (stopped()) return
+    x.probes = (x.probes ?? 0) + held.times.length + held.lost
+    x.lost = (x.lost ?? 0) + held.lost
+    x.jitterMs = jitterOf(held.times) ?? x.jitterMs
+    if (held.times.length) x.pingMs = Math.round(middleOf(held.times))
+    x.state = held.cut ? 'cut' : 'ok'
+    host.log(`Full test: ${label(x)}: ${held.cut ? 'was cut' : 'stayed up'}, up ${x.upMbps ?? '?'} Mbps, lost ${x.lost}/${x.probes}`)
+    show()
+  }
+
+  /** One way again with the whole line to itself. One that is cut is opened again at once, as Bridge does while connected. */
+  async function tryAlone(x: WayTry): Promise<void> {
+    const { hops } = x
+    host.log(`Full test: ${label(x)} ${x.state === 'cut' ? 'was cut' : 'failed'} while other ways were being tested, so it is tried once more alone`)
+    for (let i = 0; i < 2 && !stopped(); i++) {
+      for (const key of Object.keys(x)) delete (x as unknown as Record<string, unknown>)[key]
+      Object.assign(x, { hops, again: true, state: 'connecting' })
+      show()
+      const at = Date.now()
+      let opened: Opened | undefined
+      try {
+        opened = await host.open(hops[0], { patient: true, cancelled: () => stopped() || Date.now() - at > ALONE_MS })
+        const openedAt = Date.now()
+        x.readyMs = openedAt - at
+        x.via = opened.via
+        await check(x, opened.port)
+        x.state = 'holding'
+        show()
+        x.upMbps = (await quickUp(opened.port, UP_BYTES, UP_MS)) || undefined
+        await hold(x, opened.port, openedAt)
+        if ((x.state as WayTry['state']) === 'ok') return void (await insideAlone(x, opened, openedAt))
+      } catch (e) {
+        if (stopped()) return
+        x.state = 'fail'
+        x.error = e instanceof Error ? e.message : String(e)
+        host.log(`Full test: ${label(x)}: failed alone too (${x.error})`)
+        show()
+        if (!opened) return
+      } finally {
+        await opened?.stop()
+      }
+    }
+  }
+
+  /** The ways inside WARP that never had their turn, now that it is up. */
+  async function insideAlone(warp: WayTry, opened: Opened, at: number): Promise<void> {
+    const inner = tries.filter((x) => x.hops.length === 2 && x.hops[0].kind === 'warp' && x.state !== 'ok' && x.readyMs === undefined)
+    if (!inner.length) return
+    // They didn't fail: whatever there is no time for is left out.
+    for (const x of inner) Object.assign(x, { state: 'waiting', error: undefined })
+    extra = Date.now() + INSIDE_LATER_MS
+    // The tunnel itself is closed by tryAlone.
+    const t: Tunnel = { opened: { ...opened, stop: async () => undefined }, at, users: 1 }
+    const one = async (x: WayTry) => {
+      if (late()) return
+      const up = await tryOnce(x, { x: warp, t })
+      if (up) await release(up)
+    }
+    const firefox = inner.filter((x) => usesFirefox(x))
+    await Promise.all([...inner.filter((x) => !usesFirefox(x)).map((x) => withSlot(() => one(x))), (async () => { for (const x of firefox) await one(x) })()])
+    for (const x of inner) if (x.state === 'waiting') x.state = 'skipped'
+    extra = 0
+    show()
+  }
+
   async function reopens(hops: Hop[]): Promise<boolean> {
-    const until = Date.now() + OUTER_MS
+    const until = Date.now() + ALONE_MS
     const opened: Opened[] = []
     try {
       for (const [i, hop] of hops.entries()) {
-        opened.push(await host.open(hop, { through: opened[i - 1]?.port, inside: i ? hops[i - 1].kind : undefined, cancelled: () => stopped() || Date.now() > until }))
+        opened.push(await host.open(hop, { through: opened[i - 1]?.port, inside: i ? hops[i - 1].kind : undefined, patient: true, cancelled: () => stopped() || Date.now() > until }))
       }
       const { port } = opened[opened.length - 1]
       const [held, sites] = await Promise.all([watchTunnel(port, Date.now() + CONFIRM_HOLD_MS, 600, stopped), checkSites(port)])

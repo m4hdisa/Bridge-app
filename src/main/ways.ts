@@ -9,19 +9,24 @@ import { type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { PlacesKind, ServerProfile } from '../shared/types'
-import { WAY_NAMES, type FreeKind, type Hop, type Relay } from '../shared/ways'
+import { WAY_NAMES, type FreeKind, type Hop, type OwnKind, type Relay } from '../shared/ways'
 import { exeName, spawnEngine, WINDOWS } from './platform'
 import { quickPing } from './speedtest'
 import { freePort } from './system'
 
 /** The advanced connection's link, and the ones of the networks: only a mark, they can't be shared. */
-const LINKS: Record<FreeKind | 'chain', string> = { psiphon: 'psiphon://network', opera: 'opera://vpn', veepn: 'veepn://vpn', vpngate: 'vpngate://network', tor: 'tor://network', chain: 'bridge://combined' }
+const LINKS: Record<FreeKind | OwnKind | 'emergency' | 'chain', string> = { friend: 'psiphon://friend', google: 'bridge://google', dns: 'bridge://dns', emergency: 'bridge://emergency', psiphon: 'psiphon://network', opera: 'opera://vpn', veepn: 'veepn://vpn', vpngate: 'vpngate://network', tor: 'tor://network', chain: 'bridge://combined' }
 
 /** The server entry of one of these networks, or the advanced connection's (`chain`, always with two hops). */
 export function newWayServer(id: string, hops: Hop[], relay?: Relay, chain = hops.length > 1): ServerProfile {
-  const kind = chain ? 'chain' : (hops[0].kind as FreeKind)
-  const name = kind === 'chain' ? 'Advanced connection' : WAY_NAMES[kind]
+  const kind = chain ? 'chain' : !hops.length ? 'emergency' : (hops[0].kind as FreeKind | OwnKind)
+  const name = kind === 'chain' ? 'Advanced connection' : kind === 'emergency' ? 'Emergency mode' : WAY_NAMES[kind]
   return { id, name, protocol: kind, server: name, port: 0, link: LINKS[kind], outbound: { type: kind }, way: { hops, relay } }
+}
+
+/** Bridge tries every way itself and moves on when one is blocked (see emergency.ts). */
+export function isEmergency(s: ServerProfile): boolean {
+  return s.protocol === 'emergency'
 }
 
 export function isWay(s: ServerProfile): boolean {
@@ -42,6 +47,8 @@ export interface Opened {
   child?: ChildProcess
   /** Which way into the network it took, when there are several. */
   via?: string
+  /** Its program says that its traffic is dropped. */
+  stalled?: () => boolean
 }
 
 export interface OpenOptions {
@@ -50,6 +57,8 @@ export interface OpenOptions {
   /** What that tunnel is. */
   inside?: string
   cancelled: () => boolean
+  /** Nothing else is being opened: plain WARP takes the time, and the last resort, that connecting has. */
+  patient?: boolean
   /** Set for a Tor that only carries a sign-in: it keeps its files apart, since another Tor may be running. */
   apart?: string
   progress?: (text: string) => void
@@ -65,8 +74,8 @@ interface FreeEvent {
   signIn?: boolean
 }
 
-/** The network's own API didn't answer, so there was no server to try. */
-class SignInError extends Error {}
+/** The network's own API didn't answer, or gave this line no server, so there was none to try. */
+export class SignInError extends Error {}
 
 const FREE_READY_MS = 75_000
 /** Signing in through Tor first: Tor's own start, then the sign-in. */
@@ -141,7 +150,8 @@ export class FreeWays {
     return !!exe && existsSync(exe)
   }
 
-  private run(exe: string, args: string[], onLine: (line: string) => void, cwd?: string): ChildProcess {
+  /** Starts a program of a way and hands over its lines, whichever stream they come on. */
+  run(exe: string, args: string[], onLine: (line: string) => void, cwd?: string): ChildProcess {
     // Tor on Linux brings its own libraries, beside it.
     const child = spawnEngine(exe, args, { cwd, ...(exe === this.torExe && !WINDOWS ? { env: { ...process.env, LD_LIBRARY_PATH: dirname(exe) } } : {}) })
     this.track(child)
@@ -204,27 +214,33 @@ export class FreeWays {
 
   async openNetwork(kind: PlacesKind, location: string | undefined, o: OpenOptions): Promise<Opened> {
     try {
-      return await this.startNetwork(kind, location, o)
+      return await this.startNetwork(kind, location, o, undefined, !!o.through || !this.installed('tor'))
     } catch (e) {
       if (!(e instanceof SignInError) || o.through || o.cancelled() || !this.installed('tor')) throw e
-      // Only signing in is blocked: do that one thing through Tor, then go straight to the servers.
-      this.log(`${WAY_NAMES[kind]}: its sign-in is blocked on this network (${e.message}), so Bridge signs in through Tor`, 'warn')
+      // Only signing in fails from here: do that one thing through Tor, then go straight to the servers.
+      // Opera's API tells Iranian addresses it has no server, whatever the hour; its servers take them.
+      this.log(`${WAY_NAMES[kind]}: signing in from this network gives no server (${e.message}), so Bridge signs in through Tor`, 'warn')
       o.progress?.(`Signing in to ${WAY_NAMES[kind]} through Tor`)
-      const tor = await this.openTor(undefined, { ...o, progress: undefined, apart: `sign-in-${kind}` })
+      const tor = await this.openTor(undefined, { ...o, progress: undefined, apart: `sign-in-${kind}` }).catch((why: Error) => {
+        if (o.cancelled()) throw why
+        this.log(`${WAY_NAMES[kind]}: Tor didn't open either (${why.message}), so Bridge goes on asking from here`, 'warn')
+      })
+      if (!tor) return await this.startNetwork(kind, location, o, undefined, true)
       try {
-        return await this.startNetwork(kind, location, o, tor.port)
+        return await this.startNetwork(kind, location, o, tor.port, true)
       } finally {
         await tor.stop()
       }
     }
   }
 
-  private async startNetwork(kind: PlacesKind, location: string | undefined, o: OpenOptions, signInThrough?: number): Promise<Opened> {
+  private async startNetwork(kind: PlacesKind, location: string | undefined, o: OpenOptions, signInThrough?: number, patient = false): Promise<Opened> {
     mkdirSync(this.dataDir, { recursive: true })
     const port = await freePort()
     const args = [kind, '--bind', `127.0.0.1:${port}`, '--dir', this.dataDir]
     if (location) args.push('--region', location)
     if (o.through) args.push('--upstream', `127.0.0.1:${o.through}`)
+    if (patient) args.push('--patient')
     if (signInThrough) args.push('--api-proxy', `127.0.0.1:${signInThrough}`)
     let ready = false
     let failure: Error | undefined
@@ -279,6 +295,18 @@ export class FreeWays {
     writeFileSync(join(this.torDir, 'own-bridges.txt'), lines.join('\n'))
     this.saveTorState({ answered: undefined, last: lines.length ? 'bridges' : undefined })
     return lines
+  }
+
+  /** The ones the Tor Project suggested, to take along; and taking them in from a kit (see kit.ts). */
+  get suggestedBridges(): string[] {
+    return this.torState().fetched ?? []
+  }
+  addSuggestedBridges(lines: string[]): void {
+    this.saveTorState({ fetched: [...new Set([...this.suggestedBridges, ...lines])].slice(0, 200), answered: undefined })
+  }
+  /** How many answered the last test. */
+  get bridgesAnswered(): number {
+    return this.torState().answered?.length ?? 0
   }
 
   /** The bridges the Tor Project ships with its programs. */

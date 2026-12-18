@@ -10,6 +10,15 @@ import { WARP_METHODS, type ServerProfile, type WarpFastWay, type WarpFirefox, t
 
 /** Name of the identity file Aether keeps beside `--config` (its WARP account); keep it, or Cloudflare rate-limits new sign-ups. */
 export const WARP_IDENTITY_FILE = 'aether-masque.toml'
+/** WireGuard's account: one of its own, since an account takes either a MASQUE key or a WireGuard one. */
+export const WARP_WG_IDENTITY_FILE = 'aether.toml'
+
+/** The ways over UDP, about twice as fast as HTTP/2: worth a few seconds' wait once another works. */
+export const FAST_WARP_METHODS: WarpMethod[] = ['h3', 'wireguard', 'h3-ipv6']
+/** Whether the firewall can read a server name in this method's first packets. */
+export function showsServerName(method: WarpMethod): boolean {
+  return method !== 'wireguard' && method !== 'h2-hidden'
+}
 
 export const WARP_SHARE_SCHEME = 'bridge://warp'
 
@@ -281,6 +290,22 @@ export function takeGateway(used: Map<string, number>, now = Date.now(), random 
   return `${ip}:443`
 }
 
+/**
+ * Where HTTP/3 starts: on Hamrah-e Aval these carry traffic while 162.159.198.1 and 162.159.199.2 don't
+ * (t.me/patt_channel_x, 2026-12-17; every port carried a tunnel here the same day). Aether's scan follows.
+ */
+export const WARP_H3_ADDRESSES = ['162.159.198.2', '162.159.199.1']
+export const WARP_H3_PORTS = [443, 8443, 4500, 500, 1701, 4443, 8095]
+/** How long HTTP/3 gets on each of two such gateways before the scan. */
+export const WARP_H3_GATEWAY_MS = 4_000
+/** Two gateways for HTTP/3, one on each address, on different ports; last the address of `inUse`, the gateway of the tunnel that is up. */
+export function h3Gateways(inUse?: string, random = Math.random): string[] {
+  const ports = WARP_H3_PORTS.filter((p) => !inUse?.endsWith(`:${p}`))
+  const used = WARP_H3_ADDRESSES.indexOf(inUse?.split(':')[0] ?? '')
+  const first = used >= 0 ? 1 - used : random() < 0.5 ? 0 : 1
+  return [first, 1 - first].map((i) => `${WARP_H3_ADDRESSES[i]}:${ports.splice(Math.floor(random() * ports.length), 1)[0]}`)
+}
+
 /** The methods that can start on a gateway from WARP_GATEWAYS: one hop, over TCP and IPv4. */
 export function takesGateway(method: WarpMethod): boolean {
   return method === 'h2' || method === 'h2-fragment' || method === 'h2-hidden'
@@ -459,6 +484,7 @@ const METHOD_ARGS: Record<WarpMethod, string[]> = {
   // Through bridge-hello.exe, which hides the server name (see hello.ts).
   'h2-hidden': ['--masque', '--h2', '-4'],
   'h2-ipv6': ['--masque', '--h2', '-6'],
+  'h3-ipv6': ['--masque', '--h3', '-6'],
   wireguard: ['--wg', '-4']
 }
 
@@ -602,8 +628,8 @@ export function knownWay(state: WarpState, net: string | undefined, methods: War
   // 0.8.8 went through Firefox VPN by itself and remembered that; now only the user's choice does.
   if (way.firefox) return undefined
   if (!methods.includes(way.method)) return undefined
-  // The firewall can't read a hidden name, so it doesn't matter there.
-  if (way.method === 'h2-hidden') return way
+  // Without a name the firewall can read, a cut one doesn't matter.
+  if (!showsServerName(way.method)) return way
   if (sniRecentlyCut(state, way.name, now)) return undefined
   // The user's own choice of name stands.
   return state.sniChosen && masqueSni(state) !== way.name ? undefined : way
@@ -642,6 +668,8 @@ export const SPARE_AFTER_FAILING_MS = 5_000
  * tunnel in use, so one cut doesn't take both. A method the user fixed is kept to.
  */
 export function spareMethods(used: WarpMethod, allowed: WarpMethod[]): WarpMethod[] {
+  // Two WireGuard tunnels of one account take each other's traffic, so its spare is another way.
+  if (used === 'wireguard') return (['h2-hidden', 'h3', 'h2'] as const).filter((m) => allowed.includes(m))
   return dedupe([...(allowed.includes('h2-hidden') ? ['h2-hidden'] : []), used]) as WarpMethod[]
 }
 
@@ -657,7 +685,7 @@ export function cutOften(method: WarpMethod, cuts: Map<string, number[]>, now = 
 
 /** The same when the tunnel in use is already dead: the fast ways that are left too, since apps are waiting. */
 export function rescueMethods(used: WarpMethod, allowed: WarpMethod[]): WarpMethod[] {
-  return dedupe([...spareMethods(used, allowed), ...(['h2', 'h3'] as const).filter((m) => allowed.includes(m))]) as WarpMethod[]
+  return dedupe([...spareMethods(used, allowed), ...(['h2', 'h3', 'wireguard'] as const).filter((m) => m !== used && allowed.includes(m))]) as WarpMethod[]
 }
 
 /**
@@ -681,15 +709,16 @@ export const SPEED_FIND_AGAIN = 2
 
 /**
  * The ways the speed finder measures, in order: HTTP/2 with and without the split ClientHello for
- * each of the best clean names, and once each with a hidden name and over HTTP/3 (it fails fast
- * where UDP is blocked).
+ * each of the best clean names, and once each with a hidden name, over HTTP/3 (it fails fast
+ * where UDP is blocked) and, when there is an account for it, over WireGuard.
  */
-export function speedFindTries(names: string[]): WarpSpeedTry[] {
+export function speedFindTries(names: string[], wireguard = false): WarpSpeedTry[] {
+  const once: WarpMethod[] = ['h2-hidden', 'h3', ...(wireguard ? (['wireguard'] as const) : [])]
   const list = names.slice(0, SPEED_FIND_NAMES)
   return list.flatMap((name, i): WarpSpeedTry[] => [
     { method: 'h2', name, state: 'waiting' },
     { method: 'h2-fragment', name, state: 'waiting' },
-    ...(i === 0 ? (['h2-hidden', 'h3'] as const).map((method) => ({ method, name, state: 'waiting' as const })) : [])
+    ...(i === 0 ? once.map((method) => ({ method, name, state: 'waiting' as const })) : [])
   ])
 }
 
@@ -732,8 +761,8 @@ export const WARP_REGISTER_TRIES: { label: string; args: string[]; via?: boolean
 ]
 
 /** Registers the WARP account once, before parallel attempts would each try to make their own. */
-export function warpRegisterArgs(configFile: string, extra: string[] = [], upstreamPort?: number): string[] {
-  return ['--register', 'masque', ...extra, ...(upstreamPort ? ['--upstream', `socks5://127.0.0.1:${upstreamPort}`] : []), '--config', configFile]
+export function warpRegisterArgs(configFile: string, extra: string[] = [], upstreamPort?: number, which: 'masque' | 'wg' = 'masque'): string[] {
+  return ['--register', which, ...extra, ...(upstreamPort ? ['--upstream', `socks5://127.0.0.1:${upstreamPort}`] : []), '--config', configFile]
 }
 
 /** Aether prints "[time LEVEL target] message"; returns the level and the message alone. */

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { LoaderCircle, Send } from 'lucide-react'
 import { openTelegram } from '@/components/TelegramInvite'
 import type { Settings, UpdateStatus } from '../../../shared/types'
+import { LAN_USER } from '../../../shared/lan'
 import { ago } from '../format'
 import { api, type PageProps } from '../App'
 import { cn } from '@/lib/utils'
@@ -13,10 +14,11 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 
-export function SettingsPage({ state, update, run }: PageProps) {
+export function SettingsPage({ state, status, update, run }: PageProps) {
   const [draft, setDraft] = useState<Settings>(state.settings)
   useEffect(() => setDraft(state.settings), [state.settings])
 
+  const lan = status.state === 'running' ? status.lan : undefined
   const dirty = JSON.stringify(draft) !== JSON.stringify(state.settings)
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setDraft((d) => ({ ...d, [k]: v }))
 
@@ -91,6 +93,12 @@ export function SettingsPage({ state, update, run }: PageProps) {
             <Row title={t('Ping servers automatically')} description={t('Tests every server when Bridge starts, after subscription updates and every 10 minutes. Uses a little traffic on each server.')}>
               <Switch checked={draft.autoPing} onCheckedChange={(v) => set('autoPing', v)} />
             </Row>
+            <Row
+              title={t('Ways for days when the internet is cut off')}
+              description={t('Adds a section to the Servers page: emergency mode, a kit to take along, and ways to set up beforehand. Hiding it removes nothing you set up.')}
+            >
+              <Switch checked={draft.cutoffWays} onCheckedChange={(v) => set('cutoffWays', v)} />
+            </Row>
           </CardContent>
         </Card>
 
@@ -158,6 +166,44 @@ export function SettingsPage({ state, update, run }: PageProps) {
             <Row title={t('Port')} description={t('Point apps here in Proxy only mode, e.g. Telegram\'s proxy settings.')}>
               <Input type="number" min={1024} max={65535} className="tabular w-28" value={draft.mixedPort} onChange={(e) => set('mixedPort', Number(e.target.value))} />
             </Row>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>{t('Share with other devices')}</CardTitle>
+            <CardDescription>{t('Phones, TVs and computers on the same modem or cable use this computer\'s VPN while Bridge is connected.')}</CardDescription>
+          </CardHeader>
+          <CardContent className="divide-y">
+            <Row title={t('Share over LAN')} description={t('Works in every mode. Only devices on your own network get in, and they can\'t reach this computer\'s files or your modem through it.')}>
+              <Switch checked={draft.lanShare} onCheckedChange={(v) => set('lanShare', v)} />
+            </Row>
+            {draft.lanShare && (
+              <>
+                <Row title={t('Password')} description={t('Turn it on if people you don\'t know use this network. Not every device can enter one: Android\'s Wi-Fi settings can\'t.')}>
+                  <div className="flex items-center gap-3">
+                    {draft.lanPassword && <span dir="ltr" className="font-mono text-xs select-text">{`${LAN_USER} / ${draft.lanPassword}`}</span>}
+                    <Switch checked={!!draft.lanPassword} onCheckedChange={(v) => set('lanPassword', v ? newPassword() : '')} />
+                  </div>
+                </Row>
+                <div className="space-y-2 py-4 text-xs leading-relaxed last:pb-0">
+                  <div className="text-sm font-medium">{t('On the other device')}</div>
+                  <p className="text-muted-foreground">{t('Open the settings of its Wi-Fi or network, set the proxy to Manual, and enter:')}</p>
+                  {lan?.addresses.length ? (
+                    <ul className="space-y-1">
+                      {lan.addresses.map((a) => (
+                        <li key={a}>
+                          {t('Address')} <b dir="ltr" className="font-mono select-text">{a}</b> · {t('Port')} <b dir="ltr" className="font-mono select-text">{lan.port}</b>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>{lan ? t('This computer has no address on a local network right now.') : t('The address shows here once you save and connect.')}</p>
+                  )}
+                  <p className="text-muted-foreground">{t('Apps that ignore the device\'s proxy, and devices without a proxy setting (most game consoles\' games, some TVs), stay on their normal internet. Telegram has its own SOCKS5 setting for the same address.')}</p>
+                </div>
+              </>
+            )}
           </CardContent>
         </Card>
 
@@ -234,6 +280,12 @@ export function SettingsPage({ state, update, run }: PageProps) {
       )}
     </div>
   )
+}
+
+/** Easy to type on a phone: no letters or digits that look alike. */
+function newPassword(): string {
+  const from = 'abcdefghjkmnpqrstuvwxyz23456789'
+  return Array.from(crypto.getRandomValues(new Uint32Array(10)), (n) => from[n % from.length]).join('')
 }
 
 function updateText(u: UpdateStatus): string {

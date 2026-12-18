@@ -3,7 +3,7 @@
 // the server two ways (see SpeedPath), and the difference shows what the VPN adapter costs.
 import { randomBytes } from 'node:crypto'
 import { connect as tcpConnect, type Socket } from 'node:net'
-import { checkServerIdentity, connect as tlsConnect, type TLSSocket } from 'node:tls'
+import { rootCertificates, checkServerIdentity, connect as tlsConnect, type TLSSocket } from 'node:tls'
 import { SPEED_TEST_PORTS } from './config'
 import type { SpeedResult } from '../shared/types'
 
@@ -269,12 +269,21 @@ const QUICK_SOURCES = [
   { host: 'proof.ovh.net', path: '/files/10Mb.dat' }
 ]
 
+/** Certificates of a user's own relay that answers for every site (the Google relay), by the local port they belong to. */
+const trusted = new Map<number, string>()
+export function trustOn(port: number, ca?: string): void {
+  if (ca) trusted.set(port, ca)
+  else trusted.delete(port)
+}
+/** What a TLS check through this port trusts: the usual authorities, and the relay's own where there is one. */
+export const trustFor = (port: number): { ca?: string[] } => (trusted.has(port) ? { ca: [...rootCertificates, trusted.get(port)!] } : {})
+
 /** One TLS connection through the local SOCKS port, which ends when the server closes it or at `deadlineMs`. */
 function quickSocket(port: number, host: string, start: (s: TLSSocket) => void, onData: (d: Buffer) => void, deadlineMs: number): Promise<void> {
   return socksDialer(port, host)().then(
     (raw) =>
       new Promise<void>((resolve) => {
-        const s = tlsConnect({ socket: raw, servername: host, ALPNProtocols: ['http/1.1'] })
+        const s = tlsConnect({ socket: raw, servername: host, ALPNProtocols: ['http/1.1'], ...trustFor(port) })
         const end = () => {
           clearTimeout(timer)
           s.destroy()
@@ -298,10 +307,11 @@ async function quickGet(port: number, host: string, path: string, deadlineMs = Q
   let firstAt = 0
   let mark: { at: number; bytes: number } | undefined
   let lastAt = 0
+  let askedAt = 0
   await quickSocket(
     port,
     host,
-    (s) => s.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\nUser-Agent: Bridge\r\nAccept: */*\r\nConnection: close\r\n\r\n`),
+    (s) => (askedAt = performance.now()) && s.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\nUser-Agent: Bridge\r\nAccept: */*\r\nConnection: close\r\n\r\n`),
     (d) => {
       let body = d.length
       if (head) {
@@ -326,7 +336,9 @@ async function quickGet(port: number, host: string, path: string, deadlineMs = Q
   // was nearly over: a last few kilobytes that arrive together once the warm-up ends gave public
   // configs speeds like 1433 Mbps.
   const enoughAfter = mark && lastAt - mark.at >= QUICK_MIN_MEASURE_MS && bytes - mark.bytes >= bytes / 4
-  const from = mark && enoughAfter ? mark : { at: firstAt, bytes: 0 }
+  // And a tunnel that keeps everything back and then hands it over at once (VeePN > Firefox VPN read 2575
+  // Mbps) is timed from the request.
+  const from = mark && enoughAfter ? mark : { at: lastAt - firstAt >= QUICK_MIN_MEASURE_MS ? firstAt : askedAt, bytes: 0 }
   return ((bytes - from.bytes) * 8) / (lastAt - from.at) / 1000
 }
 
@@ -334,16 +346,16 @@ async function quickGet(port: number, host: string, path: string, deadlineMs = Q
  * Upload speed: from the first byte sent until the server says it has them all. Counting what was
  * handed to the connection would be wrong this quickly, because the local tunnel buffers it.
  */
-async function quickPost(port: number): Promise<number | undefined> {
+async function quickPost(port: number, bytes = QUICK_UP_BYTES, deadlineMs = QUICK_UP_MS): Promise<number | undefined> {
   let startAt = 0
   let doneAt = 0
   await quickSocket(
     port,
     HOST,
     (s) => {
-      s.write(`POST /__up HTTP/1.1\r\nHost: ${HOST}\r\nUser-Agent: Bridge\r\nContent-Type: application/octet-stream\r\nContent-Length: ${QUICK_UP_BYTES}\r\nConnection: close\r\n\r\n`)
+      s.write(`POST /__up HTTP/1.1\r\nHost: ${HOST}\r\nUser-Agent: Bridge\r\nContent-Type: application/octet-stream\r\nContent-Length: ${bytes}\r\nConnection: close\r\n\r\n`)
       startAt = performance.now()
-      let left = QUICK_UP_BYTES
+      let left = bytes
       const pump = () => {
         while (left > 0 && !s.destroyed) {
           const chunk = left >= UP_CHUNK.length ? UP_CHUNK : UP_CHUNK.subarray(0, left)
@@ -356,9 +368,11 @@ async function quickPost(port: number): Promise<number | undefined> {
     (d) => {
       if (!doneAt && /^HTTP\/1\.1 2/.test(d.toString('latin1', 0, 12))) doneAt = performance.now()
     },
-    QUICK_UP_MS
+    deadlineMs
   )
-  return doneAt > startAt ? (QUICK_UP_BYTES * 8) / (doneAt - startAt) / 1000 : undefined
+  if (doneAt > startAt) return (bytes * 8) / (doneAt - startAt) / 1000
+  // It connected and then couldn't send it in time; anything else says nothing about the upload.
+  return startAt && performance.now() - startAt > deadlineMs / 2 ? 0 : undefined
 }
 
 /** A quick reading through one local SOCKS port. A direction that fails just stays unknown. */
@@ -369,7 +383,7 @@ export async function quickSpeed(port: number): Promise<{ downMbps?: number; upM
     if (down) break
   }
   const up = await quickPost(port).catch(() => undefined)
-  return { downMbps: down && Math.round(down), upMbps: up && Math.round(up) }
+  return { downMbps: down && Math.round(down), upMbps: up ? Math.round(up) : undefined }
 }
 
 /** The same small request without any tunnel: whether this computer's own internet works. Rejects when it doesn't. */
@@ -437,17 +451,21 @@ export function tlsScreen(host: string, port: number, servername: string, deadli
   })
 }
 
+/** What a tunnel is asked for: a page of a few bytes from Google, or from Cloudflare. */
+const SMALL_PAGES = { google: { host: 'www.google.com', path: '/generate_204' }, cloudflare: { host: 'www.cloudflare.com', path: '/cdn-cgi/trace' } }
+
 /** One small HTTPS request through the local SOCKS port: how long it took in ms, or undefined when nothing answered. */
-export async function quickPing(port: number, deadlineMs = 6000): Promise<number | undefined> {
+export async function quickPing(port: number, deadlineMs = 6000, from: keyof typeof SMALL_PAGES = 'google'): Promise<number | undefined> {
+  const { host, path } = SMALL_PAGES[from]
   const t0 = performance.now()
   let ok = false
   await withDeadline(
     quickSocket(
       port,
-      'www.google.com',
-      (s) => s.write('GET /generate_204 HTTP/1.1\r\nHost: www.google.com\r\nUser-Agent: Bridge\r\nConnection: close\r\n\r\n'),
+      host,
+      (s) => s.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\nUser-Agent: Bridge\r\nConnection: close\r\n\r\n`),
       (d) => {
-        if (/^HTTP\/1\.[01] 204/.test(d.toString('latin1', 0, 12))) ok = true
+        if (/^HTTP\/1\.[01] 20[04]/.test(d.toString('latin1', 0, 12))) ok = true
       },
       deadlineMs
     ),
@@ -456,6 +474,40 @@ export async function quickPing(port: number, deadlineMs = 6000): Promise<number
   return ok ? Math.round(performance.now() - t0) : undefined
 }
 
+/** Whether either small page comes through within `ms`. A lost first packet would take all of that, so it is asked again beside it every few seconds. */
+export async function answers(port: number, ms: number, halt: () => boolean = () => false): Promise<boolean> {
+  const until = Date.now() + ms
+  let ok = false
+  let open = 0
+  for (let next = 0; Date.now() < until && !ok && !halt(); await new Promise((r) => setTimeout(r, 50))) {
+    if (Date.now() < next || (open && until - Date.now() < 1500)) continue
+    next = Date.now() + ANSWERS_AGAIN_MS
+    for (const from of ['google', 'cloudflare'] as const) {
+      open++
+      void quickPing(port, until - Date.now(), from).then((t) => {
+        open--
+        ok ||= t !== undefined
+        // A port that refuses at once isn't asked in a tight circle.
+        if (t === undefined && !open) next = Math.min(next, Date.now() + 500)
+      })
+    }
+  }
+  return ok
+}
+const ANSWERS_AGAIN_MS = 3000
+
+/**
+ * Whether a tunnel that just opened really carries traffic, and still does after some has gone through:
+ * filtering often lets the handshake and a first request pass and then holds everything after them.
+ */
+export async function provesItself(port: number, ms: number, halt: () => boolean = () => false): Promise<boolean> {
+  const load = quickGet(port, QUICK_SOURCES[0].host, `/__down?bytes=${PROOF_BYTES}`, 2500).catch(() => undefined)
+  if (!(await answers(port, ms, halt)) || halt()) return false
+  await withDeadline(load, 3000).catch(() => undefined)
+  return !halt() && answers(port, 6000, halt)
+}
+const PROOF_BYTES = 200_000
+
 /** Download only, for trying many servers, in Mbps. A server that goes quiet just gives no reading. */
 export async function quickDown(port: number, bytes: number, deadlineMs: number): Promise<number | undefined> {
   const from = (host: string, path: string, ms: number) => withDeadline(quickGet(port, host, path, ms), ms + 5000).catch(() => undefined)
@@ -463,9 +515,9 @@ export async function quickDown(port: number, bytes: number, deadlineMs: number)
   return down && Math.round(down * 10) / 10
 }
 
-/** The upload speed alone, like quickDown. */
-export async function quickUp(port: number): Promise<number | undefined> {
-  const up = await withDeadline(quickPost(port), QUICK_UP_MS + 3000).catch(() => undefined)
+/** The upload speed alone, like quickDown; 0 when the connection opened but the upload was held back. */
+export async function quickUp(port: number, bytes = QUICK_UP_BYTES, deadlineMs = QUICK_UP_MS): Promise<number | undefined> {
+  const up = await withDeadline(quickPost(port, bytes, deadlineMs), deadlineMs + 3000).catch(() => undefined)
   return up && Math.round(up * 10) / 10
 }
 

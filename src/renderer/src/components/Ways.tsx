@@ -1,7 +1,7 @@
 // The free ways in, drawn the same everywhere: an icon and a name per network, the path a connection
 // takes, and the rows of the Servers page. The full test is in WayTest.tsx, the advanced connection in Advanced.tsx.
 import { useEffect, useState, type ReactNode } from 'react'
-import { Check, ChevronDown, Globe, LoaderCircle, Monitor, Server } from 'lucide-react'
+import { Check, ChevronDown, FileCode2, Globe, HeartHandshake, LifeBuoy, LoaderCircle, Monitor, Network, Server } from 'lucide-react'
 import { PSIPHON_REGIONS, WARP_FIREFOX, WARP_FULL_SPEED, WARP_FULL_SPEED_REGIONS, type HealthCheck, type ServerProfile, type TorBridges, type WayPlace } from '../../../shared/types'
 import { WAY_NAMES, type FreeKind, type Hop, type WayKind, type WayTest, type WayTry } from '../../../shared/ways'
 import { api, type PageProps } from '../App'
@@ -24,7 +24,10 @@ export const COLOR: Record<WayKind, string> = {
   vpngate: '#2BB3C0',
   tor: '#A06BE0',
   psiphon: '#A3A9B5',
-  server: '#4C8DFF'
+  server: '#4C8DFF',
+  friend: '#E17AA6',
+  google: '#4CB36B',
+  dns: '#D98A5B'
 }
 
 /** The networks' logos; for Opera and VPN Gate, which have none to use here, simple marks of Bridge's own. */
@@ -48,7 +51,8 @@ export function WayIcon({ kind, small, className }: { kind: WayKind; small?: boo
         <path d="M3.5 5.5h17M6 9.5h12M8 5.5V20M16 5.5V20" />
       </svg>
     )
-  return <Server {...props} />
+  const Icon = kind === 'friend' ? HeartHandshake : kind === 'google' ? FileCode2 : kind === 'dns' ? Network : Server
+  return <Icon {...props} />
 }
 
 /** An icon in a box tinted with its network's colour: the same on the Servers page and in the Dashboard's list. */
@@ -61,7 +65,7 @@ export function IconTile({ color, className, children }: { color: string; classN
 }
 
 export function hopName(hop: Hop, servers?: ServerProfile[]): string {
-  if (hop.kind !== 'server') return WAY_NAMES[hop.kind]
+  if (hop.kind !== 'server') return t(WAY_NAMES[hop.kind])
   return servers?.find((s) => s.id === hop.serverId)?.name ?? t('Your server')
 }
 
@@ -209,6 +213,8 @@ export function PathDiagram({ hops, servers, state = 'idle', exit, ping, direct,
       depth: hops.length - i,
       tunnel: true
     })),
+    // Emergency mode before it found one.
+    ...(hops.length ? [] : [{ icon: <LifeBuoy className="size-5" />, name: t('Whichever works'), note: t('Emergency mode'), dashed: true }]),
     { icon: exit ? <RoundFlag code={exit} className="size-5" /> : <Globe className="size-5" />, name: place ?? (exit ? countryName(exit) : t('Sites')), note: <ExitNote ping={ping} /> }
   ]
   return <Path stops={stops} state={state} direct={direct ? { on: true, label: <span className={directLabel}>{direct}</span> } : undefined} className={className} />

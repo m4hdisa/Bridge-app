@@ -128,6 +128,27 @@ export function userProcesses(): { pid: number; path: string }[] {
 /** An AppImage is mounted in a new folder on every start, so one path there stands for all of them. */
 export const withoutMount = (path: string) => path.replace(/^.*\/\.mount_([^/]{1,6}?)[^/]{6}\//, '/.mount_$1/')
 
+/** See stopOrphans in system.ts: whose parent is no longer one of Bridge's programs (it was given to init). */
+export function linuxStopOrphans(exe: string, folder: string): number {
+  const all = userProcesses()
+  const ours = withoutMount(exe)
+  const resources = withoutMount(exe).replace(/\/(aether|tor|free|ownways)\/.*$/, '/')
+  let ended = 0
+  for (const p of all) {
+    if (withoutMount(p.path) !== ours || !read(`/proc/${p.pid}/cmdline`).split('\0').some((a) => a.includes(folder))) continue
+    const parent = Number(read(`/proc/${p.pid}/stat`).replace(/^.*\) /, '').split(' ')[1])
+    const parentPath = all.find((x) => x.pid === parent)?.path
+    if (parent === process.pid || (parentPath && withoutMount(parentPath).startsWith(resources))) continue
+    try {
+      process.kill(p.pid, 'SIGKILL')
+      ended++
+    } catch {
+      // Gone meanwhile.
+    }
+  }
+  return ended
+}
+
 /** See stopLeftoverEngines in system.ts. */
 export function linuxStopLeftovers(paths: string[]): number {
   const ours = new Set(paths.map(withoutMount))

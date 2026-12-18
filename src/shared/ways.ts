@@ -2,7 +2,15 @@
 // Shared by the main process, which opens them, and the window, which draws them.
 
 /** `server` is one of the user's own servers. */
-export type WayKind = 'warp' | 'firefox' | 'opera' | 'veepn' | 'vpngate' | 'tor' | 'psiphon' | 'server'
+export type WayKind = 'warp' | 'firefox' | 'opera' | 'veepn' | 'vpngate' | 'tor' | 'psiphon' | 'server' | OwnKind
+
+/**
+ * Ways the user sets up once, for days when the free ones don't open: Psiphon through a friend abroad, the
+ * user's own script on Google, and a tunnel inside DNS questions to the user's own server.
+ */
+export const OWN_KINDS = ['friend', 'google', 'dns'] as const
+export type OwnKind = (typeof OWN_KINDS)[number]
+export const isOwnKind = (kind: string): kind is OwnKind => (OWN_KINDS as readonly string[]).includes(kind)
 
 /** One tunnel. `location` is a country code (for Opera and VeePN, their own location code); missing lets the network pick. */
 export interface Hop {
@@ -23,7 +31,10 @@ export const WAY_NAMES: Record<Exclude<WayKind, 'server'>, string> = {
   veepn: 'VeePN',
   vpngate: 'VPN Gate',
   tor: 'Tor',
-  psiphon: 'Psiphon'
+  psiphon: 'Psiphon',
+  friend: 'Psiphon through a friend',
+  google: 'Google relay',
+  dns: 'DNS tunnel'
 }
 
 /** What can be the outer tunnel, the one the internet provider sees. */
@@ -63,11 +74,12 @@ const RELAYS: (WayKind | 'none')[] = ['none', 'warp', 'opera', 'veepn', 'tor']
 
 /**
  * The order to try relays in. A way picked by itself goes by itself: the computer's own line always has the
- * first go, then the relay that worked last. Only one that just died, also the own line, waits for the end.
+ * first go, then the relay that worked last, then the ones the last full test saw working on this network.
+ * The ones it saw failing come after those it didn't try. One that just died, also the own line, waits for the end.
  */
-export function relayOrder(inner: WayKind, last?: WayKind | 'none', dead?: WayKind | 'none'): (WayKind | 'none')[] {
+export function relayOrder(inner: WayKind, last?: WayKind | 'none', dead?: WayKind | 'none', seen: Partial<Record<WayKind, boolean>> = {}): (WayKind | 'none')[] {
   const all = RELAYS.filter((r) => r !== inner)
-  const rank = (r: WayKind | 'none') => (r === dead ? 3 : r === 'none' ? 0 : r === last ? 1 : 2)
+  const rank = (r: WayKind | 'none') => (r === dead ? 5 : r === 'none' ? 0 : r === last ? 1 : seen[r] ? 2 : seen[r] === undefined ? 3 : 4)
   return all.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).map((x) => x.r)
 }
 
@@ -124,8 +136,8 @@ export interface WayTest {
   startedAt: number
   finishedAt?: number
   tries: WayTry[]
-  /** What the test does besides opening the ways: watching the best few, then opening the winner once more. */
-  step?: 'hold' | 'confirm'
+  /** What the test does besides opening the ways: watching the best few, WARP once more with nothing else running, then opening the winner again. */
+  step?: 'hold' | 'alone' | 'confirm'
   /** The best way was closed, opened again from nothing, and still worked. */
   confirmed?: boolean
   /** Index in `tries` of the one Bridge chose. */
@@ -138,6 +150,7 @@ export interface WayTest {
  * use, the one sites see first. `relayed`: the outer one was Bridge's pick to get there, not the user's.
  */
 export function wayTitle(hops: Hop[], relayed = false): string {
+  if (!hops.length) return 'Emergency mode'
   const name = (h: Hop) => (h.kind === 'server' ? 'own server' : WAY_NAMES[h.kind])
   const [inner, ...outer] = [...hops].reverse()
   return [name(inner), ...outer.map(name)].join(relayed ? ' through ' : ' inside ')

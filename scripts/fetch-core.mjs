@@ -1,7 +1,7 @@
 // Downloads the sing-box core, the Xray core, the Aether core (free WARP server), Arman VPN's core
 // (Firefox VPN) and the Iran routing rule-sets into resources/.
 // Usage: node scripts/fetch-core.mjs [sing-box version] [xray version] [aether version]
-// FETCH_ONLY=aether (or a comma list of core, xray, aether, tor, arman, perapp, hello, free, rules) fetches just
+// FETCH_ONLY=aether (or a comma list of core, xray, aether, tor, arman, perapp, hello, free, ownways, rules) fetches just
 // those; Bridge's own helpers need Go, so updating one core this way leaves them alone.
 // It fetches for the system it runs on; BRIDGE_TARGET=linux or win32 fetches for the other one. On
 // Linux "perapp" is not there (Per-App needs no driver), and "tun" is (native/tun, see src/main/tunhelper.ts).
@@ -31,7 +31,16 @@ const ARMAN_SHA256 = LINUX ? 'ddf4baa31a8edb11e0bd571cc8d20a71df7ec7cf8937b0cdde
 // ships with), pinned to the hash in that release's sha256sums-signed-build.txt.
 const TOR_VERSION = '16.0.4'
 const TOR_SHA256 = LINUX ? 'a5ac5838df392c793e98170ff86b4de01d85e9ac11a6471e5c8b6b60c83fc6c7' : 'a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9'
+// The ways a user sets up for the worst days (see src/main/ownways.ts): a tunnel inside DNS questions, and
+// a relay through the user's own script on Google. Both MIT, both pinned to their release's hash.
+const DNS_TUNNEL_VERSION = 'v2026.11.18.210322-7198b45'
+const DNS_TUNNEL_SHA256 = LINUX ? 'c906c49a49b7e26afbd936c0a9a9c7faea050af78431397dea01db7c5fe68df1' : '168b6a3f88d49b7bb4856069c95cf2c487637e4123526a616f28e7958ea315ad'
+const GOOGLE_RELAY_VERSION = 'v1.9.38'
+// On Linux the static (musl) build, which runs on any distribution.
+const GOOGLE_RELAY_SHA256 = LINUX ? '63e39dd879838813e2500dd913b308bf5f645c3d1dd87206c39d258485bf7b0e' : '36fce2bc0977e3d123bb01f61649496fd7d59c0867bed3ebfe5d83b852a21c5c'
+const GOOGLE_SCRIPT_SHA256 = '8b363a2a2356f92ea3a29359b28685801f3c3f1f92cb5d7ef722c551dc81f29c'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const ownWaysDir = join(root, 'resources', 'ownways')
 const coreDir = join(root, 'resources', 'core')
 const xrayDir = join(root, 'resources', 'xray')
 const aetherDir = join(root, 'resources', 'aether')
@@ -361,6 +370,54 @@ async function fetchArman() {
   console.log(`Arman VPN core ${ARMAN_VERSION} -> ${join(foxDir, exe('bridge-fox'))}`)
 }
 
+async function pinned(url, sha256) {
+  console.log(`Downloading ${url}`)
+  const file = await download(url)
+  const actual = createHash('sha256').update(file).digest('hex')
+  if (actual !== sha256) throw new Error(`${url}: checksum mismatch, got ${actual}, expected ${sha256}`)
+  return file
+}
+
+async function fetchOwnWays() {
+  const dnsRepo = 'masterking32/MasterDnsVPN'
+  const googleRepo = 'therealaleph/MasterHttpRelayVPN-RUST'
+  const work = join(tmpdir(), `bridge-ownways-${Date.now()}`)
+  rmSync(ownWaysDir, { recursive: true, force: true })
+  mkdirSync(ownWaysDir, { recursive: true })
+  for (const [name, url, sha, wantedFile, as] of [
+    ['dns', `https://github.com/${dnsRepo}/releases/download/${DNS_TUNNEL_VERSION}/MasterDnsVPN_Client_${LINUX ? 'Linux_AMD64.tar.gz' : 'Windows_AMD64.zip'}`, DNS_TUNNEL_SHA256, LINUX ? /^MasterDnsVPN_Client_[^.]*$/ : /^MasterDnsVPN_Client_.*\.exe$/, exe('masterdnsvpn')],
+    ['google', `https://github.com/${googleRepo}/releases/download/${GOOGLE_RELAY_VERSION}/mhrv-rs-${LINUX ? 'linux-musl-amd64.tar.gz' : 'windows-amd64.zip'}`, GOOGLE_RELAY_SHA256, LINUX ? /^mhrv-rs$/ : /^mhrv-rs\.exe$/, exe('mhrv-rs')]
+  ]) {
+    const dir = join(work, name)
+    mkdirSync(dir, { recursive: true })
+    const zipPath = join(work, `${name}.${LINUX ? 'tar.gz' : 'zip'}`)
+    writeFileSync(zipPath, await pinned(url, sha))
+    unpack(zipPath, dir)
+    const found = readdirSync(dir, { recursive: true }).find((f) => wantedFile.test(String(f).split(/[\\/]/).pop()))
+    if (!found) throw new Error(`${as} isn't in ${url}`)
+    cpSync(join(dir, String(found)), join(ownWaysDir, as))
+    program(join(ownWaysDir, as))
+    if (name === 'dns') cpSync(join(dirname(join(dir, String(found))), 'client_config.toml'), join(ownWaysDir, 'masterdnsvpn.toml'))
+  }
+  writeFileSync(join(ownWaysDir, 'Code.gs'), await pinned(`https://raw.githubusercontent.com/${googleRepo}/${GOOGLE_RELAY_VERSION}/assets/apps_script/Code.gs`, GOOGLE_SCRIPT_SHA256))
+  writeFileSync(join(ownWaysDir, 'LICENSE-MasterDnsVPN.txt'), await download(`https://raw.githubusercontent.com/${dnsRepo}/main/LICENSE`))
+  writeFileSync(join(ownWaysDir, 'LICENSE-mhrv-rs.txt'), await download(`https://raw.githubusercontent.com/${googleRepo}/${GOOGLE_RELAY_VERSION}/LICENSE`))
+  writeFileSync(
+    join(ownWaysDir, 'SOURCE.txt'),
+    [
+      `${exe('masterdnsvpn')}: MasterDnsVPN ${DNS_TUNNEL_VERSION}'s client, renamed, otherwise unmodified; masterdnsvpn.toml is its own`,
+      `  example settings (MIT, LICENSE-MasterDnsVPN.txt). https://github.com/${dnsRepo}`,
+      `${exe('mhrv-rs')} and Code.gs: MasterHttpRelayVPN-RUST ${GOOGLE_RELAY_VERSION}, unmodified (MIT, LICENSE-mhrv-rs.txt).`,
+      `  https://github.com/${googleRepo}`,
+      'Bridge runs both as separate programs. Neither is made, owned, sponsored or endorsed by Google.',
+      ''
+    ].join(EOL)
+  )
+  for (const f of readdirSync(ownWaysDir)) if (!/^(masterdnsvpn|mhrv-rs)$/.test(f)) readable(join(ownWaysDir, f))
+  rmSync(work, { recursive: true, force: true })
+  console.log(`Ways of one's own -> ${ownWaysDir}`)
+}
+
 async function fetchRules() {
   mkdirSync(rulesDir, { recursive: true })
   for (const [file, url] of Object.entries(RULE_SETS)) {
@@ -381,6 +438,7 @@ if (wanted('perapp') && !LINUX) await fetchPerApp()
 if (wanted('tun') && LINUX) buildTun()
 if (wanted('hello')) buildHello()
 if (wanted('free')) buildFree()
+if (wanted('ownways')) await fetchOwnWays()
 if (wanted('rules')) await fetchRules()
 for (const p of [
   join(coreDir, exe('sing-box')),

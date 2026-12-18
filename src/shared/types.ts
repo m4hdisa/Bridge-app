@@ -1,7 +1,8 @@
 // Types shared by the main process (Node) and the renderer (UI).
-import type { FreeKind, Hop, Relay, WayKind, WayTest } from './ways'
+import type { FreeKind, Hop, OwnKind, Relay, WayKind, WayTest } from './ways'
+import type { PublicMeasured } from './publicscore'
 
-export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp' | 'firefox' | 'psiphon' | 'opera' | 'veepn' | 'vpngate' | 'tor' | 'chain'
+export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp' | 'firefox' | 'psiphon' | 'opera' | 'veepn' | 'vpngate' | 'tor' | 'friend' | 'google' | 'dns' | 'emergency' | 'chain'
 
 /** A sing-box outbound object, without its `tag` (the tag is assigned when the config is built). */
 export type Outbound = Record<string, unknown> & { type: Protocol }
@@ -31,12 +32,13 @@ export interface ServerProfile {
   /** Set on the built-in free WARP server (engine "aether"); its `outbound` is only a placeholder. */
   warp?: WarpOptions
   /** Set on configs from public lists, whose operators nobody knows: what was measured when found. Auto only uses them when there is nothing else. */
-  publicConfig?: { downMbps?: number; exit?: string }
+  publicConfig?: PublicMeasured
   /** Set on the Firefox VPN server (Mozilla's free proxies through Arman VPN's core); `outbound` is only a placeholder. `location` is a country code, missing for the recommended one. `psiphon`: Psiphon runs inside it, leaving from that country ('auto': any). */
   firefox?: { location?: string; psiphon?: string }
   /**
    * Set on Psiphon, Opera, VeePN and Tor, and on the advanced connection (protocol "chain"); `outbound` is
    * only a placeholder. Two hops: the outer one first. One hop: `relay` says what carries it, 'auto' when missing.
+   * Emergency mode (protocol "emergency") has none: Bridge picks them as it goes.
    */
   way?: { hops: Hop[]; relay?: Relay }
 }
@@ -86,7 +88,7 @@ export interface FirefoxSignIn {
 export type Engine = 'sing-box' | 'xray' | 'aether'
 
 /** How the free WARP server reaches Cloudflare. Which ones get through depends on the network. */
-export type WarpMethod = 'gool' | 'gool-h3' | 'mim-h2' | 'mim' | 'h3' | 'h2' | 'h2-fragment' | 'h2-hidden' | 'h2-ipv6' | 'wireguard'
+export type WarpMethod = 'gool' | 'gool-h3' | 'mim-h2' | 'mim' | 'h3' | 'h2' | 'h2-fragment' | 'h2-hidden' | 'h2-ipv6' | 'h3-ipv6' | 'wireguard'
 
 export interface WarpOptions {
   /**
@@ -226,11 +228,12 @@ export const WARP_METHODS: { id: WarpMethod; label: string; hint: string; auto: 
   { id: 'mim-h2', label: 'MASQUE in MASQUE over HTTP/2', hint: 'Exits outside Iran another way: a second MASQUE hop inside the first, over TCP. Slower than a single tunnel.', auto: false },
   { id: 'mim', label: 'MASQUE in MASQUE over HTTP/3', hint: 'Exits outside Iran another way: a second MASQUE hop inside the first. Needs UDP, which some networks block.', auto: false },
   { id: 'h3', label: 'MASQUE over HTTP/3', hint: 'Fastest. Needs UDP, which some networks block (often Irancell).', auto: true },
+  { id: 'wireguard', label: 'WireGuard', hint: 'As fast as HTTP/3 and shows no server name. Gets through on Irancell, usually not on Hamrah-e Aval. Needs UDP.', auto: true },
   { id: 'h2', label: 'MASQUE over HTTP/2', hint: 'Runs over TCP, for networks that block QUIC / UDP.', auto: true },
   { id: 'h2-fragment', label: 'HTTP/2 + fragment', hint: 'Splits the TLS handshake, for networks that reset it (some home internet).', auto: true },
   { id: 'h2-hidden', label: 'HTTP/2, hidden name', hint: "Hides the server name from the firewall, so it doesn't depend on a clean one.", auto: true },
   { id: 'h2-ipv6', label: 'HTTP/2 over IPv6', hint: "For Hamrah-e Aval (MCI), which filters Cloudflare's IPv4 addresses. Needs IPv6.", auto: true },
-  { id: 'wireguard', label: 'WireGuard', hint: 'Classic WARP. Usually blocked in Iran; not tried by Auto.', auto: false }
+  { id: 'h3-ipv6', label: 'HTTP/3 over IPv6', hint: 'For Hamrah-e Aval (MCI) too, and faster than HTTP/2. Needs IPv6 and UDP.', auto: true }
 ]
 
 /** The countries offered for Psiphon's exit through Free WARP. Psiphon decides which it really has at any time. */
@@ -333,6 +336,10 @@ export interface Settings {
   bypassIran: boolean
   /** Local HTTP+SOCKS port used in system-proxy mode. */
   mixedPort: number
+  /** Share the VPN with other devices on the local network, through a proxy they can reach (see shared/lan.ts). */
+  lanShare: boolean
+  /** The password they need, with the name LAN_USER; '' asks for none. */
+  lanPassword: string
   /** URL used for real latency tests. */
   testUrl: string
   /**
@@ -354,6 +361,8 @@ export interface Settings {
   logLevel: 'debug' | 'info' | 'warn' | 'error'
   /** Ping every server on its own: at startup, after subscription updates and every 10 minutes. */
   autoPing: boolean
+  /** The section for days when the internet is cut off, on the Servers page. Off until asked for: it is long. */
+  cutoffWays: boolean
   /**
    * "Auto (best ping)": connect to the server with the lowest ping, and move to the best other
    * server if the current one stops responding. Chosen with selectServer(AUTO_SERVER).
@@ -403,6 +412,27 @@ export interface AppState {
   warpPlus?: { accountType: string; at: number }
   /** What finding public configs is doing right now, with how many it is looking at. Never saved. */
   publicStatus?: { step: 'download' | 'warp' | 'test' | 'measure' | 'speed'; n?: number }
+  /** When the user last had Bridge prepare for a shutdown. */
+  preparedAt?: number
+  /** What preparing, or writing the kit, is doing right now. Never saved. */
+  preparing?: PrepareStep
+}
+
+export type PrepareStep = 'servers' | 'public' | 'bridges' | 'dns' | 'ping' | 'installer'
+
+/** What would be there if the internet were cut off now. */
+export interface PrepareInfo {
+  servers: { ok: number; of: number }
+  publicConfigs: { ok: number; of: number }
+  bridges: number
+  ways: OwnKind[]
+}
+/** What was taken in from a kit. */
+export interface KitResult {
+  servers: number
+  publicConfigs: number
+  bridges: number
+  ways: OwnKind[]
 }
 
 export type CoreState = 'stopped' | 'starting' | 'running' | 'stopping'
@@ -445,6 +475,8 @@ export interface CoreStatus {
   otherTunnels?: string[]
   /** Local SOCKS5/HTTP proxy port while running. */
   proxyPort?: number
+  /** Shared with the local network: this computer's addresses there and the port. */
+  lan?: { addresses: string[]; port: number }
   /** Where traffic leaves the VPN, looked up through the VPN shortly after connecting. */
   exit?: ExitLocation
   /** Connected through Free WARP (or one of its saved configs). */
@@ -457,6 +489,37 @@ export interface CoreStatus {
   hops?: Hop[]
   /** The relays (or the computer's own line, 'none') that didn't answer before the one in use did. */
   relaysFailed?: (WayKind | 'none')[]
+  /** In emergency mode: what each way did, in the order Bridge tried them. */
+  emergency?: EmergencyTry[]
+}
+
+/** A DNS tunnel to the user's own server: its domain, and the key both ends share. */
+export interface DnsSetup {
+  domain: string
+  key: string
+}
+/** How the search for DNS servers that reach it goes. */
+export interface DnsFound {
+  tried: number
+  total: number
+  found: number
+}
+export interface GoogleSetup {
+  scripts: number
+  /** Windows trusts the relay's certificate. */
+  trusted: boolean
+}
+/** Which of the ways the user sets up are set up. */
+export interface OwnWaysInfo {
+  friend?: { name?: string }
+  google?: GoogleSetup
+  /** `resolvers`: how many DNS servers reached it last; missing before the first search. */
+  dns?: { domain: string; link: string; resolvers?: number }
+}
+
+export interface EmergencyTry {
+  hops: Hop[]
+  state: 'trying' | 'failed' | 'on'
 }
 
 /** The networks that say where they can leave from. */
@@ -645,6 +708,32 @@ export interface BridgeApi {
   useFreeWay(kind: FreeKind, location?: string, relay?: Relay): Promise<void>
   /** Sets the advanced connection and selects it: two hops (the outer one first), or one with its relay. */
   useAdvanced(hops: Hop[], relay?: Relay): Promise<void>
+  /** Puts emergency mode in use. */
+  useEmergency(): Promise<void>
+  getOwnWays(): Promise<OwnWaysInfo>
+  /** Each takes what the user pasted and throws when it isn't right. */
+  setFriend(link: string): Promise<OwnWaysInfo>
+  setGoogle(address: string): Promise<OwnWaysInfo>
+  setDns(setup: string | DnsSetup): Promise<OwnWaysInfo>
+  removeOwnWay(kind: OwnKind): Promise<OwnWaysInfo>
+  useOwnWay(kind: OwnKind): Promise<void>
+  /** Puts the script for Google on the clipboard. */
+  copyGoogleScript(): Promise<void>
+  /** Puts a server of the user's own on their Cloudflare account and adds it. `domain` may be empty. The token isn't kept. */
+  makeCloudServer(token: string, domain: string): Promise<{ host: string; shared: boolean }>
+  /** Has Windows trust the Google relay's certificate, or forget it; Windows asks the user itself. */
+  setGoogleCert(install: boolean): Promise<OwnWaysInfo>
+  /** Puts the command for the user's server on the clipboard. */
+  copyDnsScript(domain: string): Promise<void>
+  getPrepareInfo(): Promise<PrepareInfo>
+  /** Brings every way in up to date while the internet is open. */
+  prepare(): Promise<PrepareInfo>
+  /** Asks for a folder and writes the kits and Bridge's installer there. The folder, or undefined when cancelled; `installer` false when that couldn't be downloaded. */
+  saveKit(): Promise<{ folder: string; installer: boolean } | undefined>
+  /** Asks for a kit and takes it in. Undefined when cancelled. */
+  openKit(): Promise<KitResult | undefined>
+  findDns(near: boolean): Promise<DnsFound>
+  onDnsFound(cb: (f: DnsFound) => void): () => void
   /** Opera's, VeePN's and VPN Gate's locations. Asks the network when none are known yet. */
   freePlaces(kind: PlacesKind): Promise<WayPlace[]>
   getTorBridges(): Promise<TorBridges>

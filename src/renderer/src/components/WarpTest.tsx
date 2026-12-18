@@ -471,7 +471,8 @@ const SPEED_METHOD_LABELS: Partial<Record<WarpMethod, string>> = {
   h2: 'HTTP/2',
   'h2-fragment': 'HTTP/2 + fragment',
   'h2-hidden': 'HTTP/2, hidden name',
-  h3: 'HTTP/3'
+  h3: 'HTTP/3',
+  wireguard: 'WireGuard'
 }
 
 function speedText(x: WarpSpeedTry, finished: boolean): string {
@@ -556,7 +557,7 @@ export function WarpSpeedFinder({ connected, run }: { connected: boolean; run: P
                     {t(SPEED_METHOD_LABELS[x.method] ?? x.method)}
                   </span>
                   <span dir="ltr" className="text-muted-foreground min-w-0 truncate font-mono">
-                    {x.name}
+                    {x.method !== 'wireguard' && x.name}
                   </span>
                   {x.again && <span className="text-muted-foreground shrink-0">{t('another gateway')}</span>}
                   <span dir="auto" className={cn('tabular ms-auto shrink-0', x.state === 'ok' ? 'font-semibold' : 'text-muted-foreground')}>{speedText(x, !running)}</span>
@@ -571,7 +572,7 @@ export function WarpSpeedFinder({ connected, run }: { connected: boolean; run: P
         {fast ? (
           <div className="flex items-center justify-between gap-4">
             <p className="text-sm">
-              {t('Free WARP connects with {way} and {name} first ({speed} when measured).', {
+              {t(fast.method === 'wireguard' ? 'Free WARP connects with {way} first ({speed} when measured).' : 'Free WARP connects with {way} and {name} first ({speed} when measured).', {
                 way: t(SPEED_METHOD_LABELS[fast.method] ?? fast.method),
                 name: fast.name,
                 speed: mbps(fast.mbps)

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { normalizeOutbound } from './parser'
 import { LINUX } from './platform'
 import type { DirectDns } from './resolve'
+import { LAN_USER, lanPort } from '../shared/lan'
 import { SITE_FAKE_RANGE } from '../shared/sites'
 import { usesTun, type AppAction, type AppRule, type ServerProfile, type Settings } from '../shared/types'
 
@@ -13,6 +14,8 @@ export interface ClashApi {
 }
 
 export interface BuildOptions {
+  /** Share the VPN with the local network: the address to listen on, normally every one. */
+  lanListen?: string
   server: ServerProfile
   settings: Settings
   appRules: AppRule[]
@@ -29,6 +32,8 @@ export interface BuildOptions {
   dnsRelayPort?: number
   /** Exe paths whose traffic always goes direct, e.g. Bridge's own xray.exe. */
   bypassProcesses?: string[]
+  /** The DNS tunnel's program: the DNS questions it asks are the tunnel itself, so they go out as they are. */
+  dnsProcess?: string
   /**
    * Linux: Bridge itself, and the real adapter's addresses. Its DNS lookups and pings are sent from
    * one of those to go past the VPN adapter; on Windows that alone does it, on Linux the adapter's
@@ -246,6 +251,10 @@ export function buildConfig(o: BuildOptions): Json {
   const inbounds: Json[] = [
     { type: 'mixed', tag: 'mixed-in', listen: '127.0.0.1', listen_port: settings.mixedPort }
   ]
+  if (o.lanListen) {
+    const users = settings.lanPassword ? [{ username: LAN_USER, password: settings.lanPassword }] : undefined
+    inbounds.push({ type: 'mixed', tag: 'lan-in', listen: o.lanListen, listen_port: lanPort(settings), ...(users ? { users } : {}) })
+  }
   if (o.probePort) inbounds.push({ type: 'socks', tag: 'probe-in', listen: '127.0.0.1', listen_port: o.probePort })
   if (o.redirect) {
     const users = [{ username: o.redirect.user, password: o.redirect.password }]
@@ -294,7 +303,16 @@ export function buildConfig(o: BuildOptions): Json {
           }
         ]
       : []),
+    // Other devices come from the local network only, and reach the internet, not this computer or its network.
+    ...(o.lanListen
+      ? [
+          { type: 'logical', mode: 'and', rules: [{ inbound: ['lan-in'] }, { source_ip_is_private: true, invert: true }], action: 'reject' },
+          { inbound: ['lan-in'], ip_is_private: true, action: 'reject' },
+          { inbound: ['lan-in'], domain: ['localhost'], domain_suffix: ['.localhost', '.local', '.lan'], action: 'reject' }
+        ]
+      : []),
     { action: 'sniff' },
+    ...(o.dnsProcess ? [{ process_path_regex: [processPathRegex(o.dnsProcess)], outbound: 'direct' }] : []),
     { protocol: 'dns', action: 'hijack-dns' },
     ...(o.dnsListen ? [{ inbound: ['dns-in'], action: 'hijack-dns' }] : []),
     ...(o.redirect ? [{ inbound: ['block-in'], action: 'reject' }] : []),
@@ -321,7 +339,7 @@ export function buildConfig(o: BuildOptions): Json {
     routeRules.push({ rule_set: ['apps-proxy'], outbound: 'proxy' })
     // Apps pointed at Bridge's local proxy on purpose (e.g. Telegram's proxy setting) want
     // the VPN even when they aren't in the app list. Apps set to Direct / Block still win.
-    routeRules.push({ inbound: ['mixed-in'], outbound: 'proxy' })
+    routeRules.push({ inbound: o.lanListen ? ['mixed-in', 'lan-in'] : ['mixed-in'], outbound: 'proxy' })
   }
 
   const ruleSets: Json[] = APP_ACTIONS.map((action) => ({

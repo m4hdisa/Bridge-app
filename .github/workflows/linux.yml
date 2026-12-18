@@ -30,6 +30,10 @@ jobs:
           cache-dependency-path: native/*/go.sum
       - run: npm ci
       - run: npm run fetch-core
+      # The two programs of the ways a user sets up come built by their projects: they must run here.
+      - name: Own ways start
+        run: |
+          for p in mhrv-rs masterdnsvpn; do set +e; timeout 5 resources/ownways/$p --help > /dev/null 2>&1; c=$?; set -e; echo "$p: $c"; test $c -ne 126 -a $c -ne 127; done
       - run: npm run typecheck
       - run: npm run selftest
       - name: Go tests

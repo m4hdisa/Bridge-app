@@ -9,6 +9,7 @@ resources/perapp/
 resources/tun/
 resources/hello/
 resources/free/
+resources/ownways/
 resources/tor/
 resources/fox/
 *.log
