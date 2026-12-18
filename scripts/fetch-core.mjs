@@ -67,10 +67,19 @@ const RULE_SETS = {
   'geosite-ir.srs': 'https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geosite-ir.srs'
 }
 
-async function download(url) {
-  const res = await fetch(url, { redirect: 'follow' })
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`)
-  return Buffer.from(await res.arrayBuffer())
+/** GitHub's file servers now and then close a connection halfway; a few more tries get the file. */
+async function download(url, tries = 4) {
+  for (let i = 1; ; i++) {
+    try {
+      const res = await fetch(url, { redirect: 'follow' })
+      if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`)
+      return Buffer.from(await res.arrayBuffer())
+    } catch (e) {
+      if (i >= tries || /^4\d\d /.test(e.message)) throw e
+      console.log(`  ${e.cause?.message ?? e.message}; trying again`)
+      await new Promise((r) => setTimeout(r, 3000 * i))
+    }
+  }
 }
 
 async function fetchCore() {
