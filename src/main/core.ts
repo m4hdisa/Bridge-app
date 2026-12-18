@@ -1117,7 +1117,7 @@ export class Core extends EventEmitter {
       case 'tor':
         return this.free.openTor(hop.location, o)
       case 'lantern':
-        return this.free.openLantern(o)
+        return this.free.openLantern(hop.location, o)
       case 'firefox':
         return {
           port: await this.firefox.connect(hop.location, async (p) => (await quickPing(p, 6000)) !== undefined, o.cancelled, undefined, o.through),

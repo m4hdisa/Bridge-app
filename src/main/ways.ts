@@ -210,6 +210,13 @@ export class FreeWays {
   async findPlaces(kind: PlacesKind): Promise<FreePlace[]> {
     const known = this.knownPlaces(kind)
     if (known.length || !this.installed(kind)) return known
+    if (kind === 'lantern') {
+      await new Promise<void>((resolve) => {
+        const child = this.run(this.lanternExe!, ['--list', '--data', join(this.dataDir, 'lantern'), '--timeout', '90s'], (line) => this.lanternLine(line))
+        child.once('close', () => resolve())
+      })
+      return this.places.lantern ?? []
+    }
     await new Promise<void>((resolve) => {
       const child = this.runFree([kind, '--locations', '--dir', this.dataDir], kind, (e) => e.type === 'locations' && (this.places[kind] = e.locations))
       child.once('close', () => resolve())
@@ -392,17 +399,47 @@ export class FreeWays {
    * (through its own ways past filtering) and picks one itself. It dials them only on this computer's
    * own line, so it is never opened inside another tunnel.
    */
-  async openLantern(o: OpenOptions): Promise<Opened> {
+  /** Lantern's countries, as its helper reports them; saved for the next start, as with the other networks. */
+  private lanternLine(line: string): boolean {
+    const found = line.match(/^BRIDGE-LANTERN PLACES (.+)$/)
+    if (!found) return false
+    try {
+      const places = JSON.parse(found[1]) as FreePlace[]
+      if (places.length) {
+        this.places.lantern = places
+        writeFileSync(join(this.dataDir, 'lantern.json'), JSON.stringify({ places }))
+        this.onPlaces?.()
+      }
+    } catch {
+      // A line cut short: the next start reports them again.
+    }
+    return true
+  }
+
+  async openLantern(location: string | undefined, o: OpenOptions): Promise<Opened> {
     if (!this.installed('lantern')) throw new Error('Lantern (bridge-lantern.exe) is missing; reinstall Bridge')
     if (o.through) throw new Error('Lantern can only use your own internet, not another tunnel')
     const port = await freePort()
     const data = join(this.dataDir, 'lantern')
     mkdirSync(data, { recursive: true })
-    this.log('Lantern: connecting')
+    mkdirSync(this.dataDir, { recursive: true })
+    this.log(`Lantern: connecting${location ? `, leaving from ${location}` : ''}`)
     o.progress?.('Connecting to Lantern')
     let ready = false
     let problem = ''
-    const child = this.run(this.lanternExe!, ['--port', String(port), '--data', data, '--timeout', `${LANTERN_READY_MS / 1000}s`], (line) => {
+    const child = this.run(this.lanternExe!, ['--port', String(port), '--data', data, '--timeout', `${LANTERN_READY_MS / 1000}s`, ...(location ? ['--country', location] : [])], (line) => {
+      if (this.lanternLine(line)) return
+      const cap = line.match(/^BRIDGE-LANTERN CAP (.+)$/)
+      if (cap) {
+        try {
+          const c = JSON.parse(cap[1]) as { enabled?: boolean; usage?: { bytesAllotted?: string; bytesUsed?: string; allotmentEndTime?: string } }
+          const mb = (b?: string) => Math.round(Number(b ?? 0) / 1e6)
+          if (c.enabled && c.usage) this.log(`Lantern: ${mb(c.usage.bytesUsed)} of ${mb(c.usage.bytesAllotted)} MB used; the free allowance renews ${c.usage.allotmentEndTime ?? 'later'}`)
+        } catch {
+          // Only shown in the log.
+        }
+        return
+      }
       if (line.startsWith('BRIDGE-LANTERN READY')) {
         ready = true
         return this.log(`Lantern: connected (local proxy ${port})`)

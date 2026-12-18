@@ -7,6 +7,8 @@ import { WARP_FIREFOX, warpFullSpeedRegion, type AppRoute } from '../../../share
 import firefox from '@/assets/logos/firefox.svg'
 import veepn from '@/assets/logos/veepn.svg'
 import tor from '@/assets/logos/tor.svg'
+// Lantern's own round logo, from its app (github.com/getlantern/lantern, assets/images/lantern_logo_round.svg).
+import lantern from '@/assets/logos/lantern.svg'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
@@ -210,6 +212,10 @@ export function PsiphonMark({ className }: { className?: string }) {
 /** Tor Browser's logo, a purple circle with half rings; the mark belongs to The Tor Project. */
 export function TorMark({ className }: { className?: string }) {
   return <img src={tor} alt="" aria-hidden draggable={false} className={cn('inline-block size-5 shrink-0 select-none', className)} />
+}
+
+export function LanternMark({ className }: { className?: string }) {
+  return <img src={lantern} alt="" aria-hidden draggable={false} className={cn('inline-block size-5 shrink-0 select-none', className)} />
 }
 
 /** Shown instead of a country flag when the VPN is Cloudflare WARP: the exit is Cloudflare's network. */
