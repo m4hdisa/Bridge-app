@@ -393,9 +393,9 @@ export class FreeWays {
   // ---------- Lantern ----------
 
   /**
-   * Lantern's own core, running as a local proxy: it fetches Lantern's servers (through its own ways
-   * past filtering). Bridge's helper tries them in turn and keeps the first that really passes traffic,
-   * since some are blocked on some networks. Inside a relay, it dials Lantern's servers through it.
+   * Lantern's own core, unchanged apart from running as a local proxy: it fetches Lantern's servers
+   * (through its own ways past filtering) and picks one itself. It dials them only on this computer's
+   * own line, so it is never opened inside another tunnel.
    */
   /** Lantern's countries, as its helper reports them; saved for the next start, as with the other networks. */
   private lanternLine(line: string): boolean {
@@ -416,33 +416,17 @@ export class FreeWays {
 
   async openLantern(location: string | undefined, o: OpenOptions): Promise<Opened> {
     if (!this.installed('lantern')) throw new Error('Lantern (bridge-lantern.exe) is missing; reinstall Bridge')
+    if (o.through) throw new Error('Lantern can only use your own internet, not another tunnel')
     const port = await freePort()
     const data = join(this.dataDir, 'lantern')
     mkdirSync(data, { recursive: true })
     mkdirSync(this.dataDir, { recursive: true })
-    this.log(`Lantern: connecting${location ? `, leaving from ${location}` : ''}${o.through ? ', through the relay' : ''}`)
+    this.log(`Lantern: connecting${location ? `, leaving from ${location}` : ''}`)
     o.progress?.('Connecting to Lantern')
     let ready = false
     let problem = ''
-    // Set when the helper found no server that passes anything (some are blocked on some networks).
-    let dead: string | undefined
-    // Each server the helper gives up on buys it time for the next.
-    let deadline = Date.now() + LANTERN_READY_MS + 10_000
-    const args = ['--port', String(port), '--data', data, '--timeout', `${LANTERN_READY_MS / 1000}s`, ...(location ? ['--country', location] : []), ...(o.through ? ['--through', `127.0.0.1:${o.through}`] : [])]
-    const child = this.run(this.lanternExe!, args, (line) => {
+    const child = this.run(this.lanternExe!, ['--port', String(port), '--data', data, '--timeout', `${LANTERN_READY_MS / 1000}s`, ...(location ? ['--country', location] : [])], (line) => {
       if (this.lanternLine(line)) return
-      const skip = line.match(/^BRIDGE-LANTERN SKIP (\w*)/)
-      if (skip) {
-        deadline += 15_000
-        return this.log(`Lantern: its server in ${skip[1] || '?'} passes nothing from this network; trying the next`, 'warn')
-      }
-      const gone = line.match(/^BRIDGE-LANTERN DEAD ?(.*)$/)
-      if (gone) {
-        dead = gone[1]
-        return
-      }
-      const server = line.match(/^BRIDGE-LANTERN SERVER (\w+)/)
-      if (server) return this.log(`Lantern: leaving from ${server[1]}`)
       const cap = line.match(/^BRIDGE-LANTERN CAP (.+)$/)
       if (cap) {
         try {
@@ -461,6 +445,7 @@ export class FreeWays {
       if (/could not|error|failed/i.test(line)) problem = line
       if (/could not|level=(WARN|ERROR)/.test(line)) this.log(`[lantern] ${line.slice(0, 300)}`, /could not|ERROR/.test(line) ? 'error' : 'warn')
     })
+    const deadline = Date.now() + LANTERN_READY_MS + 10_000
     while (Date.now() < deadline && !o.cancelled() && child.exitCode === null) {
       if (ready && (await quickPing(port, 10_000)) !== undefined) return { port, child, stop: () => this.kill(child) }
       await new Promise((r) => setTimeout(r, 250))
@@ -468,12 +453,6 @@ export class FreeWays {
     const ended = child.exitCode !== null
     await this.kill(child)
     if (o.cancelled()) throw new Error('Cancelled')
-    if (dead !== undefined)
-      throw new Error(
-        location
-          ? `Lantern's server in ${location} passes nothing from this network; pick another country${o.through ? '' : ', Fastest, or a relay'}`
-          : `None of Lantern's servers passes anything from this network${o.through ? ' through this relay' : '; try a relay'}`
-      )
     throw new Error(ended ? `Lantern stopped${problem ? ` (${problem.slice(0, 160)})` : ''}` : ready ? 'Lantern connected, but nothing passed through it' : `Lantern did not connect within ${LANTERN_READY_MS / 1000} s`)
   }
 

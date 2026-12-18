@@ -5,7 +5,7 @@
 // those; Bridge's own helpers need Go, so updating one core this way leaves them alone.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -316,13 +316,6 @@ function buildLantern() {
   execFileSync('git', ['-C', work, 'checkout', '-q', '--force', RADIANCE_COMMIT], { stdio: 'inherit' })
   mkdirSync(join(work, 'cmd', 'bridge-lantern'), { recursive: true })
   cpSync(join(root, 'native', 'lantern', 'main.go'), join(work, 'cmd', 'bridge-lantern', 'main.go'))
-  // Bridge's one addition inside radiance: dialling Lantern's servers through another tunnel.
-  cpSync(join(root, 'native', 'lantern', 'bridge_upstream.go'), join(work, 'vpn', 'bridge_upstream.go'))
-  const boxFile = join(work, 'vpn', 'boxoptions.go')
-  const anchor = '\topts, err := jsonRoundTrip(bOptions.BasePath, opts)\n'
-  const box = readFileSync(boxFile, 'utf8').replace(/\r\n/g, '\n')
-  if (box.split(anchor).length !== 2) throw new Error('radiance vpn/boxoptions.go changed: the line Bridge adds its call before is not there once')
-  writeFileSync(boxFile, box.replace(anchor, '\tbridgeUpstream(&opts)\n' + anchor))
   console.log('Building bridge-lantern.exe')
   execFileSync(goTool(), ['build', '-tags', `novpn,${RADIANCE_TAGS}`, '-trimpath', '-buildvcs=false', '-ldflags', '-s -w -buildid=', '-o', join(lanternDir, 'bridge-lantern.exe'), './cmd/bridge-lantern'], {
     cwd: work,
@@ -334,9 +327,7 @@ function buildLantern() {
     join(lanternDir, 'SOURCE.txt'),
     [
       `bridge-lantern.exe: Lantern's client core radiance (github.com/getlantern/radiance, GPL-3.0), commit ${RADIANCE_COMMIT},`,
-      '  built with the novpn tag and a small main of Bridge\'s own (native/lantern/main.go in Bridge, GPL-3.0-or-later).',
-      '  One change: native/lantern/bridge_upstream.go is added to its vpn package and called once at the end of',
-      '  buildOptions, so Lantern\'s servers can be dialled through another of Bridge\'s tunnels when Bridge asks.',
+      '  unmodified, built with the novpn tag and a small main of Bridge\'s own (native/lantern/main.go in Bridge, GPL-3.0-or-later).',
       "  Radiance's own dependencies are listed in its go.mod at that commit.",
       'Lantern is a trademark of Brave New Software Project, Inc. Not made, owned, sponsored or endorsed by Lantern.',
       ''
