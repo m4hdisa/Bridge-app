@@ -7,7 +7,7 @@ import { WAY_NAMES, type FreeKind, type Hop, type WayKind, type WayTest, type Wa
 import { api, type PageProps } from '../App'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
-import { byPing, CloudflareMark, countryName, FASTEST, FirefoxMark, FOX, LatencyPill, PsiphonMark, RoundFlag, TorMark, VeepnMark } from '@/components/common'
+import { byPing, CloudflareMark, countryName, FASTEST, FirefoxMark, FOX, LatencyPill, PsiphonMark, RoundFlag, LanternMark, TorMark, VeepnMark } from '@/components/common'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/input'
@@ -39,19 +39,12 @@ export function WayIcon({ kind, small, className }: { kind: WayKind; small?: boo
   if (kind === 'veepn') return <VeepnMark className={cn(small ? 'size-4' : 'size-6', className)} />
   if (kind === 'psiphon') return <PsiphonMark className={cn(small ? 'size-4' : 'size-5', className)} />
   if (kind === 'tor') return <TorMark className={cn(small ? 'size-4' : 'size-5', className)} />
+  if (kind === 'lantern') return <LanternMark className={cn(small ? 'size-4' : 'size-5', className)} />
   const props = { className: cn(size, 'shrink-0', className), style: { color: COLOR[kind] } }
   if (kind === 'opera')
     return (
       <svg viewBox="0 0 24 24" aria-hidden {...props}>
         <ellipse cx="12" cy="12" rx="8" ry="9" fill="none" stroke="currentColor" strokeWidth="4" />
-      </svg>
-    )
-  // A lantern of Bridge's own drawing: Lantern's logo is its trademark.
-  if (kind === 'lantern')
-    return (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden {...props}>
-        <path d="M9 3.5h6M12 3.5v2M8 7.5h8l1 3v6l-1 3H8l-1-3v-6z" />
-        <path d="M12 11.5c-1.2 1.4-1.2 2.6 0 4 1.2-1.4 1.2-2.6 0-4z" />
       </svg>
     )
   if (kind === 'vpngate')
@@ -441,8 +434,8 @@ const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
     more: "The free locations of VeePN's browser extension. Bridge tries every server and keeps the fastest. If VeePN's sign-in is blocked on your network, Bridge signs in through Tor. Not made or endorsed by VeePN, which may stop it working at any time."
   },
   lantern: {
-    description: "Lantern's own free network. No account; Lantern picks the server.",
-    more: "Bridge runs Lantern's open-source client core (radiance, GPL-3.0) as it is; Lantern fetches its servers through its own ways past filtering. It works only on your own internet, not inside another tunnel. Lantern's free service may be slower or limited. Not made or endorsed by Lantern."
+    description: "Lantern's own free network, 512 MB a day. No account.",
+    more: "Bridge runs Lantern's open-source client core (radiance, GPL-3.0) as it is; Lantern fetches its servers through its own ways past filtering. It works only on your own internet, not inside another tunnel. Lantern gives each device 512 MB a day for free; when it runs out, pick another way until it renews. Not made or endorsed by Lantern."
   },
   vpngate: {
     description: 'Servers that volunteers around the world lend for free, mostly in Japan and Korea. No account; calls and games work too.',
@@ -454,19 +447,19 @@ const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
   }
 }
 
-export const hasPlaces = (kind: WayKind) => kind === 'opera' || kind === 'veepn' || kind === 'vpngate' || kind === 'tor' || kind === 'psiphon' || kind === 'firefox'
+export const hasPlaces = (kind: WayKind) => kind === 'opera' || kind === 'veepn' || kind === 'vpngate' || kind === 'lantern' || kind === 'tor' || kind === 'psiphon' || kind === 'firefox'
 
 /** A place's ping, where its network measures one (Firefox VPN). */
 const pingOf = (p: WayPlace & { pingMs?: number }) => p.pingMs
 
 /** Networks whose places are asked for: VeePN and VPN Gate from their servers, Firefox VPN from its core. */
-const asked = (kind: WayKind) => kind === 'veepn' || kind === 'vpngate' || kind === 'firefox'
+const asked = (kind: WayKind) => kind === 'veepn' || kind === 'vpngate' || kind === 'lantern' || kind === 'firefox'
 
 /** Where a network can leave from: what it picks by itself, then its places. `loading` while VeePN, VPN Gate or Firefox VPN is asked for its list. */
 function usePlaces(hop: Hop): { groups: Place[][]; loading: boolean } {
   const [found, setFound] = useState<(WayPlace & { pingMs?: number })[]>()
   useEffect(() => {
-    if (hop.kind === 'veepn' || hop.kind === 'vpngate') void api.freePlaces(hop.kind).then(setFound, () => setFound([]))
+    if (hop.kind === 'veepn' || hop.kind === 'vpngate' || hop.kind === 'lantern') void api.freePlaces(hop.kind).then(setFound, () => setFound([]))
     // Firefox VPN's countries come from its core, as on its card; the code is the country's.
     if (hop.kind === 'firefox')
       void api.firefoxInfo().then(

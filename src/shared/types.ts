@@ -523,7 +523,7 @@ export interface EmergencyTry {
 }
 
 /** The networks that say where they can leave from. */
-export type PlacesKind = 'opera' | 'veepn' | 'vpngate'
+export type PlacesKind = 'opera' | 'veepn' | 'vpngate' | 'lantern'
 
 /** Opera's, VeePN's or VPN Gate's locations, as the network named them last. */
 export interface WayPlace {

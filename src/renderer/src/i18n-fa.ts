@@ -69,9 +69,9 @@ export const fa: Record<string, string> = {
   'The VPN built into the Opera browser. No account, usually fast.': 'VPN داخل مرورگر Opera. بدون حساب و معمولاً سریع.',
   "VeePN's free locations. No account.": 'لوکیشن‌های رایگان VeePN. بدون حساب.',
   'Private and hard to block, but slower.': 'خصوصی و سخت برای مسدودکردن، ولی کندتر.',
-  "Lantern's own free network. No account; Lantern picks the server.": 'شبکه‌ی رایگان خود Lantern. بدون حساب؛ سرور را خود Lantern انتخاب می‌کند.',
-  "Bridge runs Lantern's open-source client core (radiance, GPL-3.0) as it is; Lantern fetches its servers through its own ways past filtering. It works only on your own internet, not inside another tunnel. Lantern's free service may be slower or limited. Not made or endorsed by Lantern.":
-    'Bridge هسته‌ی متن‌باز کلاینت Lantern (radiance، با مجوز GPL-3.0) را بدون تغییر اجرا می‌کند؛ Lantern سرورهایش را از راه‌های خودش برای عبور از فیلترینگ می‌گیرد. فقط روی اینترنت خود شما کار می‌کند، نه داخل یک تونل دیگر. سرویس رایگان Lantern ممکن است کندتر یا محدود باشد. ساخته یا تأییدشده‌ی Lantern نیست.',
+  "Lantern's own free network, 512 MB a day. No account.": 'شبکه‌ی رایگان خود Lantern، روزی ۵۱۲ مگابایت. بدون حساب.',
+  "Bridge runs Lantern's open-source client core (radiance, GPL-3.0) as it is; Lantern fetches its servers through its own ways past filtering. It works only on your own internet, not inside another tunnel. Lantern gives each device 512 MB a day for free; when it runs out, pick another way until it renews. Not made or endorsed by Lantern.":
+    'Bridge هسته‌ی متن‌باز کلاینت Lantern (radiance، با مجوز GPL-3.0) را بدون تغییر اجرا می‌کند؛ Lantern سرورهایش را از راه‌های خودش برای عبور از فیلترینگ می‌گیرد. فقط روی اینترنت خود شما کار می‌کند، نه داخل یک تونل دیگر. Lantern به هر دستگاه روزی ۵۱۲ مگابایت رایگان می‌دهد؛ وقتی تمام شد، تا تمدیدش از راه دیگری استفاده کنید. ساخته یا تأییدشده‌ی Lantern نیست.',
   'Connecting to Lantern': 'در حال اتصال به Lantern',
   'Servers that volunteers around the world lend for free, mostly in Japan and Korea. No account; calls and games work too.':
     'سرورهایی که داوطلب‌ها در سراسر دنیا رایگان در اختیار می‌گذارند، بیشتر در ژاپن و کره. بدون حساب؛ تماس و بازی هم کار می‌کند.',

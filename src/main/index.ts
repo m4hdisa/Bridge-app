@@ -1175,7 +1175,7 @@ handle('useAdvanced', (hops: Hop[], relay?: Relay) => {
   if (clean.length === 2 ? !canNest(clean[0], clean[1]) : clean.length !== 1 || !INNER_KINDS.includes(clean[0].kind)) throw new Error('These two can not run one inside the other')
   return selectWay(clean, clean.length === 1 ? (cleanRelay(relay) ?? 'auto') : undefined, true)
 })
-handle('freePlaces', (kind: PlacesKind) => (kind === 'opera' || kind === 'veepn' || kind === 'vpngate' ? core.free.findPlaces(kind) : []))
+handle('freePlaces', (kind: PlacesKind) => (kind === 'opera' || kind === 'veepn' || kind === 'vpngate' || kind === 'lantern' ? core.free.findPlaces(kind) : []))
 handle('getTorBridges', () => ({ own: core.free.ownBridges }))
 handle('setTorBridges', (text: string) => ({ own: core.free.setOwnBridges(String(text ?? '')) }))
 handle('testTorBridges', async () => {

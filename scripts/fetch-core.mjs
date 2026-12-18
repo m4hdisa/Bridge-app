@@ -319,7 +319,7 @@ function buildLantern() {
   console.log('Building bridge-lantern.exe')
   execFileSync(goTool(), ['build', '-tags', `novpn,${RADIANCE_TAGS}`, '-trimpath', '-buildvcs=false', '-ldflags', '-s -w -buildid=', '-o', join(lanternDir, 'bridge-lantern.exe'), './cmd/bridge-lantern'], {
     cwd: work,
-    env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0', GOTOOLCHAIN: 'local' },
+    env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' },
     stdio: 'inherit'
   })
   cpSync(join(work, 'LICENSE'), join(lanternDir, 'LICENSE-GPL-3.0.txt'))
