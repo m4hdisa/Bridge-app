@@ -7,4 +7,4 @@ starts radiance's `LocalBackend`, connects on Lantern's automatic server choice 
 
 `scripts/fetch-core.mjs` (FETCH_ONLY=lantern) clones radiance at the pinned commit, puts `main.go`
 in `cmd/bridge-lantern` and builds it with the `novpn` tag, so radiance opens no TUN device and its
-only entry point is the local proxy. Radiance is unmodified. Telemetry stays off.
+only entry point is the local proxy. Radiance is unmodified apart from one added file, bridge_upstream.go, called once from its buildOptions: with --through, Lantern's servers are dialled through another of Bridge's tunnels. Telemetry stays off.
