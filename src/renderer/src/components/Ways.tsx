@@ -502,6 +502,8 @@ function FreePlaces({ hop, selected, run }: { hop: Hop; selected: boolean; run: 
 
 /** VeePN's free locations, as a hint on its row; opened, it asks for the real list. */
 const VEEPN_COUNTRIES = ['NL', 'FR', 'GB', 'US', 'SG']
+/** What Lantern's free servers offered from Iran on 2026-12-18, as a hint on its row; opened, it shows its real list. */
+const LANTERN_COUNTRIES = ['DE', 'NL', 'SE']
 
 export function FreeRow({ kind, server, selected, tested, open, run }: { kind: FreeKind; server?: ServerProfile; selected: boolean; tested?: WayTry; open: OpenWay; run: PageProps['run'] }) {
   const hop: Hop = server?.way?.hops[0] ?? { kind }
@@ -516,7 +518,7 @@ export function FreeRow({ kind, server, selected, tested, open, run }: { kind: F
       title={WAY_NAMES[kind]}
       description={t(FREE_TEXT[kind].description)}
       place={country ? { code: country, name: countryName(country) } : region ? { name: t(region) } : undefined}
-      flags={kind === 'psiphon' ? PSIPHON_REGIONS : kind === 'tor' ? TOR_COUNTRIES : kind === 'veepn' ? VEEPN_COUNTRIES : undefined}
+      flags={kind === 'psiphon' ? PSIPHON_REGIONS : kind === 'tor' ? TOR_COUNTRIES : kind === 'veepn' ? VEEPN_COUNTRIES : kind === 'lantern' ? LANTERN_COUNTRIES : undefined}
       where={OPERA_PLACES.map((p) => t(p.name)).join(t(', '))}
       tested={tested}
       selected={selected}
