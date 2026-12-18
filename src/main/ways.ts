@@ -13,8 +13,11 @@ import { WAY_NAMES, type FreeKind, type Hop, type OwnKind, type Relay } from '..
 import { quickPing } from './speedtest'
 import { freePort } from './system'
 
+/** How long Lantern gets to fetch its servers and connect: its config can take a while on a filtered line. */
+const LANTERN_READY_MS = 120_000
+
 /** The advanced connection's link, and the ones of the networks: only a mark, they can't be shared. */
-const LINKS: Record<FreeKind | OwnKind | 'emergency' | 'chain', string> = { friend: 'psiphon://friend', google: 'bridge://google', dns: 'bridge://dns', emergency: 'bridge://emergency', psiphon: 'psiphon://network', opera: 'opera://vpn', veepn: 'veepn://vpn', vpngate: 'vpngate://network', tor: 'tor://network', chain: 'bridge://combined' }
+const LINKS: Record<FreeKind | OwnKind | 'emergency' | 'chain', string> = { friend: 'psiphon://friend', google: 'bridge://google', dns: 'bridge://dns', emergency: 'bridge://emergency', psiphon: 'psiphon://network', opera: 'opera://vpn', veepn: 'veepn://vpn', vpngate: 'vpngate://network', lantern: 'lantern://network', tor: 'tor://network', chain: 'bridge://combined' }
 
 /** The server entry of one of these networks, or the advanced connection's (`chain`, always with two hops). */
 export function newWayServer(id: string, hops: Hop[], relay?: Relay, chain = hops.length > 1): ServerProfile {
@@ -137,6 +140,8 @@ export class FreeWays {
   constructor(
     private readonly exe: string | undefined,
     private readonly torExe: string | undefined,
+    /** bridge-lantern.exe: Lantern's own client core (radiance), as a local proxy. */
+    private readonly lanternExe: string | undefined,
     private readonly dataDir: string,
     private readonly log: (text: string, level?: 'info' | 'warn' | 'error') => void,
     /** Told of every program started, so a disconnect ends it. */
@@ -145,7 +150,7 @@ export class FreeWays {
   ) {}
 
   installed(kind: Exclude<FreeKind, 'psiphon'>): boolean {
-    const exe = kind === 'tor' ? this.torExe : this.exe
+    const exe = kind === 'tor' ? this.torExe : kind === 'lantern' ? this.lanternExe : this.exe
     return !!exe && existsSync(exe)
   }
 
@@ -378,6 +383,44 @@ export class FreeWays {
    * Opens Tor. Straight to it, over bridges and over snowflake are tried side by side, starting with what
    * worked last; the first that really carries traffic stays. Inside another tunnel it goes straight.
    */
+  // ---------- Lantern ----------
+
+  /**
+   * Lantern's own core, unchanged apart from running as a local proxy: it fetches Lantern's servers
+   * (through its own ways past filtering) and picks one itself. It dials them only on this computer's
+   * own line, so it is never opened inside another tunnel.
+   */
+  async openLantern(o: OpenOptions): Promise<Opened> {
+    if (!this.installed('lantern')) throw new Error('Lantern (bridge-lantern.exe) is missing; reinstall Bridge')
+    if (o.through) throw new Error('Lantern can only use your own internet, not another tunnel')
+    const port = await freePort()
+    const data = join(this.dataDir, 'lantern')
+    mkdirSync(data, { recursive: true })
+    this.log('Lantern: connecting')
+    o.progress?.('Connecting to Lantern')
+    let ready = false
+    let problem = ''
+    const child = this.run(this.lanternExe!, ['--port', String(port), '--data', data, '--timeout', `${LANTERN_READY_MS / 1000}s`], (line) => {
+      if (line.startsWith('BRIDGE-LANTERN READY')) {
+        ready = true
+        return this.log(`Lantern: connected (local proxy ${port})`)
+      }
+      if (/could not|error|failed/i.test(line)) problem = line
+      if (/could not|level=(WARN|ERROR)/.test(line)) this.log(`[lantern] ${line.slice(0, 300)}`, /could not|ERROR/.test(line) ? 'error' : 'warn')
+    })
+    const deadline = Date.now() + LANTERN_READY_MS + 10_000
+    while (Date.now() < deadline && !o.cancelled() && child.exitCode === null) {
+      if (ready && (await quickPing(port, 10_000)) !== undefined) return { port, child, stop: () => this.kill(child) }
+      await new Promise((r) => setTimeout(r, 250))
+    }
+    const ended = child.exitCode !== null
+    await this.kill(child)
+    if (o.cancelled()) throw new Error('Cancelled')
+    throw new Error(ended ? `Lantern stopped${problem ? ` (${problem.slice(0, 160)})` : ''}` : ready ? 'Lantern connected, but nothing passed through it' : `Lantern did not connect within ${LANTERN_READY_MS / 1000} s`)
+  }
+
+  // ---------- Tor ----------
+
   async openTor(country: string | undefined, o: OpenOptions): Promise<Opened> {
     if (!this.installed('tor')) throw new Error('Tor (tor.exe) is missing; reinstall Bridge')
     if (o.through) return this.startTor('direct', country, o, TOR_INSIDE_MS)

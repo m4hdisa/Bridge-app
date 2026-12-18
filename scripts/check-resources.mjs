@@ -24,6 +24,7 @@ const needed = [
   'perapp/WindowsPacketFilter-EULA.rtf',
   'hello/bridge-hello.exe',
   'free/bridge-free.exe',
+  'lantern/bridge-lantern.exe',
   'ownways/masterdnsvpn.exe',
   'ownways/masterdnsvpn.toml',
   'ownways/mhrv-rs.exe',

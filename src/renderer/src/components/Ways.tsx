@@ -20,6 +20,7 @@ export const COLOR: Record<WayKind, string> = {
   warp: '#F38020',
   firefox: '#9059FF',
   opera: '#FA3A4B',
+  lantern: '#00BCD4',
   veepn: '#20DF9E',
   vpngate: '#2BB3C0',
   tor: '#A06BE0',
@@ -43,6 +44,14 @@ export function WayIcon({ kind, small, className }: { kind: WayKind; small?: boo
     return (
       <svg viewBox="0 0 24 24" aria-hidden {...props}>
         <ellipse cx="12" cy="12" rx="8" ry="9" fill="none" stroke="currentColor" strokeWidth="4" />
+      </svg>
+    )
+  // A lantern of Bridge's own drawing: Lantern's logo is its trademark.
+  if (kind === 'lantern')
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden {...props}>
+        <path d="M9 3.5h6M12 3.5v2M8 7.5h8l1 3v6l-1 3H8l-1-3v-6z" />
+        <path d="M12 11.5c-1.2 1.4-1.2 2.6 0 4 1.2-1.4 1.2-2.6 0-4z" />
       </svg>
     )
   if (kind === 'vpngate')
@@ -430,6 +439,10 @@ const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
   veepn: {
     description: "VeePN's free locations. No account.",
     more: "The free locations of VeePN's browser extension. Bridge tries every server and keeps the fastest. If VeePN's sign-in is blocked on your network, Bridge signs in through Tor. Not made or endorsed by VeePN, which may stop it working at any time."
+  },
+  lantern: {
+    description: "Lantern's own free network. No account; Lantern picks the server.",
+    more: "Bridge runs Lantern's open-source client core (radiance, GPL-3.0) as it is; Lantern fetches its servers through its own ways past filtering. It works only on your own internet, not inside another tunnel. Lantern's free service may be slower or limited. Not made or endorsed by Lantern."
   },
   vpngate: {
     description: 'Servers that volunteers around the world lend for free, mostly in Japan and Korea. No account; calls and games work too.',

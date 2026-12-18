@@ -37,6 +37,7 @@ const perAppHelper = join(resourcesDir, 'perapp', 'bridge-perapp.exe')
 const helloHelper = join(resourcesDir, 'hello', 'bridge-hello.exe')
 const freeHelper = join(resourcesDir, 'free', 'bridge-free.exe')
 const torExe = join(resourcesDir, 'tor', 'tor.exe')
+const lanternExe = join(resourcesDir, 'lantern', 'bridge-lantern.exe')
 const core = new Core({
   singBox: join(resourcesDir, 'core', 'sing-box.exe'),
   xray: join(resourcesDir, 'xray', 'xray.exe'),
@@ -48,6 +49,7 @@ const core = new Core({
   free: freeHelper,
   ownways: join(resourcesDir, 'ownways'),
   tor: torExe,
+  lantern: lanternExe,
   rulesDir: join(resourcesDir, 'rules'),
   dataDir: join(dataDir, 'core')
 })
@@ -1456,7 +1458,7 @@ app.whenReady().then(async () => {
   // If a previous run crashed while connected, undo what it left behind: its engines (a sing-box
   // left in a TUN mode would keep slowing every app), the system proxy setting, and fake IPs in
   // Windows' DNS cache.
-  const engines = [join(resourcesDir, 'core', 'sing-box.exe'), join(resourcesDir, 'xray', 'xray.exe'), join(resourcesDir, 'aether', 'aether.exe'), join(resourcesDir, 'aether', 'pt', 'psiphon-tunnel-core.exe'), perAppHelper, helloHelper, freeHelper, torExe, join(resourcesDir, 'tor', 'lyrebird.exe'), join(resourcesDir, 'ownways', 'masterdnsvpn.exe'), join(resourcesDir, 'ownways', 'mhrv-rs.exe')]
+  const engines = [join(resourcesDir, 'core', 'sing-box.exe'), join(resourcesDir, 'xray', 'xray.exe'), join(resourcesDir, 'aether', 'aether.exe'), join(resourcesDir, 'aether', 'pt', 'psiphon-tunnel-core.exe'), perAppHelper, helloHelper, freeHelper, torExe, lanternExe, join(resourcesDir, 'tor', 'lyrebird.exe'), join(resourcesDir, 'ownways', 'masterdnsvpn.exe'), join(resourcesDir, 'ownways', 'mhrv-rs.exe')]
   const leftover = await stopLeftoverEngines(engines).catch(() => 0)
   if (leftover) core.log(`Stopped ${leftover} engine program(s) a previous run of Bridge left running`, 'warn')
   await clearSystemProxy(store.state.settings.mixedPort).catch(() => undefined)

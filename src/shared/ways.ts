@@ -2,7 +2,7 @@
 // Shared by the main process, which opens them, and the window, which draws them.
 
 /** `server` is one of the user's own servers. */
-export type WayKind = 'warp' | 'firefox' | 'opera' | 'veepn' | 'vpngate' | 'tor' | 'psiphon' | 'server' | OwnKind
+export type WayKind = 'warp' | 'firefox' | 'opera' | 'veepn' | 'vpngate' | 'tor' | 'psiphon' | 'lantern' | 'server' | OwnKind
 
 /**
  * Ways the user sets up once, for days when the free ones don't open: Psiphon through a friend abroad, the
@@ -20,7 +20,7 @@ export interface Hop {
 }
 
 /** The networks that are a card of their own on the Servers page. */
-export const FREE_KINDS = ['psiphon', 'opera', 'veepn', 'vpngate', 'tor'] as const
+export const FREE_KINDS = ['psiphon', 'lantern', 'opera', 'veepn', 'vpngate', 'tor'] as const
 export type FreeKind = (typeof FREE_KINDS)[number]
 
 /** Names of networks and programs, the same in every language. */
@@ -32,14 +32,15 @@ export const WAY_NAMES: Record<Exclude<WayKind, 'server'>, string> = {
   vpngate: 'VPN Gate',
   tor: 'Tor',
   psiphon: 'Psiphon',
+  lantern: 'Lantern',
   friend: 'Psiphon through a friend',
   google: 'Google relay',
   dns: 'DNS tunnel'
 }
 
 /** What can be the outer tunnel, the one the internet provider sees. */
-export const OUTER_KINDS: WayKind[] = ['warp', 'firefox', 'psiphon', 'opera', 'veepn', 'vpngate', 'tor', 'server']
-/** What can run inside it: the sites see this one. */
+export const OUTER_KINDS: WayKind[] = ['warp', 'firefox', 'psiphon', 'lantern', 'opera', 'veepn', 'vpngate', 'tor', 'server']
+/** What can run inside it: the sites see this one. Not Lantern: its core dials its servers only on this computer's own line. */
 export const INNER_KINDS: WayKind[] = ['warp', 'psiphon', 'firefox', 'opera', 'veepn', 'vpngate', 'tor', 'server']
 
 /** Whether `inner` can run inside `outer`. A network inside itself adds nothing. */
@@ -78,6 +79,8 @@ const RELAYS: (WayKind | 'none')[] = ['none', 'warp', 'opera', 'veepn', 'tor']
  * The ones it saw failing come after those it didn't try. One that just died, also the own line, waits for the end.
  */
 export function relayOrder(inner: WayKind, last?: WayKind | 'none', dead?: WayKind | 'none', seen: Partial<Record<WayKind, boolean>> = {}): (WayKind | 'none')[] {
+  // Lantern's core reaches its servers only on this computer's own line.
+  if (inner === 'lantern') return ['none']
   const all = RELAYS.filter((r) => r !== inner)
   const rank = (r: WayKind | 'none') => (r === dead ? 5 : r === 'none' ? 0 : r === last ? 1 : seen[r] ? 2 : seen[r] === undefined ? 3 : 4)
   return all.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).map((x) => x.r)
@@ -92,7 +95,7 @@ const ONLY_INSIDE: Partial<Record<WayKind, WayKind[]>> = { vpngate: ['warp', 'fi
 /** What the full test tries: each free way alone, and each inside each other. */
 export function waysToTest(firefox: boolean): Hop[][] {
   const kinds: WayKind[] = ['warp', ...(firefox ? (['firefox'] as const) : []), ...FREE_KINDS]
-  const fits = (outer: WayKind, inner: WayKind) => outer !== inner && !ONLY_INSIDE[outer] && (ONLY_INSIDE[inner]?.includes(outer) ?? true)
+  const fits = (outer: WayKind, inner: WayKind) => outer !== inner && INNER_KINDS.includes(inner) && !ONLY_INSIDE[outer] && (ONLY_INSIDE[inner]?.includes(outer) ?? true)
   return [...kinds.map((k): Hop[] => [{ kind: k }]), ...kinds.flatMap((outer) => kinds.filter((k) => fits(outer, k)).map((inner): Hop[] => [{ kind: outer }, { kind: inner }]))]
 }
 

@@ -33,6 +33,8 @@ extraResources:
     to: free
   - from: resources/tor
     to: tor
+  - from: resources/lantern
+    to: lantern
   - from: resources/ownways
     to: ownways
   - from: resources/icon.png
