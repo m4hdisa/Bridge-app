@@ -497,6 +497,7 @@ for (const p of [
   join(aetherDir, 'pt', exe('psiphon-tunnel-core')),
   ...[exe('tor'), exe('lyrebird'), 'pt_config.json', 'geoip'].map((f) => join(torDir, f)),
   join(freeDir, exe('bridge-free')),
+  join(lanternDir, exe('bridge-lantern')),
   join(foxDir, exe('bridge-fox')),
   LINUX ? join(tunDir, 'bridge-tun') : join(perAppDir, 'bridge-perapp.exe'),
   join(helloDir, exe('bridge-hello'))

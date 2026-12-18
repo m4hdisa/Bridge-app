@@ -44,6 +44,7 @@ const perAppHelper = join(resourcesDir, 'perapp', 'bridge-perapp.exe')
 const helloHelper = join(resourcesDir, 'hello', exeName('bridge-hello'))
 const freeHelper = join(resourcesDir, 'free', exeName('bridge-free'))
 const torExe = join(resourcesDir, 'tor', exeName('tor'))
+const lanternExe = join(resourcesDir, 'lantern', exeName('bridge-lantern'))
 const singBox = join(resourcesDir, 'core', exeName('sing-box'))
 /** Linux's way to the VPN adapter (see tunhelper.ts). */
 const tunHelper = LINUX ? new TunHelper(join(resourcesDir, 'tun', 'bridge-tun'), singBox, dataDir) : undefined
