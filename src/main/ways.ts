@@ -6,7 +6,7 @@
 // lyrebird.exe for bridges. All are separate programs; none is made, sponsored or endorsed by the
 // companies and the project behind those networks.
 import { type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { PlacesKind, ServerProfile } from '../shared/types'
 import { WAY_NAMES, type FreeKind, type Hop, type OwnKind, type Relay } from '../shared/ways'
@@ -212,6 +212,7 @@ export class FreeWays {
     if (known.length || !this.installed(kind)) return known
     if (kind === 'lantern') {
       await new Promise<void>((resolve) => {
+        this.forgetBrokenLanternServers(join(this.dataDir, 'lantern'))
         const child = this.run(this.lanternExe!, ['--list', '--data', join(this.dataDir, 'lantern'), '--timeout', '90s'], (line) => this.lanternLine(line))
         child.once('close', () => resolve())
       })
@@ -416,6 +417,25 @@ export class FreeWays {
     return true
   }
 
+  /**
+   * Test 0.9.13 saved Lantern's servers pointing at a relay of its own ("bridge-upstream"), which this
+   * version doesn't have, so Lantern would never connect again. Such a list is dropped; Lantern fetches
+   * a fresh one. Its settings and device id stay.
+   */
+  private forgetBrokenLanternServers(data: string): void {
+    for (const name of ['servers.json', 'servers-detours.json', 'debug-box-options.json']) {
+      const file = join(data, name)
+      try {
+        if (existsSync(file) && readFileSync(file, 'utf8').includes('bridge-upstream')) {
+          rmSync(file, { force: true })
+          this.log(`Lantern: dropped its saved ${name} from test 0.9.13; it fetches a fresh one`, 'warn')
+        }
+      } catch {
+        // Lantern will say what it can't read.
+      }
+    }
+  }
+
   async openLantern(location: string | undefined, o: OpenOptions): Promise<Opened> {
     if (!this.installed('lantern')) throw new Error('Lantern (bridge-lantern.exe) is missing; reinstall Bridge')
     if (o.through) throw new Error('Lantern can only use your own internet, not another tunnel')
@@ -423,6 +443,7 @@ export class FreeWays {
     const data = join(this.dataDir, 'lantern')
     mkdirSync(data, { recursive: true })
     mkdirSync(this.dataDir, { recursive: true })
+    this.forgetBrokenLanternServers(data)
     this.log(`Lantern: connecting${location ? `, leaving from ${location}` : ''}`)
     o.progress?.('Connecting to Lantern')
     let ready = false
