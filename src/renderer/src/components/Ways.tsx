@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import onevpnLogo from '@/assets/logos/onevpn.png'
 
 // ---------- names and icons ----------
 
@@ -22,6 +23,7 @@ export const COLOR: Record<WayKind, string> = {
   opera: '#FA3A4B',
   lantern: '#00BCD4',
   veepn: '#20DF9E',
+  onevpn: '#2D7FF9',
   vpngate: '#2BB3C0',
   tor: '#A06BE0',
   psiphon: '#A3A9B5',
@@ -37,6 +39,8 @@ export function WayIcon({ kind, small, className }: { kind: WayKind; small?: boo
   if (kind === 'warp') return <CloudflareMark className={cn(small ? 'h-2.5! w-4!' : 'h-4! w-6!', className)} />
   if (kind === 'firefox') return <FirefoxMark className={cn(small ? 'size-4' : 'size-6', className)} />
   if (kind === 'veepn') return <VeepnMark className={cn(small ? 'size-4' : 'size-6', className)} />
+  // 1VPN's own logo, only to say which network is meant; it belongs to 1VPN.
+  if (kind === 'onevpn') return <img src={onevpnLogo} alt="" aria-hidden draggable={false} className={cn('inline-block shrink-0 rounded-md select-none', small ? 'size-4' : 'size-6', className)} />
   if (kind === 'psiphon') return <PsiphonMark className={cn(small ? 'size-4' : 'size-5', className)} />
   if (kind === 'tor') return <TorMark className={cn(small ? 'size-4' : 'size-5', className)} />
   if (kind === 'lantern') return <LanternMark className={cn(small ? 'size-4' : 'size-5', className)} />
@@ -433,6 +437,10 @@ const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
     description: "VeePN's free locations. No account.",
     more: "The free locations of VeePN's browser extension. Bridge tries every server and keeps the fastest. If VeePN's sign-in is blocked on your network, Bridge signs in through Tor. Not made or endorsed by VeePN, which may stop it working at any time."
   },
+  onevpn: {
+    description: "1VPN's free locations. No account.",
+    more: "The free locations of 1VPN's open-source browser extension, in many countries. Bridge tries their servers and keeps the fastest. Not made or endorsed by 1VPN, which may stop it working at any time."
+  },
   lantern: {
     description: "Lantern's own free network, 512 MB a day. No account.",
     more: "Bridge runs Lantern's open-source client core (radiance, GPL-3.0) as it is; Lantern fetches its servers through its own ways past filtering. It works only on your own internet, not inside another tunnel. Lantern gives each device 512 MB a day for free; when it runs out, pick another way until it renews. Not made or endorsed by Lantern."
@@ -447,19 +455,19 @@ const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
   }
 }
 
-export const hasPlaces = (kind: WayKind) => kind === 'opera' || kind === 'veepn' || kind === 'vpngate' || kind === 'lantern' || kind === 'tor' || kind === 'psiphon' || kind === 'firefox'
+export const hasPlaces = (kind: WayKind) => kind === 'opera' || kind === 'veepn' || kind === 'onevpn' || kind === 'vpngate' || kind === 'lantern' || kind === 'tor' || kind === 'psiphon' || kind === 'firefox'
 
 /** A place's ping, where its network measures one (Firefox VPN). */
 const pingOf = (p: WayPlace & { pingMs?: number }) => p.pingMs
 
 /** Networks whose places are asked for: VeePN and VPN Gate from their servers, Firefox VPN from its core. */
-const asked = (kind: WayKind) => kind === 'veepn' || kind === 'vpngate' || kind === 'lantern' || kind === 'firefox'
+const asked = (kind: WayKind) => kind === 'veepn' || kind === 'onevpn' || kind === 'vpngate' || kind === 'lantern' || kind === 'firefox'
 
 /** Where a network can leave from: what it picks by itself, then its places. `loading` while VeePN, VPN Gate or Firefox VPN is asked for its list. */
 function usePlaces(hop: Hop): { groups: Place[][]; loading: boolean } {
   const [found, setFound] = useState<(WayPlace & { pingMs?: number })[]>()
   useEffect(() => {
-    if (hop.kind === 'veepn' || hop.kind === 'vpngate' || hop.kind === 'lantern') void api.freePlaces(hop.kind).then(setFound, () => setFound([]))
+    if (hop.kind === 'veepn' || hop.kind === 'onevpn' || hop.kind === 'vpngate' || hop.kind === 'lantern') void api.freePlaces(hop.kind).then(setFound, () => setFound([]))
     // Firefox VPN's countries come from its core, as on its card; the code is the country's.
     if (hop.kind === 'firefox')
       void api.firefoxInfo().then(
@@ -472,7 +480,7 @@ function usePlaces(hop: Hop): { groups: Place[][]; loading: boolean } {
   const any: Place = byCountry ? { value: '', name: t('Any country') } : hop.kind === 'firefox' ? { value: '', name: t('Recommended'), code: FASTEST } : { value: '', name: t('Fastest'), code: FASTEST }
   const places: Place[] = byCountry
     ? (hop.kind === 'tor' ? TOR_COUNTRIES : PSIPHON_REGIONS).map((code) => ({ value: code, code, name: countryName(code) }))
-    : (hop.kind === 'opera' ? OPERA_PLACES : (found ?? [])).map((p) => ({ value: p.code, code: p.country, name: p.country ? countryName(p.country) : t(p.name), note: hop.kind === 'veepn' && p.country && p.country !== 'SG' ? t(p.name) : undefined, end: pingOf(p) !== undefined ? <LatencyPill ms={pingOf(p)} className="shrink-0" /> : undefined }))
+    : (hop.kind === 'opera' ? OPERA_PLACES : (found ?? [])).map((p) => ({ value: p.code, code: p.country, name: p.country ? countryName(p.country) : t(p.name), note: (hop.kind === 'veepn' && p.country && p.country !== 'SG') || hop.kind === 'onevpn' ? t(p.name) : undefined, end: pingOf(p) !== undefined ? <LatencyPill ms={pingOf(p)} className="shrink-0" /> : undefined }))
   const value = hop.location ?? ''
   // The chosen one stays visible while the network's own list isn't here yet.
   if (value && !places.some((p) => p.value === value)) places.push({ value, name: value })
@@ -502,6 +510,8 @@ function FreePlaces({ hop, selected, run }: { hop: Hop; selected: boolean; run: 
 
 /** VeePN's free locations, as a hint on its row; opened, it asks for the real list. */
 const VEEPN_COUNTRIES = ['NL', 'FR', 'GB', 'US', 'SG']
+/** A few of 1VPN's free locations, as a hint on its row; opened, it asks for the real list. */
+const ONEVPN_COUNTRIES = ['DE', 'NL', 'FR', 'GB', 'US', 'CA']
 /** What Lantern's free servers offered from Iran on 2026-12-18, as a hint on its row; opened, it shows its real list. */
 const LANTERN_COUNTRIES = ['DE', 'NL', 'SE']
 
@@ -509,7 +519,8 @@ export function FreeRow({ kind, server, selected, tested, open, run }: { kind: F
   const hop: Hop = server?.way?.hops[0] ?? { kind }
   // VeePN's codes start with the country's; Opera's are regions, without a flag.
   const region = kind === 'opera' ? OPERA_PLACES.find((p) => p.code === hop.location)?.name : undefined
-  const country = kind !== 'opera' ? hop.location?.slice(0, 2).toUpperCase() : undefined
+  // 1VPN's codes are its own, not a country's: its row shows the flags until its list is open.
+  const country = kind !== 'opera' && kind !== 'onevpn' ? hop.location?.slice(0, 2).toUpperCase() : undefined
   return (
     <WayRow
       id={kind}
@@ -518,7 +529,7 @@ export function FreeRow({ kind, server, selected, tested, open, run }: { kind: F
       title={WAY_NAMES[kind]}
       description={t(FREE_TEXT[kind].description)}
       place={country ? { code: country, name: countryName(country) } : region ? { name: t(region) } : undefined}
-      flags={kind === 'psiphon' ? PSIPHON_REGIONS : kind === 'tor' ? TOR_COUNTRIES : kind === 'veepn' ? VEEPN_COUNTRIES : kind === 'lantern' ? LANTERN_COUNTRIES : undefined}
+      flags={kind === 'psiphon' ? PSIPHON_REGIONS : kind === 'tor' ? TOR_COUNTRIES : kind === 'veepn' ? VEEPN_COUNTRIES : kind === 'onevpn' ? ONEVPN_COUNTRIES : kind === 'lantern' ? LANTERN_COUNTRIES : undefined}
       where={OPERA_PLACES.map((p) => t(p.name)).join(t(', '))}
       tested={tested}
       selected={selected}

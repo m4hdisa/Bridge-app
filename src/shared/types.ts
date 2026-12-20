@@ -2,7 +2,7 @@
 import type { FreeKind, Hop, OwnKind, Relay, WayKind, WayTest } from './ways'
 import type { PublicMeasured } from './publicscore'
 
-export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp' | 'firefox' | 'psiphon' | 'lantern' | 'opera' | 'veepn' | 'vpngate' | 'tor' | 'friend' | 'google' | 'dns' | 'emergency' | 'chain'
+export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp' | 'firefox' | 'psiphon' | 'lantern' | 'opera' | 'veepn' | 'onevpn' | 'vpngate' | 'tor' | 'friend' | 'google' | 'dns' | 'emergency' | 'chain' | 'autofree'
 
 /** A sing-box outbound object, without its `tag` (the tag is assigned when the config is built). */
 export type Outbound = Record<string, unknown> & { type: Protocol }
@@ -385,6 +385,11 @@ export interface Settings {
    * through Firefox VPN (see WARP_FIREFOX).
    */
   warpPsiphon: string
+  /**
+   * What the user's own configs go through (see Through in shared/ways.ts): '' straight (default), 'auto'
+   * the free way "Free, auto" finds, or one free way, opened first as a local SOCKS port.
+   */
+  through?: string
   /** Which defaults the saved settings have been moved to (see Store.load). */
   settingsVersion?: number
 }
@@ -523,7 +528,7 @@ export interface EmergencyTry {
 }
 
 /** The networks that say where they can leave from. */
-export type PlacesKind = 'opera' | 'veepn' | 'vpngate' | 'lantern'
+export type PlacesKind = 'opera' | 'veepn' | 'onevpn' | 'vpngate' | 'lantern'
 
 /** Opera's, VeePN's or VPN Gate's locations, as the network named them last. */
 export interface WayPlace {
@@ -706,6 +711,8 @@ export interface BridgeApi {
   useAdvanced(hops: Hop[], relay?: Relay): Promise<void>
   /** Puts emergency mode in use. */
   useEmergency(): Promise<void>
+  /** Puts "Free, auto" in use: the installed free ways in turn, the one that worked last first. */
+  useAutoFree(): Promise<void>
   getOwnWays(): Promise<OwnWaysInfo>
   /** Each takes what the user pasted and throws when it isn't right. */
   setFriend(link: string): Promise<OwnWaysInfo>

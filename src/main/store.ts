@@ -25,6 +25,7 @@ export const DEFAULT_SETTINGS: Settings = {
   language: 'en',
   buttonStyle: 'dashboard',
   warpPsiphon: '',
+  through: '',
   settingsVersion: 4
 }
 

@@ -1,17 +1,17 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { Check, ChevronDown, ChevronRight, ClipboardPaste, Copy, Ellipsis, FileText, KeyRound, Link2, LoaderCircle, Plus, RefreshCw, Repeat, Share2, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
-import { PSIPHON_REGIONS, WARP_FIREFOX, WARP_FULL_SPEED_REGIONS, WARP_METHODS, warpFullSpeedRegion, type AppState, type FirefoxAccount, type FirefoxInfo, type FirefoxSignIn, type ImportResult, type ServerProfile, type Subscription } from '../../../shared/types'
+import { Check, ChevronDown, ChevronRight, ClipboardPaste, Copy, Ellipsis, Eye, EyeOff, FileText, KeyRound, Link2, LoaderCircle, Plus, RefreshCw, Repeat, Share2, Sparkles, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
+import { PSIPHON_REGIONS, WARP_FIREFOX, WARP_FULL_SPEED_REGIONS, WARP_METHODS, warpFullSpeedRegion, type AppState, type CoreStatus, type FirefoxAccount, type FirefoxInfo, type FirefoxSignIn, type ImportResult, type ServerProfile, type Subscription } from '../../../shared/types'
 import { api, type PageProps } from '../App'
 import { ago, bytes } from '../format'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
-import { FREE_KINDS, OWN_KINDS } from '../../../shared/ways'
+import { AUTO_FREE_ORDER, FREE_KINDS, OWN_KINDS, THROUGH_KINDS, WAY_NAMES, type FreeKind, type Hop } from '../../../shared/ways'
 import { byPing, CloudflareMark, countryName, FASTEST, Flag, LatencyPill, PageHeader, RoundFlag, warpLocation, warpUsesPsiphon, FirefoxMark } from '@/components/common'
 import { byPublicScore } from '../../../shared/publicscore'
 import { AdvancedCard } from '@/components/Advanced'
 import { FoldButton, foldedCard, foldedHeader, foldTitle, useFolded } from '@/components/Fold'
-import { COLOR, FreeRow, PlaceGrid, useTested, warpPlaces, WayIcon, WayRow, type OpenWay, type Place } from '@/components/Ways'
+import { COLOR, FreeRow, hopName, PlaceGrid, useTested, warpPlaces, WayIcon, WayRow, type OpenWay, type Place } from '@/components/Ways'
 import type { WayTry } from '../../../shared/ways'
 import { CloudRow, EmergencyRow, OwnWayRow, PrepareRow, useOwnWays } from '@/components/OwnWays'
 import { FullTestCard } from '@/components/WayTest'
@@ -65,6 +65,26 @@ export function Servers({ state, status, run }: PageProps) {
     return s?.engine === 'aether' ? 'warp' : s?.firefox ? 'firefox' : s?.way && s.protocol !== 'chain' ? s.protocol : undefined
   })
   const openWay: OpenWay = { id: openId, toggle: (id) => setOpenId(id === openId ? undefined : id) }
+  // The free ways fold to their header, which then says which one is in use.
+  const [waysFolded, foldWays] = useFolded('free-ways')
+  const autoFree = state.servers.find((s) => s.protocol === 'autofree')
+  const inUse = state.servers.find((s) => s.id === pickedId)
+  const running = connected && status.serverId === inUse?.id ? status.hops : undefined
+  const freeInUse = !inUse
+    ? undefined
+    : inUse.engine === 'aether' && !inUse.warp?.peer
+      ? t('Free WARP')
+      : inUse.firefox
+        ? t('Firefox VPN')
+        : inUse.protocol === 'autofree'
+          ? running?.length
+            ? `${t('Free, auto')} · ${running.map((h) => hopName(h, state.servers)).join(' → ')}`
+            : t('Free, auto')
+          : inUse.way && (FREE_KINDS as readonly string[]).includes(inUse.protocol)
+            ? WAY_NAMES[inUse.protocol as FreeKind]
+            : inUse.publicConfig || state.subscriptions.some((s) => s.public && s.id === inUse.subscriptionId)
+              ? t('Public configs')
+              : undefined
 
   return (
     <>
@@ -111,9 +131,24 @@ export function Servers({ state, status, run }: PageProps) {
         <FullTestCard servers={state.servers} connected={connected} run={run} />
         <AdvancedCard state={state} status={status} run={run} />
 
-        <h2 className="mt-3 text-base font-semibold tracking-[-0.01em]">{t('Free ways to connect')}</h2>
+        <div className="mt-3 flex min-h-8 items-center justify-between gap-3">
+          <h2 className={cn(foldTitle, 'text-base font-semibold tracking-[-0.01em]')} onClick={() => foldWays()}>
+            {t('Free ways to connect')}
+          </h2>
+          <div className="flex min-w-0 items-center gap-2">
+            {waysFolded && freeInUse && (
+              <Badge variant="primary" className="min-w-0">
+                <Check />
+                <span className="truncate">{t('In use: {name}', { name: freeInUse })}</span>
+              </Badge>
+            )}
+            <FoldButton folded={waysFolded} onToggle={() => foldWays()} />
+          </div>
+        </div>
+        {!waysFolded && (
         <Card className="@container gap-0 overflow-hidden py-0">
           <div className="divide-y">
+            <AutoFreeRow selected={!!autoFree && autoFree.id === pickedId} hops={autoFree && autoFree.id === pickedId ? running : undefined} servers={state.servers} open={openWay} run={run} />
             <WarpRow server={warp} configs={warpConfigs} plus={!!state.warpPlus} psiphon={state.settings.warpPsiphon} firefox={!!firefox} selectedId={pickedId} connected={connected} tested={tested('warp')} open={openWay} run={run} />
             {FREE_KINDS.map((kind) => {
               const server = state.servers.find((s) => s.protocol === kind)
@@ -134,6 +169,7 @@ export function Servers({ state, status, run }: PageProps) {
             />
           </div>
         </Card>
+        )}
 
         {state.settings.cutoffWays && (
           <>
@@ -155,6 +191,7 @@ export function Servers({ state, status, run }: PageProps) {
         )}
 
         <h2 className="mt-3 text-base font-semibold tracking-[-0.01em]">{t('Your own servers')}</h2>
+        <ThroughCard through={state.settings.through ?? ''} firefox={!!firefox} status={status} run={run} />
 
         {!ownSubs.length && !manual.length && (
           <Card className="border-dashed shadow-none">
@@ -218,6 +255,93 @@ export function Servers({ state, status, run }: PageProps) {
       <SubscriptionDialog open={subOpen} onOpenChange={setSubOpen} run={run} />
       <PublicDialog open={publicOpen} onOpenChange={setPublicOpen} run={run} />
     </>
+  )
+}
+
+const AUTO_FREE_MORE =
+  'Bridge tries the free ways one after another, each with its own location and relay, and stays on the first that connects. The one that worked is tried first next time. Firefox VPN is never used by itself, since it spends your monthly data with Mozilla.'
+
+/** "Free, auto": the free ways in turn, in this order, the one that worked last first (see openAutoFree in core.ts). */
+function AutoFreeRow({ selected, hops, servers, open, run }: { selected: boolean; /** Connected: the way it found. */ hops?: Hop[]; servers: ServerProfile[]; open: OpenWay; run: PageProps['run'] }) {
+  return (
+    <WayRow
+      id="autofree"
+      icon={<Sparkles className="text-brand size-5" />}
+      color="var(--brand)"
+      title={t('Free, auto')}
+      description={hops?.length ? t('Now: {name}', { name: hops.map((h) => hopName(h, servers)).join(' → ') }) : t('Bridge picks the free way that works')}
+      where={t('Picked by Bridge')}
+      selected={selected}
+      onUse={() => run(() => api.useAutoFree())}
+      open={open}
+    >
+      <div className="flex flex-col gap-1.5">
+        <div className="text-sm font-medium">{t('Tried in this order')}</div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {AUTO_FREE_ORDER.map((kind, i) => (
+            <span key={kind} className="bg-muted/40 flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs">
+              <span className="text-muted-foreground tabular">{i + 1}</span>
+              <WayIcon kind={kind} small />
+              {kind === 'warp' ? t('Free WARP') : t(WAY_NAMES[kind as Exclude<typeof kind, 'server'>])}
+            </span>
+          ))}
+        </div>
+      </div>
+      <p className="text-muted-foreground max-w-[85ch] text-xs leading-relaxed">{t(AUTO_FREE_MORE)}</p>
+    </WayRow>
+  )
+}
+
+const THROUGH_HINT =
+  "The free way connects first, then your config connects inside it, so your server is reached even where it is filtered. Sites see your server's address. Most free ways carry TCP only, so configs that need UDP (Hysteria, TUIC, WireGuard) may not connect through them."
+/** Radix' Select takes no empty value. */
+const STRAIGHT = 'straight'
+
+/** Settings.through: what the user's own configs (and public configs) go through. Firefox VPN only for someone signed in to it. */
+function ThroughCard({ through, firefox, status, run }: { through: string; firefox: boolean; status: CoreStatus; run: PageProps['run'] }) {
+  const [signedIn, setSignedIn] = useState(false)
+  useEffect(() => {
+    if (!firefox) return setSignedIn(false)
+    const take = (i: FirefoxInfo) => setSignedIn(i.accounts.some((a) => a.status === 'ready' || a.active))
+    void api.firefoxInfo().then(take, () => setSignedIn(false))
+    return api.onFirefoxInfo(take)
+  }, [firefox])
+  const kinds = THROUGH_KINDS.filter((k) => k !== 'firefox' || signedIn || through === 'firefox')
+  const name = (k: string) => (k === 'warp' ? t('Free WARP') : t(WAY_NAMES[k as FreeKind | 'firefox']))
+  return (
+    <Card className="gap-0 py-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+        <div className="min-w-0 flex-1">
+          <div className="font-semibold tracking-[-0.01em]">{t('Your configs go through')}</div>
+          <p className="text-muted-foreground mt-1 max-w-[75ch] text-xs leading-relaxed">{t(THROUGH_HINT)}</p>
+        </div>
+        <Select value={through || STRAIGHT} onValueChange={(v) => run(() => api.updateSettings({ through: v === STRAIGHT ? '' : v }))}>
+          <SelectTrigger className="w-60" aria-label={t('Your configs go through')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="end">
+            <SelectItem value={STRAIGHT}>{t('Straight (no free way)')}</SelectItem>
+            <SelectItem value="auto">
+              <span className="flex items-center gap-2">
+                <Sparkles className="text-brand size-4" />
+                {t('Free, auto')}
+              </span>
+            </SelectItem>
+            {kinds.map((k) => (
+              <SelectItem key={k} value={k}>
+                <span className="flex items-center gap-2">
+                  <WayIcon kind={k} small />
+                  {name(k)}
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      {through && status.state === 'running' && status.hops?.some((h) => h.kind === 'server') && (
+        <p className="text-muted-foreground border-t border-dashed px-5 py-2.5 text-xs">{t('Changing this reconnects.')}</p>
+      )}
+    </Card>
   )
 }
 
@@ -1229,6 +1353,12 @@ const SIGN_IN_PROBLEMS: Record<string, string> = {
   network: 'Bridge could not reach Mozilla. Check your connection and try again.',
   blocked: 'Mozilla’s bot check refused the sign-in from this network. Try again later or from another network.'
 }
+/** An error from the core or from the way to it, in the user's words where Bridge has them: "couldn't reach Mozilla" for a network error. */
+function signInError(e: unknown): string {
+  const text = (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+  if (/fetch failed|ECONN(REFUSED|RESET|ABORTED)|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|network|timed? ?out|aborted/i.test(text)) return t(SIGN_IN_PROBLEMS.network)
+  return text
+}
 /** How many times an expired CAPTCHA starts the sign-in again by itself. */
 const CAPTCHA_RETRIES = 3
 
@@ -1249,6 +1379,8 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
     setError(undefined)
     setNotice(undefined)
     setRetries(0)
+    setMisses(0)
+    setShowPassword(false)
     setBusy(false)
   }
   const close = () => {
@@ -1278,14 +1410,46 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
     })
     setError(problem(f))
   }
-  const failed = (e: unknown) => setError(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e))
+  const failed = (e: unknown) => setError(signInError(e))
   // Ask the core every 0.7 s, also while a question shows: a CAPTCHA has to be answered within
   // a minute of the sign-in reaching it, so it should show at once, and the step can move on.
+  // Errors in a row wait longer each time (up to 10 s); a sign-in the core no longer knows ends here.
+  const [misses, setMisses] = useState(0)
   useEffect(() => {
-    if (!flow || ['done', 'failed', 'cancelled'].includes(flow.step)) return
-    const timer = setTimeout(() => api.firefoxSignInStep(flow.id).then(advance, failed), 700)
-    return () => clearTimeout(timer)
-  }, [flow])
+    if (!open || !flow || ['done', 'failed', 'cancelled'].includes(flow.step)) return
+    const id = flow.id
+    let gone = false
+    const wait = misses === 0 ? 700 : Math.min(700 * 2 ** Math.min(misses, 4), 10_000)
+    const timer = setTimeout(
+      () =>
+        api.firefoxSignInStep(id).then(
+          (f) => {
+            if (gone) return
+            setMisses(0)
+            advance(f)
+          },
+          (e: unknown) => {
+            if (gone) return
+            if (/not found|unknown sign|404/i.test(String(e instanceof Error ? e.message : e))) {
+              setFlow(undefined)
+              setNotice(undefined)
+              setError(t('The sign-in stopped waiting for that answer. Press Sign in to start again.'))
+              return
+            }
+            failed(e)
+            setMisses((n) => n + 1)
+          }
+        ),
+      wait
+    )
+    return () => {
+      gone = true
+      clearTimeout(timer)
+    }
+  }, [flow, misses, open])
+  // While a sign-in is going, a click beside the dialog or Escape doesn't close it by mistake; Cancel and ✕ still do.
+  const inProgress = busy || (!!flow && !['done', 'failed', 'cancelled'].includes(flow.step))
+  const [showPassword, setShowPassword] = useState(false)
   const start = async () => {
     setBusy(true)
     setError(undefined)
@@ -1334,7 +1498,7 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
 
   return (
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" onInteractOutside={(e) => inProgress && e.preventDefault()} onEscapeKeyDown={(e) => inProgress && e.preventDefault()}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <FirefoxMark className="size-6" />
@@ -1359,7 +1523,12 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="ff-password">{t('Password')}</Label>
-                <Input id="ff-password" dir="ltr" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                <div className="relative">
+                  <Input id="ff-password" dir="ltr" type={showPassword ? 'text' : 'password'} autoComplete="current-password" spellCheck={false} autoCorrect="off" autoCapitalize="off" value={password} onChange={(e) => setPassword(e.target.value)} className="pe-10" />
+                  <Button type="button" variant="ghost" size="icon-sm" className="absolute end-1 top-1/2 -translate-y-1/2" aria-label={showPassword ? t('Hide password') : t('Show password')} aria-pressed={showPassword} onClick={() => setShowPassword((v) => !v)}>
+                    {showPassword ? <EyeOff /> : <Eye />}
+                  </Button>
+                </div>
               </div>
             </>
           )}
@@ -1388,6 +1557,11 @@ function FirefoxSignInDialog({ open, onOpenChange, onDone }: { open: boolean; on
                 dir="ltr"
                 autoFocus
                 autoComplete="one-time-code"
+                // CAPTCHA and unblock codes are letters and digits, typed as shown; the others are numbers.
+                inputMode={flow?.step === 'need_captcha' || flow?.step === 'need_unblock_code' ? 'text' : 'numeric'}
+                spellCheck={false}
+                autoCorrect="off"
+                autoCapitalize="off"
                 value={answer}
                 onChange={(e) => setAnswer(e.target.value)}
                 className="h-11 text-center font-mono text-lg tracking-[0.25em]"

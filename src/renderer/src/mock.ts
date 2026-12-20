@@ -34,7 +34,7 @@ export function createMockBridge(): BridgeApi {
       { id: 'r2', name: 'Telegram.exe', path: 'C:\\Users\\me\\AppData\\Roaming\\Telegram Desktop\\Telegram.exe', action: 'proxy', enabled: true },
       { id: 'r3', name: 'steam.exe', path: 'C:\\Program Files (x86)\\Steam\\steam.exe', action: 'direct', enabled: false }
     ],
-    settings: { mode: 'per-app', bypassIran: true, mixedPort: 2080, lanShare: false, lanPassword: '', strictRoute: true, dnsMode: 'fakeip', tunStack: 'mixed', tunMtu: 0, testUrl: 'https://www.gstatic.com/generate_204', logLevel: 'info', autoPing: true, cutoffWays: localStorage.getItem('bridge.mockCutoff') === '1', autoServer: false, showInDiscord: true, language: localStorage.getItem('bridge.mockLang') === 'fa' ? 'fa' : 'en', buttonStyle: 'dashboard', warpPsiphon: '' }
+    settings: { mode: 'per-app', bypassIran: true, mixedPort: 2080, lanShare: false, lanPassword: '', strictRoute: true, dnsMode: 'fakeip', tunStack: 'mixed', tunMtu: 0, testUrl: 'https://www.gstatic.com/generate_204', logLevel: 'info', autoPing: true, cutoffWays: localStorage.getItem('bridge.mockCutoff') === '1', autoServer: false, showInDiscord: true, language: localStorage.getItem('bridge.mockLang') === 'fa' ? 'fa' : 'en', buttonStyle: 'dashboard', warpPsiphon: '', through: '' }
   }
   let status: CoreStatus = { state: 'stopped' }
   const logs: LogLine[] = [{ time: Date.now(), level: 'info', text: 'Mock backend: running in the browser, nothing is real.' }]
@@ -369,6 +369,13 @@ export function createMockBridge(): BridgeApi {
     onFirefoxInfo: () => () => undefined,
     useFreeWay: async (kind, location) => selectWay([{ kind, location: location || undefined }]),
     useEmergency: async () => selectWay([], undefined, false),
+    useAutoFree: async () => {
+      let s = state.servers.find((x) => x.protocol === 'autofree')
+      if (!s) state.servers.unshift((s = { id: 'autofree', name: 'Free, auto', protocol: 'autofree', server: 'Free, auto', port: 0, link: 'bridge://free-auto', outbound: { type: 'autofree' }, way: { hops: [] } }))
+      state.selectedServerId = s.id
+      state.settings.autoServer = false
+      emitState()
+    },
     useOwnWay: async (kind) => selectWay([{ kind }], 'none'),
     getOwnWays: async () => structuredClone(ownWays),
     setFriend: async (link) => {

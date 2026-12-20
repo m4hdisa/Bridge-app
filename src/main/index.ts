@@ -21,9 +21,9 @@ import { CloudflareError, makeCloudServer } from './cloudflare'
 import { KIT_MAX_BYTES, kitReadme, readKit, type Kit } from './kit'
 import { isWarp, isWarpConfig, newWarpConfig, newWarpServer } from './warp'
 import { isFirefox, newFirefoxServer } from './firefox'
-import { isEmergency, isWay, newWayServer } from './ways'
+import { isAutoFree, isEmergency, isWay, newAutoFreeServer, newWayServer } from './ways'
 import { dnsServerScript } from './ownways'
-import { canNest, FREE_KINDS, hopsKey, INNER_KINDS, OWN_KINDS, waysToTest, wayTitle, type FreeKind, type Hop, type OwnKind, type Relay } from '../shared/ways'
+import { canNest, FREE_KINDS, hopsKey, INNER_KINDS, isThrough, OWN_KINDS, waysToTest, wayTitle, type FreeKind, type Hop, type OwnKind, type Relay } from '../shared/ways'
 import { normalizeSite } from '../shared/sites'
 import { AUTO_SERVER, PSIPHON_REGIONS, usesTun } from '../shared/types'
 import type { AppRule, AppState, CoreStatus, DnsSetup, Engine, ImportResult, LogLine, PlacesKind, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, PrepareInfo, KitResult, Subscription, TrafficStats, UpdateStatus, WarpOptions } from '../shared/types'
@@ -149,7 +149,9 @@ function discordActivity(): DiscordActivity | null {
   const way = server?.way && (s.state === 'running' && s.hops?.length ? s.hops : server.way.hops)
   const name = !server
     ? 'a VPN server'
-    : way
+    : way && !way.length && isAutoFree(server)
+      ? 'Free, auto'
+      : way
       ? wayTitle(way, server.protocol !== 'chain' || server.way!.hops.length === 1)
       : warp
         ? s.warpFirefox
@@ -687,6 +689,12 @@ core.emergencyServers = () => {
 core.hasFirefox = () => store.state.servers.some(isFirefox)
 core.warpHelper = () => lowestLatency(ownServers()) ?? ownServers().find((s) => !isBuiltIn(s))
 core.findServer = (id) => store.state.servers.find((s) => s.id === id)
+// "Free, auto" and the way the user's configs go through open each free way with its own location and relay.
+core.savedWay = (kind) => {
+  if (kind === 'firefox') return { location: store.state.servers.find(isFirefox)?.firefox?.location }
+  const server = store.state.servers.find((s) => s.protocol === kind && !!s.way)
+  return server?.way ? { location: server.way.hops[0]?.location, relay: server.way.relay } : undefined
+}
 // A saved WARP config's gateway stopped answering and the scan found another: keep the new one.
 core.onWarpPeer = (id, peer, method) => {
   const server = store.state.servers.find((s) => s.id === id)
@@ -1115,6 +1123,17 @@ handle('useFreeWay', (kind: FreeKind, location?: string, relay?: Relay) => {
   return selectWay([cleanHop({ kind, location })], cleanRelay(relay) ?? now)
 })
 handle('useEmergency', () => selectWay([], undefined, false))
+handle('useAutoFree', async () => {
+  let server = store.state.servers.find(isAutoFree)
+  const unchanged = !!server && server.id === store.state.selectedServerId && !store.state.settings.autoServer
+  store.update((s) => {
+    if (!server) s.servers.unshift((server = newAutoFreeServer(randomUUID())))
+    s.selectedServerId = server.id
+    s.settings.autoServer = false
+  })
+  pushState()
+  if (!unchanged) await connectToPicked()
+})
 handle('getOwnWays', async () => {
   if (core.own.info().google) await core.own.checkCert()
   return core.own.info()
@@ -1175,7 +1194,7 @@ handle('useAdvanced', (hops: Hop[], relay?: Relay) => {
   if (clean.length === 2 ? !canNest(clean[0], clean[1]) : clean.length !== 1 || !INNER_KINDS.includes(clean[0].kind)) throw new Error('These two can not run one inside the other')
   return selectWay(clean, clean.length === 1 ? (cleanRelay(relay) ?? 'auto') : undefined, true)
 })
-handle('freePlaces', (kind: PlacesKind) => (kind === 'opera' || kind === 'veepn' || kind === 'vpngate' || kind === 'lantern' ? core.free.findPlaces(kind) : []))
+handle('freePlaces', (kind: PlacesKind) => (kind === 'opera' || kind === 'veepn' || kind === 'onevpn' || kind === 'vpngate' || kind === 'lantern' ? core.free.findPlaces(kind) : []))
 handle('getTorBridges', () => ({ own: core.free.ownBridges }))
 handle('setTorBridges', (text: string) => ({ own: core.free.setOwnBridges(String(text ?? '')) }))
 handle('testTorBridges', async () => {
@@ -1302,8 +1321,11 @@ handle('removeSubscription', (id: string) => {
 
 handle('updateSettings', async (patch: Partial<Settings>) => {
   // Auto ping, Auto server, the Discord activity, the language and the button's look don't change the running connection.
-  const connectionPart = ({ autoPing: _p, cutoffWays: _c, autoServer: _a, showInDiscord: _d, language: _l, buttonStyle: _b, ...rest }: Settings) => JSON.stringify(rest)
+  // What the user's configs go through only changes a connection to one of those configs (below).
+  const connectionPart = ({ autoPing: _p, cutoffWays: _c, autoServer: _a, showInDiscord: _d, language: _l, buttonStyle: _b, through: _t, ...rest }: Settings) => JSON.stringify(rest)
+  if ('through' in patch && !isThrough(patch.through)) patch = { ...patch, through: '' }
   const before = connectionPart(store.state.settings)
+  const throughBefore = store.state.settings.through
   const pingWasOn = store.state.settings.autoPing
   const lanWasOn = store.state.settings.lanShare
   store.update((s) => Object.assign(s.settings, patch))
@@ -1313,6 +1335,10 @@ handle('updateSettings', async (patch: Partial<Settings>) => {
   if (!pingWasOn) autoPing('turned on')
   if (lanWasOn && !store.state.settings.lanShare) void forgetLan()
   if (connectionPart(store.state.settings) !== before) await reconnectIfRunning()
+  else if (store.state.settings.through !== throughBefore && (core.status.state === 'running' || core.status.state === 'starting')) {
+    const server = store.state.servers.find((s) => s.id === core.status.serverId)
+    if (server && !isBuiltIn(server)) await connect()
+  }
 })
 
 // App rule changes are applied live (no core restart, so the connection never drops).

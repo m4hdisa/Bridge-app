@@ -24,11 +24,11 @@ import { adapterDialer, answers, directPing, measure, provesItself, quickDown, q
 import { isPrivateAddress, middleOf, pickSample, PUBLIC_KEEP, PUBLIC_LOST_MAX, PUBLIC_MEASURE_BYTES, PUBLIC_MEASURE_MAX, PUBLIC_MEASURE_MS, PUBLIC_UP_BYTES, PUBLIC_UP_MS, PUBLIC_SAMPLE_BYTES, PUBLIC_SAMPLE_MAX, PUBLIC_SAMPLE_MS, PUBLIC_SAMPLE_WORKERS, PUBLIC_WATCH_MS, PUBLIC_WATCH_WORKERS, rankPublic, spreadOut } from './publicconfigs'
 import { getWarpAccount, isWarpKey, putWarpLicense, WarpApiError, warpCredentials, type WarpAccountInfo, type WarpCredentials } from './warpplus'
 import { checkSites, jitterOf, opensBlocked, refusesUdp, runWayTest, watchTunnel } from './waytest'
-import { FreeWays, isEmergency, isWay, type OpenOptions, type Opened } from './ways'
+import { FreeWays, isAutoFree, isEmergency, isWay, type OpenOptions, type Opened } from './ways'
 import { OwnWays } from './ownways'
 import { emergencyOrder, isSlowWay, raceWays, type Candidate, type EmergencyMemory } from './emergency'
 import { SteadyTunnel, SwitchPort } from './steady'
-import { FREE_KINDS, hopsKey, relayOrder, WAY_NAMES, wayScore, type Hop, type WayKind, type WayTest, type WayTry } from '../shared/ways'
+import { autoOrder, FREE_KINDS, hopsKey, isThrough, relayOrder, WAY_NAMES, wayScore, type FreeKind, type Hop, type Relay, type Through, type WayKind, type WayTest, type WayTry } from '../shared/ways'
 import { HEALTH_INTERVAL_MS, usesTun, WARP_FIREFOX, WARP_FULL_SPEED_REGIONS, warpFullSpeedRegion } from '../shared/types'
 import type { PublicMeasured } from '../shared/publicscore'
 import type { AppRoute, AppRule, AppTraffic, CoreStatus, EmergencyTry, FirefoxInfo, HealthCheck, LogLine, MtuResult, ServerProfile, Settings, SpeedPath, SpeedResult, SpeedTestResult, TrafficStats, WarpCheck, WarpDiagnosis, WarpFirefox, WarpSpeedFind, WarpSpeedTry, WarpFound, WarpMethod, WarpNameResult, WarpNames } from '../shared/types'
@@ -62,6 +62,11 @@ export interface CorePaths {
   tor?: string
   /** bridge-lantern.exe, Lantern's own client core as a local proxy (see native/lantern). */
   lantern?: string
+}
+
+/** "WARP → Opera", as the log and the connecting steps say it. */
+function wayNames(hops: Hop[]): string {
+  return hops.map((h) => WAY_NAMES[h.kind as Exclude<WayKind, 'server'>] ?? h.kind).join(' → ') || 'a free way'
 }
 
 function socksOutbound(port: number): ServerProfile['outbound'] {
@@ -566,7 +571,7 @@ export class Core extends EventEmitter {
   }
 
   /** Starts xray.exe with one local SOCKS inbound per entry; resolves once the first port accepts connections. */
-  private async launchXray(entries: { port: number; outbound: XrayOutbound }[], name: string, bindInterface?: string): Promise<ChildProcess> {
+  private async launchXray(entries: { port: number; outbound: XrayOutbound; through?: number }[], name: string, bindInterface?: string): Promise<ChildProcess> {
     const exe = this.paths.xray
     if (!exe || !existsSync(exe)) throw new Error('Xray core not found; this server needs it (reinstall Bridge)')
     const file = join(this.paths.dataDir, `${name}.json`)
@@ -610,7 +615,7 @@ export class Core extends EventEmitter {
     for (const s of forXray) ports.set(s.id, await freePort())
     const launch = (list: ServerProfile[]) =>
       // The server in use comes first: launchXray waits for its port.
-      this.launchXray(list.map((s) => ({ port: ports.get(s.id)!, outbound: s.xray as XrayOutbound })), 'xray-config', bindInterface)
+      this.launchXray(list.map((s) => ({ port: ports.get(s.id)!, outbound: s.xray as XrayOutbound, through: this.throughPort })), 'xray-config', bindInterface)
     try {
       this.xrayChild = await launch(forXray)
     } catch (e) {
@@ -1107,6 +1112,7 @@ export class Core extends EventEmitter {
     switch (hop.kind) {
       case 'opera':
       case 'veepn':
+      case 'onevpn':
       case 'vpngate':
         return this.free.openNetwork(hop.kind, hop.location, o)
       case 'tor':
@@ -1508,6 +1514,129 @@ export class Core extends EventEmitter {
     return won
   }
 
+  // ---------- "Free, auto", and the free way the user's own configs go through ----------
+
+  /** A free way's saved choices (its location, and whether it may use a relay), from its entry on the Servers page (index.ts). */
+  savedWay?: (kind: WayKind) => { location?: string; relay?: Relay } | undefined
+
+  private get autoFile(): string {
+    return join(this.paths.dataDir, 'free-auto.json')
+  }
+  /** The free way "Free, auto" connected through last: it is tried first next time. */
+  private lastAuto(): WayKind | undefined {
+    try {
+      return (JSON.parse(readFileSync(this.autoFile, 'utf8')) as { last?: WayKind }).last
+    } catch {
+      return undefined
+    }
+  }
+  private rememberAuto(kind: WayKind): void {
+    try {
+      writeFileSync(this.autoFile, JSON.stringify({ last: kind }))
+    } catch {
+      // Only an order to try them in; the next one that works writes it again.
+    }
+  }
+
+  /** Whether this copy of Bridge has the program a free way needs. */
+  private wayInstalled(kind: WayKind): boolean {
+    const has = (p?: string) => !!p && existsSync(p)
+    if (kind === 'warp') return has(this.paths.aether)
+    if (kind === 'psiphon') return has(this.paths.psiphon) && has(this.paths.aether)
+    if (kind === 'firefox') return this.firefox.installed
+    return (FREE_KINDS as readonly string[]).includes(kind) && this.free.installed(kind as Exclude<FreeKind, 'psiphon'>)
+  }
+
+  /** A tunnel that ends by itself while connected: the health check then finds nothing answering, and Bridge connects again. */
+  private watchOpened(name: string, opened: Opened, gen: number): void {
+    if (opened.child) this.testChildren.delete(opened.child)
+    opened.child?.once('exit', (code) => this.status.state === 'running' && gen === this.startGen && this.log(`${name} stopped unexpectedly (exit code ${code})`, 'error'))
+  }
+
+  /**
+   * Opens one free way by itself, as picking it on the Servers page does: with its own location, and through
+   * its relays (the own line first, then other free ways) unless they are off for it. WARP and Firefox VPN
+   * open as they do inside a combined tunnel. Returns the local SOCKS port.
+   */
+  private async openFreeAlone(kind: WayKind, cancelled: () => boolean, gen: number): Promise<number> {
+    const saved = this.savedWay?.(kind)
+    const hop: Hop = { kind, location: saved?.location }
+    const name = WAY_NAMES[kind as Exclude<WayKind, 'server'>] ?? kind
+    if (kind === 'warp' || kind === 'firefox' || saved?.relay === 'none') {
+      const opened = await this.openHop(hop, { cancelled, progress: (text) => this.progress(text) }, () => this.openWarpApart(cancelled))
+      if (cancelled()) {
+        await opened.stop()
+        throw new Cancelled()
+      }
+      this.watchOpened(name, opened, gen)
+      this.openedWay = { hops: [hop], failed: [] }
+      return opened.port
+    }
+    const won = await this.openRelayed(hop, cancelled)
+    if (won.outer) this.watchOpened(this.hopName({ kind: won.relay as WayKind }), won.outer, gen)
+    this.watchOpened(name, won.opened, gen)
+    return won.opened.port
+  }
+
+  /** "Free, auto": the installed free ways in turn (AUTO_FREE_ORDER, the one that worked last first) until one connects. */
+  private async openAutoFree(cancelled: () => boolean, gen: number): Promise<{ kind: WayKind; port: number }> {
+    const order = autoOrder(this.lastAuto()).filter((k) => this.wayInstalled(k))
+    if (!order.length) throw new Error('No free way is installed; reinstall Bridge')
+    const missed: string[] = []
+    for (const kind of order) {
+      if (cancelled()) throw new Cancelled()
+      const name = WAY_NAMES[kind as Exclude<WayKind, 'server'>]
+      this.log(`Auto: trying ${name}`)
+      this.progress(`Auto: trying ${name}`, [{ kind }])
+      try {
+        const port = await this.openFreeAlone(kind, cancelled, gen)
+        this.log(`Auto: connected through ${name}`)
+        this.rememberAuto(kind)
+        return { kind, port }
+      } catch (e) {
+        if (cancelled() || e instanceof Cancelled) throw e
+        this.log(`Auto: ${name} didn't connect (${e instanceof Error ? e.message : e})`, 'warn')
+        missed.push(name)
+      }
+    }
+    throw new Error(`None of the free ways connected (${missed.join(', ')})`)
+  }
+
+  private async viaAutoFree(server: ServerProfile, gen: number): Promise<ServerProfile> {
+    const { port } = await this.openAutoFree(() => this.status.state !== 'starting' || gen !== this.startGen, gen)
+    this.checkCancelled(gen)
+    return { ...server, outbound: socksOutbound(port) }
+  }
+
+  /** The local SOCKS port of the free way the user's own configs go through on this connection (Settings.through), if they do. */
+  private throughPort?: number
+
+  /**
+   * Opens the free way the user's own configs go through. If it doesn't connect, connecting stops there:
+   * the config never goes straight instead, which the user chose against.
+   */
+  private async openThrough(kind: Exclude<Through, ''>, gen: number): Promise<{ hops: Hop[]; port: number }> {
+    const cancelled = () => this.status.state !== 'starting' || gen !== this.startGen
+    const name = kind === 'auto' ? 'Free, auto' : WAY_NAMES[kind]
+    this.log(`Your configs go through ${name}: opening it first`)
+    this.progress(`Opening ${name} for your config`, kind === 'auto' ? undefined : [{ kind }])
+    try {
+      let port: number
+      if (kind === 'auto') port = (await this.openAutoFree(cancelled, gen)).port
+      else {
+        if (!this.wayInstalled(kind)) throw new Error(`${name} is not installed`)
+        port = await this.openFreeAlone(kind, cancelled, gen)
+      }
+      this.checkCancelled(gen)
+      // What really carries it (a relay too, when it needed one), for the path on the Dashboard.
+      return { hops: this.openedWay?.hops ?? [], port }
+    } catch (e) {
+      if (cancelled() || e instanceof Cancelled) throw e
+      this.log(`${name} didn't connect (${e instanceof Error ? e.message : e}), so your configs couldn't go through it`, 'error')
+      throw new Error(`${name} didn't connect, so your configs couldn't go through it. Pick another way, or Straight.`)
+    }
+  }
+
   /** The relay that stopped carrying traffic while connected: the next connect leaves it for last. */
   private deadRelay?: { kind: WayKind; relay: RelayKind; at: number }
 
@@ -1640,7 +1769,7 @@ export class Core extends EventEmitter {
 
   /** What the full test showed about relays: for each network, the best thing to reach it through. */
   private learnRelays(tries: WayTry[]): void {
-    for (const kind of ['psiphon', 'lantern', 'opera', 'veepn', 'vpngate', 'tor', 'warp'] as const) {
+    for (const kind of ['psiphon', 'lantern', 'opera', 'veepn', 'onevpn', 'vpngate', 'tor', 'warp'] as const) {
       const usable = relayOrder(kind)
       const worked = tries.flatMap((x) => {
         const relay: RelayKind = x.hops.length > 1 ? x.hops[0].kind : 'none'
@@ -3558,6 +3687,7 @@ export class Core extends EventEmitter {
     this.settings = settings
     this.censoredDnsWarned = false
     this.openedWay = undefined
+    this.throughPort = undefined
     this.warpRelayed = undefined
     this.endEmergency()
     this.relayAuto = server.way?.hops.length === 1 && server.way.relay !== 'none'
@@ -3601,13 +3731,26 @@ export class Core extends EventEmitter {
       // Both need Bridge's own clean DNS: TUN answers every app's lookups, and so does Per-App (see pointDnsHere).
       const ownDns = tun || redirect
       // The tunnels of a way open on local ports and need nothing of what is read below, which takes about 2 s.
-      const ways = usesWay ? timed('tunnels', isEmergency(server) ? this.viaEmergency(server, gen) : this.viaWay(server, gen)) : undefined
+      const ways = usesWay ? timed('tunnels', isEmergency(server) ? this.viaEmergency(server, gen) : isAutoFree(server) ? this.viaAutoFree(server, gen) : this.viaWay(server, gen)) : undefined
       ways?.catch(() => undefined)
+      // One of the user's own configs, set to go through a free way (Settings.through): that way opens first.
+      const throughKind = !usesWarp && !usesFirefox && !usesWay && settings.through && isThrough(settings.through) ? (settings.through as Exclude<Through, ''>) : undefined
+      const throughOpen = throughKind ? timed('free way first', this.openThrough(throughKind, gen)) : undefined
+      throughOpen?.catch(() => undefined)
+      const ownServer = throughOpen
+        ? Promise.all([throughOpen, pinning]).then(([w, [m]]) => {
+            this.throughPort = w.port
+            this.openedWay = { hops: [...w.hops, { kind: 'server', serverId: server.id }], failed: [] }
+            this.log(`${server.name} connects through ${wayNames(w.hops)} (local SOCKS ${w.port})`)
+            this.progress(`Connecting your config through ${wayNames(w.hops)}`, this.openedWay.hops)
+            return m
+          })
+        : undefined
       const net: Awaited<ReturnType<typeof networkInfo>> = ownDns ? await timed('network', networkInfo()) : { dnsServers: [], otherTunnels: [], defaultRoutes: [], bindPhysical: false }
       if (tun && net.defaultRoutes.length) this.log(`Default routes before connecting: ${net.defaultRoutes.join(', ')}`)
       const [localDns, main, alternatesPinned] = await Promise.all([
         ownDns ? timed('DNS check', pickDirectDns(net.dnsServers, log)) : Promise.resolve(undefined),
-        usesWarp ? timed('WARP', this.viaWarp(server, gen)) : usesFirefox ? timed('Firefox VPN', this.viaFirefox(server, gen)) : (ways ?? pinning.then(([m]) => m)),
+        usesWarp ? timed('WARP', this.viaWarp(server, gen)) : usesFirefox ? timed('Firefox VPN', this.viaFirefox(server, gen)) : (ways ?? ownServer ?? pinning.then(([m]) => m)),
         timed('server addresses', pinning.then(([, a]) => a))
       ])
       this.checkCancelled(gen)
@@ -3695,12 +3838,13 @@ export class Core extends EventEmitter {
           // xray.exe's traffic (a safety net; it is bound to the real adapter) and aether.exe's
           // (which can't be bound on Windows, so it does reach TUN) must not loop back into the VPN.
           // bridge-hello.exe finds its own way past TUN (see dial in native/hello). aether.exe always: the network test and SNI finder run it while connected to any server.
-          bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...[this.paths.aether, this.paths.hello, ...(usesWarp || usesWay ? [this.paths.fox] : []), ...(usesWay || this.warpRelayed ? [this.paths.psiphon, this.paths.free, this.own.googleExe, this.paths.tor, this.paths.lantern, ...(this.paths.tor ? [join(dirname(this.paths.tor), 'lyrebird.exe')] : [])] : [])].flatMap((p) => p ?? [])],
+          bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...[this.paths.aether, this.paths.hello, ...(usesWarp || usesWay || throughKind ? [this.paths.fox] : []), ...(usesWay || this.warpRelayed || throughKind ? [this.paths.psiphon, this.paths.free, this.own.googleExe, this.paths.tor, this.paths.lantern, ...(this.paths.tor ? [join(dirname(this.paths.tor), 'lyrebird.exe')] : [])] : [])].flatMap((p) => p ?? [])],
           dnsProcess: usesWay ? this.own.dnsExe : undefined,
           defaultInterface,
           otherInterface: tun ? net.otherInterface : undefined,
           probePort,
           alternates: [...others, ...spares],
+          throughPort: this.throughPort,
           redirect: redirectTo,
           dnsListen,
           sites: siteDomains(this.sites)
@@ -4079,6 +4223,8 @@ export class Core extends EventEmitter {
     const api = this.api
     if (!api || !this.canSwitchTo(server.id)) return false
     if (this.status.serverId === server.id) return true
+    // The user's configs should go through a free way, and this connection doesn't: connecting again opens it.
+    if (this.settings?.through && !this.throughPort) return false
     await clashPut(api, '/proxies/proxy', { name: serverTag(server.id) })
     // A server kept ready may not work right now (its address changed, or it went down): then
     // connecting to it from scratch is the honest answer, instead of a VPN that silently carries nothing.
@@ -4143,6 +4289,7 @@ export class Core extends EventEmitter {
     await Promise.all(steady.map((t) => t.close()))
     this.warpFirefox = undefined
     this.foxPsiphon = undefined
+    this.throughPort = undefined
     void this.firefox.disconnect()
     this.dnsRelay?.stop()
     this.dnsRelay = undefined

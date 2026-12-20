@@ -1,8 +1,8 @@
-// Opera's free VPN, VeePN's free locations, VPN Gate's volunteer servers, and Tor: networks that each end
+// Opera's free VPN, VeePN's and 1VPN's free locations, VPN Gate's volunteer servers, and Tor: networks that each end
 // as a local SOCKS5 port, for sing-box to use or for another tunnel to run inside or around (see openHop
 // in core.ts).
 //
-// Opera, VeePN and VPN Gate run in bridge-free.exe (native/free). Tor is the Tor Project's own tor.exe with its
+// Opera, VeePN, 1VPN and VPN Gate run in bridge-free.exe (native/free). Tor is the Tor Project's own tor.exe with its
 // lyrebird.exe for bridges. All are separate programs; none is made, sponsored or endorsed by the
 // companies and the project behind those networks.
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -17,13 +17,22 @@ import { freePort } from './system'
 const LANTERN_READY_MS = 120_000
 
 /** The advanced connection's link, and the ones of the networks: only a mark, they can't be shared. */
-const LINKS: Record<FreeKind | OwnKind | 'emergency' | 'chain', string> = { friend: 'psiphon://friend', google: 'bridge://google', dns: 'bridge://dns', emergency: 'bridge://emergency', psiphon: 'psiphon://network', opera: 'opera://vpn', veepn: 'veepn://vpn', vpngate: 'vpngate://network', lantern: 'lantern://network', tor: 'tor://network', chain: 'bridge://combined' }
+const LINKS: Record<FreeKind | OwnKind | 'emergency' | 'chain' | 'autofree', string> = { onevpn: 'onevpn://vpn', autofree: 'bridge://free-auto', friend: 'psiphon://friend', google: 'bridge://google', dns: 'bridge://dns', emergency: 'bridge://emergency', psiphon: 'psiphon://network', opera: 'opera://vpn', veepn: 'veepn://vpn', vpngate: 'vpngate://network', lantern: 'lantern://network', tor: 'tor://network', chain: 'bridge://combined' }
 
 /** The server entry of one of these networks, or the advanced connection's (`chain`, always with two hops). */
 export function newWayServer(id: string, hops: Hop[], relay?: Relay, chain = hops.length > 1): ServerProfile {
   const kind = chain ? 'chain' : !hops.length ? 'emergency' : (hops[0].kind as FreeKind | OwnKind)
   const name = kind === 'chain' ? 'Advanced connection' : kind === 'emergency' ? 'Emergency mode' : WAY_NAMES[kind]
   return { id, name, protocol: kind, server: name, port: 0, link: LINKS[kind], outbound: { type: kind }, way: { hops, relay } }
+}
+
+/** "Free, auto": the installed free ways in turn until one connects (see viaAutoFree in core.ts). It has no hops of its own. */
+export function newAutoFreeServer(id: string): ServerProfile {
+  return { id, name: 'Free, auto', protocol: 'autofree', server: 'Free, auto', port: 0, link: LINKS.autofree, outbound: { type: 'autofree' }, way: { hops: [] } }
+}
+
+export function isAutoFree(s: ServerProfile): boolean {
+  return s.protocol === 'autofree'
 }
 
 /** Bridge tries every way itself and moves on when one is blocked (see emergency.ts). */
@@ -187,7 +196,7 @@ export class FreeWays {
     })
   }
 
-  // ---------- Opera, VeePN and VPN Gate ----------
+  // ---------- Opera, VeePN, 1VPN and VPN Gate ----------
 
   private places: Partial<Record<PlacesKind, FreePlace[]>> = {}
   onPlaces?: () => void

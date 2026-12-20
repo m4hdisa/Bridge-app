@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
-import { AppWindow, ArrowRight, ArrowDown, ArrowUp, Copy, Globe, LifeBuoy, MonitorCog, MonitorSmartphone, Plug, Plus, Power, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, Split, TriangleAlert, Wifi, X, Zap } from 'lucide-react'
+import { AppWindow, ArrowRight, ArrowDown, ArrowUp, Copy, Globe, LifeBuoy, MonitorCog, MonitorSmartphone, Plug, Plus, Power, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Split, TriangleAlert, Wifi, X, Zap } from 'lucide-react'
 import { AUTO_SERVER, HEALTH_INTERVAL_MS, usesTun, warpFullSpeedRegion, type AppRule, type AppState, type ConnectionMode, type CoreStatus, type HealthCheck, type ServerProfile, type TrafficStats, type WarpFirefox } from '../../../shared/types'
 import { api, connectionSummary, type PageProps } from '../App'
 import { ago, bytes, duration, speed } from '../format'
@@ -80,11 +80,17 @@ function progressText(text: string): string {
   if (tor) return t('Connecting to Tor ({n}%)', { n: tor[1] })
   const signIn = text.match(/^Signing in to (.+) through Tor$/)
   if (signIn) return t('Signing in to {name} through Tor', { name: signIn[1] })
+  const auto = text.match(/^Auto: trying (.+)$/)
+  if (auto) return t('Auto: trying {name}', { name: t(auto[1]) })
+  const opening = text.match(/^Opening (.+) for your config$/)
+  if (opening) return t('Opening {name} for your config', { name: opening[1] === 'Free, auto' ? t('Free, auto') : t(opening[1]) })
+  const yours = text.match(/^Connecting your config through (.+)$/)
+  if (yours) return t('Connecting your config through {name}', { name: t(yours[1]) })
   const moved = text.match(/^Switching the relay: connecting (.+) through (.+)$/)
   if (moved) return t('No answer; trying {inner} through {outer}', { inner: moved[1], outer: moved[2] })
   const inside = text.match(/^Connecting (.+) through ([^ ]+(?: VPN)?)$/)
   if (inside && !(text in SAID_WHOLE)) return t('Connecting {inner} through {outer}', { inner: inside[1], outer: inside[2] })
-  const to = text.match(/^Connecting to (Psiphon|Opera|VeePN|VPN Gate|Tor|WARP)$/)
+  const to = text.match(/^Connecting to (Psiphon|Opera|VeePN|1VPN|VPN Gate|Tor|WARP)$/)
   if (to) return t('Connecting to {name}', { name: to[1] })
   const fullSpeed = text.match(/^Connecting with an exit in ([A-Z]{2}) at full speed$/)
   if (fullSpeed) return t('Connecting with an exit in {country} at full speed', { country: countryName(fullSpeed[1]) })
@@ -217,6 +223,7 @@ export function Home({ state, status, stats, run, go }: PageProps) {
                       const kind = id.slice(NOT_ADDED.length)
                       if (kind === 'warp') return api.addWarpServer()
                       if (kind === 'emergency') return api.useEmergency()
+                      if (kind === 'autofree') return api.useAutoFree()
                       if (kind !== 'firefox') return api.useFreeWay(kind as FreeKind)
                       // It needs a Mozilla account first; its card asks for one.
                       await api.addFirefoxServer()
@@ -442,6 +449,15 @@ function FirefoxLine({ use, psiphon }: { use: WarpFirefox; psiphon?: CoreStatus[
 }
 
 /** Why the last connect failed, until the next try. */
+/** A connecting error from the core, translated; some carry a way's name. */
+function errorText(error: string): string {
+  const through = error.match(/^(.+) didn't connect, so your configs couldn't go through it\. Pick another way, or Straight\.$/)
+  if (through) return t("{name} didn't connect, so your configs couldn't go through it. Pick another way, or Straight.", { name: t(through[1]) })
+  const none = error.match(/^None of the free ways connected \((.+)\)$/)
+  if (none) return t('None of the free ways connected ({names})', { names: none[1].split(', ').map((n) => t(n)).join(t(', ')) })
+  return t(error)
+}
+
 function ConnectError({ error, firefox, onRetry, onEmergency, onLogs, onNames }: { error: string; firefox: boolean; onRetry: () => void; /** Missing while emergency mode is what failed. */ onEmergency?: () => void; onLogs: () => void; onNames: () => void }) {
   // No way through for Free WARP: Bridge runs the SNI finder by itself (see warpFailed in index.ts).
   const noWay = error.startsWith('Free WARP could not connect on this network.')
@@ -450,7 +466,7 @@ function ConnectError({ error, firefox, onRetry, onEmergency, onLogs, onNames }:
       <TriangleAlert />
       <AlertTitle>{t('Couldn\'t connect')}</AlertTitle>
       <AlertDescription>
-        <p className="line-clamp-3">{t(error)}</p>
+        <p className="line-clamp-3">{errorText(error)}</p>
         {noWay && <p className="mt-1">{t('Bridge is now looking for server names that get through on your network, and connects again when it finds one.')}</p>}
         {noWay && <p className="mt-1">{firefox ? t('Or pick Firefox VPN under Location on the Free WARP card.') : t('Or add Firefox VPN on the Servers page and sign in, then pick it under Location on the Free WARP card.')}</p>}
         <div className="mt-2 flex flex-wrap gap-2">
@@ -649,7 +665,7 @@ function ServerPicker({
   // Every free way is always here, used before or not, and says which country was picked for it.
   const free = (['warp', ...FREE_KINDS, 'firefox'] as const).map((kind) => {
     const s = servers.find((x) => (kind === 'warp' ? isWarp(x) && !x.warp?.peer : x.protocol === kind))
-    const place = kind === 'warp' ? (warpFullSpeedRegion(psiphon) ?? (psiphon === 'IR' ? psiphon : undefined)) : kind === 'firefox' ? s?.firefox?.location : kind === 'opera' ? undefined : s?.way?.hops[0].location?.slice(0, 2).toUpperCase()
+    const place = kind === 'warp' ? (warpFullSpeedRegion(psiphon) ?? (psiphon === 'IR' ? psiphon : undefined)) : kind === 'firefox' ? s?.firefox?.location : kind === 'opera' || kind === 'onevpn' ? undefined : s?.way?.hops[0]?.location?.slice(0, 2).toUpperCase()
     return { id: s?.id ?? NOT_ADDED + kind, icon: <WayIcon kind={kind} />, color: COLOR[kind], name: kind === 'warp' ? t('Free WARP') : WAY_NAMES[kind], end: place && <RoundFlag code={place} className="size-4" /> }
   })
   const emergency = {
@@ -658,6 +674,14 @@ function ServerPicker({
     color: EMERGENCY_COLOR,
     name: t('Emergency mode'),
     note: t('Tries every way until one works'),
+    end: undefined
+  }
+  const autoFree = {
+    id: servers.find((s) => s.protocol === 'autofree')?.id ?? `${NOT_ADDED}autofree`,
+    icon: <Sparkles className="text-brand size-5" />,
+    color: undefined,
+    name: t('Free, auto'),
+    note: t('Tries the free ways in turn'),
     end: undefined
   }
   const setUp = (s: ServerProfile) => isOwnKind(s.protocol) && { id: s.id, icon: <WayIcon kind={s.protocol} />, color: COLOR[s.protocol], name: t(WAY_NAMES[s.protocol]), note: t('Set up by you'), end: undefined }
@@ -677,7 +701,7 @@ function ServerPicker({
     { label: t('Your own servers'), items: servers.filter((x) => !x.subscriptionId && !isFree(x)) }
   ].filter((g) => g.items.length)
   const picked = servers.find((s) => s.id === selectedId)
-  const shown = picked && (picked.id === emergency.id ? emergency : (free.find((f) => f.id === picked.id) ?? own(picked)))
+  const shown = picked && (picked.id === emergency.id ? emergency : picked.id === autoFree.id ? autoFree : (free.find((f) => f.id === picked.id) ?? own(picked)))
   // Fills its row, so what stands at the end lines up.
   const line = 'py-1.5 *:[span]:last:min-w-0 *:[span]:last:flex-1'
   const heading = 'px-2 pt-1 pb-1.5 text-xs font-medium'
@@ -697,6 +721,9 @@ function ServerPicker({
         <SelectGroup>
           <SelectItem value={AUTO_SERVER} className={line}>
             <PickerLine icon={<Zap className="text-brand size-5" />} name={t('Auto')} note={t('Best ping, switches if a server fails')} />
+          </SelectItem>
+          <SelectItem value={autoFree.id} className={line}>
+            <PickerLine icon={autoFree.icon} name={autoFree.name} note={autoFree.note} />
           </SelectItem>
           {(cutoffWays || shown === emergency) && (
             <SelectItem value={emergency.id} className={line}>

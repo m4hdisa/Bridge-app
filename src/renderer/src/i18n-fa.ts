@@ -990,6 +990,33 @@ export const fa: Record<string, string> = {
   "This domain isn't in the Cloudflare account, or the token may not use it": 'این دامنه در حساب Cloudflare نیست، یا توکن اجازه‌ی استفاده از آن را ندارد',
   'This name is already in use; choose another, such as a new subdomain': 'این نام الان در حال استفاده است؛ نام دیگری انتخاب کنید، مثلاً یک زیردامنه‌ی تازه',
 
+  // Free, auto; your configs through a free way; 1VPN; Firefox VPN sign-in
+  'Free, auto': 'رایگان، خودکار',
+  'Tries the free ways in turn': 'راه‌های رایگان را به‌نوبت امتحان می‌کند',
+  'Bridge picks the free way that works': 'Bridge راه رایگانی را که کار کند انتخاب می‌کند',
+  'Picked by Bridge': 'انتخاب Bridge',
+  'Tried in this order': 'به این ترتیب امتحان می‌شوند',
+  'Now: {name}': 'الان: {name}',
+  'In use: {name}': 'در حال استفاده: {name}',
+  'Auto: trying {name}': 'خودکار: امتحان {name}',
+  'Bridge tries the free ways one after another, each with its own location and relay, and stays on the first that connects. The one that worked is tried first next time. Firefox VPN is never used by itself, since it spends your monthly data with Mozilla.':
+    'Bridge راه‌های رایگان را یکی‌یکی، هر کدام با لوکیشن و رله‌ی خودش، امتحان می‌کند و روی اولین راهی که وصل شود می‌ماند. دفعه‌ی بعد همان راه اول امتحان می‌شود. Firefox VPN هیچ‌وقت خودکار استفاده نمی‌شود، چون از حجم ماهانه‌ی شما در موزیلا کم می‌کند.',
+  'None of the free ways connected ({names})': 'هیچ‌کدام از راه‌های رایگان وصل نشد ({names})',
+  'No free way is installed; reinstall Bridge': 'هیچ راه رایگانی نصب نیست؛ Bridge را دوباره نصب کنید',
+  'Your configs go through': 'کانفیگ‌های شما از داخل',
+  "The free way connects first, then your config connects inside it, so your server is reached even where it is filtered. Sites see your server's address. Most free ways carry TCP only, so configs that need UDP (Hysteria, TUIC, WireGuard) may not connect through them.":
+    'اول راه رایگان وصل می‌شود، بعد کانفیگ شما از داخل آن وصل می‌شود؛ پس سرور شما حتی اگر فیلتر باشد در دسترس است. سایت‌ها آدرس سرور شما را می‌بینند. بیشتر راه‌های رایگان فقط TCP را رد می‌کنند، پس کانفیگ‌هایی که UDP لازم دارند (Hysteria، TUIC، WireGuard) ممکن است از داخلشان وصل نشوند.',
+  'Straight (no free way)': 'مستقیم (بدون راه رایگان)',
+  'Changing this reconnects.': 'تغییر این گزینه دوباره وصل می‌کند.',
+  'Opening {name} for your config': 'در حال باز کردن {name} برای کانفیگ شما',
+  'Connecting your config through {name}': 'در حال اتصال کانفیگ شما از داخل {name}',
+  "{name} didn't connect, so your configs couldn't go through it. Pick another way, or Straight.": '{name} وصل نشد، پس کانفیگ‌های شما از داخلش نرفتند. راه دیگری یا «مستقیم» را انتخاب کنید.',
+  "1VPN's free locations. No account.": 'لوکیشن‌های رایگان 1VPN. بدون حساب.',
+  "The free locations of 1VPN's open-source browser extension, in many countries. Bridge tries their servers and keeps the fastest. Not made or endorsed by 1VPN, which may stop it working at any time.":
+    'لوکیشن‌های رایگان افزونه‌ی متن‌باز مرورگر 1VPN، در کشورهای زیاد. Bridge سرورهایش را امتحان می‌کند و سریع‌ترین را نگه می‌دارد. ساخته یا تأییدشده‌ی 1VPN نیست و 1VPN ممکن است هر زمان جلوی کارکردنش را بگیرد.',
+  'Show password': 'نمایش رمز',
+  'Hide password': 'پنهان کردن رمز',
+
   // Time
   '{time} ago': '{time} پیش'
 }

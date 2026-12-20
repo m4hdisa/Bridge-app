@@ -47,6 +47,7 @@ const api: BridgeApi = {
   onWarpSpeed: subscribe('warpSpeed'),
   useFreeWay: invoke('useFreeWay'),
   useEmergency: invoke('useEmergency'),
+  useAutoFree: invoke('useAutoFree'),
   getOwnWays: invoke('getOwnWays'),
   setFriend: invoke('setFriend'),
   setGoogle: invoke('setGoogle'),

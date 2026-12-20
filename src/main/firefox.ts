@@ -247,6 +247,8 @@ export class FirefoxVpn {
   }
 
   async signIn(email: string, password: string): Promise<FirefoxSignIn> {
+    // A combined tunnel that ended may have left the core dialing through a local port that is gone now.
+    await this.setThrough(undefined).catch(() => undefined)
     return this.signInOf(await this.api('POST', '/api/signin', { email, password }))
   }
 
@@ -310,6 +312,8 @@ export class FirefoxVpn {
   async disconnect(): Promise<void> {
     if (!this.child || !this.token) return
     await this.call('POST', '/api/power', { on: false }).catch(() => undefined)
+    // Without the tunnel it went through, the core shouldn't keep dialing through its old port.
+    await this.setThrough(undefined).catch(() => undefined)
   }
 
   /** Ends the core when Bridge quits. */
