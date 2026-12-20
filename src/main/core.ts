@@ -26,6 +26,7 @@ import { getWarpAccount, isWarpKey, putWarpLicense, WarpApiError, warpCredential
 import { checkSites, jitterOf, opensBlocked, refusesUdp, runWayTest, watchTunnel } from './waytest'
 import { FreeWays, isAutoFree, isEmergency, isWay, type OpenOptions, type Opened } from './ways'
 import { OwnWays } from './ownways'
+import { ProtonVpn } from './proton'
 import { emergencyOrder, isSlowWay, raceWays, type Candidate, type EmergencyMemory } from './emergency'
 import { SteadyTunnel, SwitchPort } from './steady'
 import { autoOrder, FREE_KINDS, hopsKey, isThrough, relayOrder, WAY_NAMES, wayScore, type FreeKind, type Hop, type Relay, type Through, type WayKind, type WayTest, type WayTry } from '../shared/ways'
@@ -62,6 +63,8 @@ export interface CorePaths {
   tor?: string
   /** bridge-lantern.exe, Lantern's own client core as a local proxy (see native/lantern). */
   lantern?: string
+  /** bridge-proton.exe, Bridge's own client for Proton VPN with the user's own account (see proton.ts). */
+  proton?: string
 }
 
 /** "WARP → Opera", as the log and the connecting steps say it. */
@@ -516,6 +519,8 @@ export class Core extends EventEmitter {
   readonly free: FreeWays
   /** Psiphon through a friend, the Google relay and the DNS tunnel. */
   readonly own: OwnWays
+  /** Proton VPN with the user's own account (see proton.ts). */
+  readonly proton: ProtonVpn
 
   constructor(private paths: CorePaths) {
     super()
@@ -540,6 +545,20 @@ export class Core extends EventEmitter {
       if (child) this.warpChildren.delete(child)
       await killProcess(child)
     })
+    this.proton = new ProtonVpn(
+      paths.proton,
+      join(paths.dataDir, 'free', 'proton'),
+      (text, level) => this.log(text, level),
+      (halt, onVia) => this.protonRoute(halt, onVia),
+      (child) => {
+        this.warpChildren.add(child)
+        child.once('exit', () => this.warpChildren.delete(child))
+      },
+      async (child) => {
+        if (child) this.warpChildren.delete(child)
+        await killProcess(child)
+      }
+    )
     this.resolver = new ServerResolver(join(paths.dataDir, 'server-addresses.json'), (text, level) => this.log(text, level))
   }
 
@@ -1119,6 +1138,8 @@ export class Core extends EventEmitter {
         return this.free.openTor(hop.location, o)
       case 'lantern':
         return this.free.openLantern(hop.location, o)
+      case 'proton':
+        return this.proton.open(hop.location, o)
       case 'firefox':
         return {
           port: await this.firefox.connect(hop.location, async (p) => (await quickPing(p, 6000)) !== undefined, o.cancelled, undefined, o.through),
@@ -1229,7 +1250,8 @@ export class Core extends EventEmitter {
 
   /** Everything emergency mode can use now. Never Firefox VPN, which spends the user's monthly data. */
   private emergencyWays(): Candidate[] {
-    const kinds: WayKind[] = ['warp', ...FREE_KINDS, ...this.own.ready()]
+    // Proton VPN only for someone signed in to it with their own account.
+    const kinds: WayKind[] = ['warp', ...FREE_KINDS.filter((k) => k !== 'proton' || !!this.proton.user), ...this.own.ready()]
     const servers = (this.emergencyServers?.() ?? []).map((s): Candidate => ({ hops: [{ kind: 'server', serverId: s.id }], name: s.name }))
     const all = [...kinds.map((kind): Candidate => ({ hops: [{ kind }], name: WAY_NAMES[kind as Exclude<WayKind, 'server'>] })), ...servers]
     return emergencyOrder(all, this.readEmergency(), Date.now())
@@ -1544,7 +1566,55 @@ export class Core extends EventEmitter {
     if (kind === 'warp') return has(this.paths.aether)
     if (kind === 'psiphon') return has(this.paths.psiphon) && has(this.paths.aether)
     if (kind === 'firefox') return this.firefox.installed
-    return (FREE_KINDS as readonly string[]).includes(kind) && this.free.installed(kind as Exclude<FreeKind, 'psiphon'>)
+    // Proton VPN is there only with the user's own account signed in.
+    if (kind === 'proton') return this.proton.installed && !!this.proton.user
+    return (FREE_KINDS as readonly string[]).includes(kind) && this.free.installed(kind as Exclude<FreeKind, 'psiphon' | 'proton'>)
+  }
+
+  /**
+   * A tunnel only for Proton VPN's API (signing in, the server list, this computer's key), where Proton's site
+   * is blocked: Bridge's own connection while it is on, else one of the user's own servers, WARP, Psiphon,
+   * Lantern or Tor. WireGuard itself still goes straight. Undefined when none of them reached the internet.
+   */
+  private async protonRoute(halt: () => boolean, onVia?: (name: string) => void): Promise<Opened | undefined> {
+    const works = async (port: number) => (await quickPing(port, 12_000)) !== undefined
+    // Connected already: the way in use reaches Proton's site, and nothing more has to open.
+    const running = this.status.state === 'running' ? this.status.proxyPort : undefined
+    if (running && !halt() && (await works(running))) {
+      this.log('Proton VPN: reaching its API through the connection in use')
+      return { port: running, stop: async () => undefined }
+    }
+    this.log("Proton VPN: its site may be filtered here, so Bridge reaches it through another of its ways")
+    const tries: { name: string; open: () => Promise<Opened> }[] = [
+      ...(this.emergencyServers?.() ?? [])
+        .filter((s) => !!this.findServer?.(s.id))
+        .slice(0, 2)
+        .map((s) => ({ name: s.name, open: () => this.openHop({ kind: 'server', serverId: s.id }, { cancelled: halt }, () => this.openWarpApart(halt)) })),
+      ...(['warp', 'psiphon', 'lantern', 'tor'] as const)
+        .filter((k) => this.wayInstalled(k))
+        .map((k) => ({
+          name: WAY_NAMES[k],
+          open: () => (k === 'warp' ? this.openWarpApart(halt) : this.openHop({ kind: k }, { cancelled: halt, inside: 'proton-api', apart: 'sign-in-proton' }, () => this.openWarpApart(halt)))
+        }))
+    ]
+    for (const t of tries) {
+      if (halt()) return undefined
+      onVia?.(t.name)
+      this.log(`Proton VPN: trying to reach its API through ${t.name}`)
+      const opened = await t.open().catch((e: unknown) => {
+        this.log(`Proton VPN: ${t.name} didn't open (${e instanceof Error ? e.message : e})`, 'warn')
+        return undefined
+      })
+      if (!opened) continue
+      if (opened.child) this.testChildren.delete(opened.child)
+      if (!halt() && (await works(opened.port))) {
+        this.log(`Proton VPN: reaching its API through ${t.name}`)
+        return opened
+      }
+      await opened.stop().catch(() => undefined)
+    }
+    if (!halt()) this.log("Proton VPN: none of Bridge's ways reached its API; asking it straight", 'warn')
+    return undefined
   }
 
   /** A tunnel that ends by itself while connected: the health check then finds nothing answering, and Bridge connects again. */
@@ -1579,8 +1649,9 @@ export class Core extends EventEmitter {
   }
 
   /** "Free, auto": the installed free ways in turn (AUTO_FREE_ORDER, the one that worked last first) until one connects. */
-  private async openAutoFree(cancelled: () => boolean, gen: number): Promise<{ kind: WayKind; port: number }> {
-    const order = autoOrder(this.lastAuto()).filter((k) => this.wayInstalled(k))
+  private async openAutoFree(cancelled: () => boolean, gen: number, carrying = false): Promise<{ kind: WayKind; port: number }> {
+    // Proton VPN carries nothing but its own line, so not when the user's own configs go through Auto.
+    const order = autoOrder(this.lastAuto()).filter((k) => this.wayInstalled(k) && !(carrying && k === 'proton'))
     if (!order.length) throw new Error('No free way is installed; reinstall Bridge')
     const missed: string[] = []
     for (const kind of order) {
@@ -1622,7 +1693,7 @@ export class Core extends EventEmitter {
     this.progress(`Opening ${name} for your config`, kind === 'auto' ? undefined : [{ kind }])
     try {
       let port: number
-      if (kind === 'auto') port = (await this.openAutoFree(cancelled, gen)).port
+      if (kind === 'auto') port = (await this.openAutoFree(cancelled, gen, true)).port
       else {
         if (!this.wayInstalled(kind)) throw new Error(`${name} is not installed`)
         port = await this.openFreeAlone(kind, cancelled, gen)
@@ -3838,7 +3909,7 @@ export class Core extends EventEmitter {
           // xray.exe's traffic (a safety net; it is bound to the real adapter) and aether.exe's
           // (which can't be bound on Windows, so it does reach TUN) must not loop back into the VPN.
           // bridge-hello.exe finds its own way past TUN (see dial in native/hello). aether.exe always: the network test and SNI finder run it while connected to any server.
-          bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...[this.paths.aether, this.paths.hello, ...(usesWarp || usesWay || throughKind ? [this.paths.fox] : []), ...(usesWay || this.warpRelayed || throughKind ? [this.paths.psiphon, this.paths.free, this.own.googleExe, this.paths.tor, this.paths.lantern, ...(this.paths.tor ? [join(dirname(this.paths.tor), 'lyrebird.exe')] : [])] : [])].flatMap((p) => p ?? [])],
+          bypassProcesses: [...(this.xrayChild && this.paths.xray ? [this.paths.xray] : []), ...[this.paths.aether, this.paths.hello, ...(usesWarp || usesWay || throughKind ? [this.paths.fox] : []), ...(usesWay || this.warpRelayed || throughKind ? [this.paths.psiphon, this.paths.free, this.own.googleExe, this.paths.tor, this.paths.lantern, this.paths.proton, ...(this.paths.tor ? [join(dirname(this.paths.tor), 'lyrebird.exe')] : [])] : [])].flatMap((p) => p ?? [])],
           dnsProcess: usesWay ? this.own.dnsExe : undefined,
           defaultInterface,
           otherInterface: tun ? net.otherInterface : undefined,
@@ -4189,7 +4260,7 @@ export class Core extends EventEmitter {
 
   /** Bridge's own programs, which the Per-App driver must never hand back to Bridge. */
   private ownPrograms(): string[] {
-    return [process.execPath, this.paths.singBox, this.paths.xray, this.paths.aether, this.paths.psiphon, this.paths.perApp, this.paths.hello, this.paths.free, this.paths.tor, this.paths.lantern, this.paths.tor && join(dirname(this.paths.tor), 'lyrebird.exe')].filter((p): p is string => !!p)
+    return [process.execPath, this.paths.singBox, this.paths.xray, this.paths.aether, this.paths.psiphon, this.paths.perApp, this.paths.hello, this.paths.free, this.paths.tor, this.paths.lantern, this.paths.proton, this.paths.tor && join(dirname(this.paths.tor), 'lyrebird.exe')].filter((p): p is string => !!p)
   }
 
   /** The rules bridge-perapp.exe reads. */

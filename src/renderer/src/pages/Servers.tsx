@@ -15,6 +15,7 @@ import { COLOR, FreeRow, hopName, PlaceGrid, useTested, warpPlaces, WayIcon, Way
 import type { WayTry } from '../../../shared/ways'
 import { CloudRow, EmergencyRow, OwnWayRow, PrepareRow, useOwnWays } from '@/components/OwnWays'
 import { FullTestCard } from '@/components/WayTest'
+import { ProtonRow } from '@/components/Proton'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -152,6 +153,7 @@ export function Servers({ state, status, run }: PageProps) {
             <WarpRow server={warp} configs={warpConfigs} plus={!!state.warpPlus} psiphon={state.settings.warpPsiphon} firefox={!!firefox} selectedId={pickedId} connected={connected} tested={tested('warp')} open={openWay} run={run} />
             {FREE_KINDS.map((kind) => {
               const server = state.servers.find((s) => s.protocol === kind)
+              if (kind === 'proton') return <ProtonRow key={kind} server={server} selected={!!server && server.id === pickedId} tested={tested(kind)} open={openWay} run={run} />
               return <FreeRow key={kind} kind={kind} server={server} selected={!!server && server.id === pickedId} tested={tested(kind)} open={openWay} run={run} />
             })}
             <FirefoxRow server={firefox} selectedId={pickedId} connected={connected} tested={tested('firefox')} open={openWay} run={run} />
@@ -287,7 +289,7 @@ function AutoFreeRow({ selected, hops, servers, open, run }: { selected: boolean
           ))}
         </div>
       </div>
-      <p className="text-muted-foreground max-w-[85ch] text-xs leading-relaxed">{t(AUTO_FREE_MORE)}</p>
+      <p className="text-muted-foreground max-w-[85ch] text-xs leading-relaxed">{t(AUTO_FREE_MORE)} {t('Proton VPN only with your own account signed in.')}</p>
     </WayRow>
   )
 }

@@ -7,7 +7,7 @@ import { WAY_NAMES, type FreeKind, type Hop, type WayKind, type WayTest, type Wa
 import { api, type PageProps } from '../App'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
-import { byPing, CloudflareMark, countryName, FASTEST, FirefoxMark, FOX, LatencyPill, PsiphonMark, RoundFlag, LanternMark, TorMark, VeepnMark } from '@/components/common'
+import { byPing, CloudflareMark, countryName, FASTEST, FirefoxMark, FOX, LatencyPill, PsiphonMark, RoundFlag, LanternMark, ProtonMark, TorMark, VeepnMark } from '@/components/common'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/input'
@@ -22,6 +22,7 @@ export const COLOR: Record<WayKind, string> = {
   firefox: '#9059FF',
   opera: '#FA3A4B',
   lantern: '#00BCD4',
+  proton: '#6D4AFF',
   veepn: '#20DF9E',
   onevpn: '#2D7FF9',
   vpngate: '#2BB3C0',
@@ -44,6 +45,7 @@ export function WayIcon({ kind, small, className }: { kind: WayKind; small?: boo
   if (kind === 'psiphon') return <PsiphonMark className={cn(small ? 'size-4' : 'size-5', className)} />
   if (kind === 'tor') return <TorMark className={cn(small ? 'size-4' : 'size-5', className)} />
   if (kind === 'lantern') return <LanternMark className={cn(small ? 'size-4' : 'size-5', className)} />
+  if (kind === 'proton') return <ProtonMark className={cn(small ? 'size-4' : 'size-5', className)} />
   const props = { className: cn(size, 'shrink-0', className), style: { color: COLOR[kind] } }
   if (kind === 'opera')
     return (
@@ -424,7 +426,7 @@ const OPERA_PLACES: WayPlace[] = [
   { code: 'AS', name: 'Asia' }
 ]
 
-const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
+export const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
   psiphon: {
     description: 'Made to get around filtering, with the country of your choice. No account.',
     more: "On networks where Psiphon doesn't answer by itself, Bridge reaches it through WARP, Opera, VeePN or Tor. Your traffic passes through the Psiphon network. Not made or endorsed by Psiphon, which may stop it working at any time."
@@ -445,6 +447,10 @@ const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
     description: "Lantern's own free network, 512 MB a day. No account.",
     more: "Bridge runs Lantern's open-source client core (radiance, GPL-3.0) as it is; Lantern fetches its servers through its own ways past filtering. It works only on your own internet, not inside another tunnel. Lantern gives each device 512 MB a day for free; when it runs out, pick another way until it renews. Not made or endorsed by Lantern."
   },
+  proton: {
+    description: 'Proton VPN with your own Proton account; the free plan is enough.',
+    more: "Proton VPN's WireGuard servers, with your own Proton account; the free plan has no data limit. Bridge keeps only the sign-in, never your password. WireGuard works only on your own internet, not inside another tunnel, and some networks block it. Not made or endorsed by Proton."
+  },
   vpngate: {
     description: 'Servers that volunteers around the world lend for free, mostly in Japan and Korea. No account; calls and games work too.',
     more: "VPN Gate is a research project of the University of Tsukuba in Japan: volunteers run its servers on their own internet. Bridge tries many at once, keeps the fastest and moves to the next when one stops; inside another tunnel it uses the ones that work over TCP. Each server belongs to a volunteer, who may keep a record of who connected and when: don't use it for anything private. Not made or endorsed by the VPN Gate project."
@@ -455,19 +461,19 @@ const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
   }
 }
 
-export const hasPlaces = (kind: WayKind) => kind === 'opera' || kind === 'veepn' || kind === 'onevpn' || kind === 'vpngate' || kind === 'lantern' || kind === 'tor' || kind === 'psiphon' || kind === 'firefox'
+export const hasPlaces = (kind: WayKind) => kind === 'opera' || kind === 'veepn' || kind === 'onevpn' || kind === 'vpngate' || kind === 'lantern' || kind === 'proton' || kind === 'tor' || kind === 'psiphon' || kind === 'firefox'
 
 /** A place's ping, where its network measures one (Firefox VPN). */
 const pingOf = (p: WayPlace & { pingMs?: number }) => p.pingMs
 
 /** Networks whose places are asked for: VeePN and VPN Gate from their servers, Firefox VPN from its core. */
-const asked = (kind: WayKind) => kind === 'veepn' || kind === 'onevpn' || kind === 'vpngate' || kind === 'lantern' || kind === 'firefox'
+const asked = (kind: WayKind) => kind === 'veepn' || kind === 'onevpn' || kind === 'vpngate' || kind === 'lantern' || kind === 'proton' || kind === 'firefox'
 
 /** Where a network can leave from: what it picks by itself, then its places. `loading` while VeePN, VPN Gate or Firefox VPN is asked for its list. */
 function usePlaces(hop: Hop): { groups: Place[][]; loading: boolean } {
   const [found, setFound] = useState<(WayPlace & { pingMs?: number })[]>()
   useEffect(() => {
-    if (hop.kind === 'veepn' || hop.kind === 'onevpn' || hop.kind === 'vpngate' || hop.kind === 'lantern') void api.freePlaces(hop.kind).then(setFound, () => setFound([]))
+    if (hop.kind === 'veepn' || hop.kind === 'onevpn' || hop.kind === 'vpngate' || hop.kind === 'lantern' || hop.kind === 'proton') void api.freePlaces(hop.kind).then(setFound, () => setFound([]))
     // Firefox VPN's countries come from its core, as on its card; the code is the country's.
     if (hop.kind === 'firefox')
       void api.firefoxInfo().then(
@@ -492,7 +498,7 @@ export function HopPlace({ hop, onChange, className, shown }: { hop: Hop; onChan
 }
 
 /** A network's locations as the grid. Mounted only while its row is open, so VeePN and VPN Gate are asked for their lists only then. */
-function FreePlaces({ hop, selected, run }: { hop: Hop; selected: boolean; run: PageProps['run'] }) {
+export function FreePlaces({ hop, selected, run }: { hop: Hop; selected: boolean; run: PageProps['run'] }) {
   const { groups, loading } = usePlaces(hop)
   return (
     <div className="flex flex-col gap-1.5">

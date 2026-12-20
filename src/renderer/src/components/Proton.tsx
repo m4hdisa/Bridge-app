@@ -1,0 +1,211 @@
+// Proton VPN with the user's own Proton account (see src/main/proton.ts): its row on the Servers page, with
+// the sign-in under it. The password goes to Proton's sign-in once and is never kept; only the session stays.
+// Proton's check that a person is signing in opens in a window of its own (src/main/protoncheck.ts).
+import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
+import { Eye, EyeOff, LoaderCircle, TriangleAlert } from 'lucide-react'
+import type { ProtonInfo, ProtonStep, ServerProfile } from '../../../shared/types'
+import { WAY_NAMES, type Hop, type WayTry } from '../../../shared/ways'
+import { api, type PageProps } from '../App'
+import { t } from '@/i18n'
+import { countryName } from '@/components/common'
+import { COLOR, FREE_TEXT, FreePlaces, WayIcon, WayRow, type OpenWay } from '@/components/Ways'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Alert, AlertDescription } from '@/components/ui/misc'
+
+/** Making a free account happens on Proton's site. */
+const PROTON_SIGNUP = 'https://account.proton.me/signup?plan=free&product=vpn'
+
+/** Who is signed in to Proton VPN, and where a sign-in stands, kept up to date. */
+export function useProtonInfo(): ProtonInfo | undefined {
+  const [info, setInfo] = useState<ProtonInfo>()
+  useEffect(() => {
+    void api.protonInfo().then((i) => setInfo((cur) => cur ?? i), () => undefined)
+    return api.onProtonInfo(setInfo)
+  }, [])
+  return info
+}
+
+/** Why signing in didn't work, in the user's language where Proton gave a known number; else Proton's own words. */
+function protonWhy(step: Extract<ProtonStep, { state: 'failed' }>): string {
+  switch (step.code) {
+    case 8002:
+      return t('Wrong e-mail or password.')
+    case 2028:
+      return t('Too many tries. Wait a while, then try again.')
+    case 12087:
+      return t("Proton's check didn't pass. Try again.")
+    case 5003:
+    case 5005:
+      return t("Proton didn't accept this app right now. Try again later.")
+    case -1:
+      return t("None of Bridge's ways reached Proton from this network.")
+    case -2:
+      return t('Signing in took too long. Try again.')
+    default:
+      return step.why
+  }
+}
+
+export function ProtonRow({ server, selected, tested, open, run }: { server?: ServerProfile; selected: boolean; tested?: WayTry; open: OpenWay; run: PageProps['run'] }) {
+  const info = useProtonInfo()
+  const user = info?.user
+  const hop: Hop = server?.way?.hops[0] ?? { kind: 'proton' }
+  const country = user && hop.location && /^[a-z]{2}$/i.test(hop.location) ? hop.location.toUpperCase() : undefined
+  // Signed in just now: Proton VPN is what the user came for, as with Firefox VPN.
+  const signingIn = useRef(false)
+  useEffect(() => {
+    const step = info?.step.state
+    if (step && step !== 'idle' && step !== 'failed') signingIn.current = true
+    if (signingIn.current && user && step === 'idle') {
+      signingIn.current = false
+      toast.success(t('Signed in to Proton VPN'))
+      void run(() => api.useFreeWay('proton', hop.location))
+    }
+    if (step === 'failed' || (step === 'idle' && !user)) signingIn.current = false
+  }, [info?.step.state, user])
+  return (
+    <WayRow
+      id="proton"
+      icon={<WayIcon kind="proton" />}
+      color={COLOR.proton}
+      title={WAY_NAMES.proton}
+      description={t(FREE_TEXT.proton.description)}
+      badge={info && !user ? <Badge variant="outline">{t('Needs a Proton account')}</Badge> : undefined}
+      place={country ? { code: country, name: countryName(country) } : undefined}
+      where={user ? t('Fastest') : t('Needs a Proton account')}
+      tested={user ? tested : undefined}
+      selected={selected && !!user}
+      onUse={() => (user ? run(() => api.useFreeWay('proton', hop.location)) : open.id !== 'proton' && open.toggle('proton'))}
+      useLabel={user ? undefined : t('Sign in')}
+      open={open}
+    >
+      <ProtonAccount info={info} run={run} />
+      {/* The countries come with the sign-in; mounted again for another account. */}
+      {user && <FreePlaces key={user} hop={hop} selected={selected} run={run} />}
+      <p className="text-muted-foreground max-w-[85ch] text-xs leading-relaxed">{t(FREE_TEXT.proton.more)}</p>
+    </WayRow>
+  )
+}
+
+/** Signing in to Proton VPN with the user's own account, or who is signed in and signing out. */
+function ProtonAccount({ info, run }: { info?: ProtonInfo; run: PageProps['run'] }) {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [code, setCode] = useState('')
+  const step = info?.step ?? { state: 'idle' }
+  // The password stays in this box only until Proton has it.
+  useEffect(() => {
+    if (step.state === 'code' || (step.state === 'idle' && info?.user)) setPassword('')
+    if (step.state !== 'code') setCode('')
+  }, [step.state, info?.user])
+
+  if (info && !info.installed) return <p className="text-warning text-xs">{t('Proton VPN (bridge-proton.exe) is missing; reinstall Bridge')}</p>
+
+  if (info?.user) {
+    // The account's name reads left to right inside the sentence in either language.
+    const [before, after = ''] = t('Signed in as {user}').split('{user}')
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className="min-w-0 truncate text-sm">
+          {before}
+          <bdi dir="ltr" className="font-medium">
+            {info.user}
+          </bdi>
+          {after}
+        </span>
+        <Button size="sm" variant="outline" onClick={() => run(() => api.protonSignOut())}>
+          {t('Sign out')}
+        </Button>
+      </div>
+    )
+  }
+
+  const working = step.state === 'working' || step.state === 'routing' || step.state === 'check'
+  const cancel = (
+    <Button type="button" variant="ghost" onClick={() => run(() => api.protonCancel())}>
+      {t('Cancel')}
+    </Button>
+  )
+
+  if (step.state === 'code') {
+    // A code from an authenticator app is digits; a recovery code letters and digits. Nothing else is sent.
+    const clean = code.replace(/\s/g, '')
+    const ok = /^[\x21-\x7e]{6,40}$/.test(clean)
+    return (
+      <form
+        className="flex max-w-md flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (ok) void run(() => api.protonCode(clean))
+        }}
+      >
+        {step.again && <p className="text-warning text-xs">{t("That code didn't work. Try again with a new one.")}</p>}
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="proton-code">{t('Code from your authenticator app, or a recovery code')}</Label>
+          <Input id="proton-code" dir="ltr" autoFocus autoComplete="one-time-code" spellCheck={false} autoCorrect="off" autoCapitalize="off" maxLength={40} value={code} onChange={(e) => setCode(e.target.value.replace(/[^\x21-\x7e]/g, '').slice(0, 40))} className="h-11 text-center font-mono text-lg tracking-[0.25em]" />
+        </div>
+        <div className="flex gap-2">
+          <Button type="submit" disabled={!ok}>
+            {t('Send the code')}
+          </Button>
+          {cancel}
+        </div>
+      </form>
+    )
+  }
+
+  return (
+    <form
+      className="flex max-w-md flex-col gap-3"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!working && email.trim() && password) void run(() => api.protonSignIn(email.trim(), password))
+      }}
+    >
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="proton-email">{t('E-mail or user name')}</Label>
+        <Input id="proton-email" dir="ltr" autoComplete="username" spellCheck={false} disabled={working} value={email} onChange={(e) => setEmail(e.target.value)} />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="proton-password">{t('Password')}</Label>
+        <div className="relative">
+          <Input id="proton-password" dir="ltr" type={showPassword ? 'text' : 'password'} autoComplete="current-password" spellCheck={false} autoCorrect="off" autoCapitalize="off" disabled={working} value={password} onChange={(e) => setPassword(e.target.value)} className="pe-10" />
+          <Button type="button" variant="ghost" size="icon-sm" className="absolute end-1 top-1/2 -translate-y-1/2" aria-label={showPassword ? t('Hide password') : t('Show password')} aria-pressed={showPassword} onClick={() => setShowPassword((v) => !v)}>
+            {showPassword ? <EyeOff /> : <Eye />}
+          </Button>
+        </div>
+      </div>
+      {step.state === 'failed' && (
+        <Alert variant="destructive">
+          <TriangleAlert />
+          <AlertDescription>{t("Didn't sign in: {why}", { why: protonWhy(step) })}</AlertDescription>
+        </Alert>
+      )}
+      {step.state === 'routing' && (
+        <div className="text-muted-foreground flex flex-col gap-1 text-xs">
+          {step.via && <span>{t('Trying {name}…', { name: step.via })}</span>}
+          <span>{t('This can take a few minutes.')}</span>
+        </div>
+      )}
+      {step.state === 'check' && <p className="text-muted-foreground text-xs">{t('Proton wants to make sure you are a person. Finish its check in the window that opened.')}</p>}
+      <div className="flex gap-2">
+        <Button type="submit" disabled={working || !email.trim() || !password}>
+          {working && <LoaderCircle className="animate-spin" />}
+          {step.state === 'routing' ? t("Proton's site is blocked here; reaching it through another way…") : working ? t('Signing in…') : t('Sign in to Proton')}
+        </Button>
+        {working && cancel}
+      </div>
+      <p className="text-muted-foreground text-xs">
+        <button type="button" className="text-brand font-medium hover:underline" onClick={() => window.open(PROTON_SIGNUP, '_blank')}>
+          {t('No account? Make a free one on proton.me')}
+        </button>{' '}
+        {t('(if Proton’s site doesn’t open, connect with Free WARP first).')}
+      </p>
+    </form>
+  )
+}

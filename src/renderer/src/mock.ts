@@ -1,6 +1,6 @@
 // Fake backend so the UI can run in a normal browser (npm run dev:ui).
 // Nothing here touches the network or the system.
-import type { AppState, BridgeApi, DnsFound, EmergencyTry, FirefoxInfo, CoreStatus, LogLine, OwnWaysInfo, PrepareInfo, SpeedTestStatus, TrafficStats, UpdateStatus, WarpDiagnosis, WarpFastWay, WarpNameResult, WarpSpeedFind } from '../../shared/types'
+import type { AppState, BridgeApi, DnsFound, EmergencyTry, FirefoxInfo, CoreStatus, LogLine, OwnWaysInfo, PrepareInfo, ProtonInfo, SpeedTestStatus, TrafficStats, UpdateStatus, WarpDiagnosis, WarpFastWay, WarpNameResult, WarpSpeedFind } from '../../shared/types'
 import { bestWay, OWN_KINDS, WAY_NAMES, waysToTest, type FreeKind, type Hop, type OwnKind, type Relay, type WayTest, type WayTry } from '../../shared/ways'
 
 type Listener<T> = (v: T) => void
@@ -131,6 +131,12 @@ export function createMockBridge(): BridgeApi {
     return () => set.delete(cb)
   }
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  let proton: ProtonInfo = { installed: true, step: { state: 'idle' } }
+  const protonListeners = new Set<Listener<ProtonInfo>>()
+  const setProton = (p: ProtonInfo) => {
+    proton = p
+    protonListeners.forEach((l) => l(structuredClone(p)))
+  }
   /** One entry per network, and one for the combined tunnel, like the real app. */
   const follow = () => {
     if (status.state !== 'running') return
@@ -432,8 +438,21 @@ export function createMockBridge(): BridgeApi {
     saveKit: async () => ({ folder: 'E:\\', installer: true }),
     openKit: async () => ({ servers: 3, publicConfigs: 8, bridges: 12, ways: ['dns'] }),
     useAdvanced: async (hops, relay) => selectWay(hops, relay, true),
+    protonInfo: async () => structuredClone(proton),
+    protonSignIn: async (user) => {
+      setProton({ ...proton, step: { state: 'routing', via: 'WARP' } })
+      await wait(1200)
+      setProton({ ...proton, step: { state: 'working' } })
+      await wait(800)
+      setProton({ installed: true, user, step: { state: 'idle' } })
+    },
+    protonCode: async () => setProton({ ...proton, step: { state: 'working' } }),
+    protonCancel: async () => setProton({ ...proton, step: { state: 'idle' } }),
+    protonSignOut: async () => setProton({ installed: true, step: { state: 'idle' } }),
+    onProtonInfo: sub(protonListeners),
     freePlaces: async (kind) => {
       await wait(400)
+      if (kind === 'proton') return proton.user ? ['NL', 'US', 'JP', 'RO', 'PL'].map((c) => ({ code: c, country: c, name: c })) : []
       if (kind === 'vpngate') return ['JP', 'KR', 'US', 'RU', 'TH', 'VN', 'DE', 'LT'].map((c) => ({ code: c, country: c, name: c }))
       return kind === 'opera'
         ? [{ code: 'EU', name: 'Europe' }, { code: 'AM', name: 'Americas' }, { code: 'AS', name: 'Asia' }]

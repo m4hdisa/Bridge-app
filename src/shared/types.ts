@@ -2,7 +2,7 @@
 import type { FreeKind, Hop, OwnKind, Relay, WayKind, WayTest } from './ways'
 import type { PublicMeasured } from './publicscore'
 
-export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp' | 'firefox' | 'psiphon' | 'lantern' | 'opera' | 'veepn' | 'onevpn' | 'vpngate' | 'tor' | 'friend' | 'google' | 'dns' | 'emergency' | 'chain' | 'autofree'
+export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp' | 'firefox' | 'psiphon' | 'lantern' | 'proton' | 'opera' | 'veepn' | 'onevpn' | 'vpngate' | 'tor' | 'friend' | 'google' | 'dns' | 'emergency' | 'chain' | 'autofree'
 
 /** A sing-box outbound object, without its `tag` (the tag is assigned when the config is built). */
 export type Outbound = Record<string, unknown> & { type: Protocol }
@@ -82,6 +82,28 @@ export interface FirefoxSignIn {
   errorCode?: string
   /** A data: URL of the CAPTCHA image, for need_captcha. */
   captcha?: string
+}
+
+/**
+ * Where signing in to Proton VPN stands. `routing`: Proton's site is blocked here, so Bridge opens another of its
+ * ways to reach it (`via` is the one being tried). `code`: a code from an authenticator app is needed (`again`:
+ * the last one didn't work). `check`: Proton's own check that a person is signing in, in a window of its own.
+ * `failed`: `code` is Proton's number for the error, or -1 (Proton unreachable) or -2 (it took too long).
+ */
+export type ProtonStep =
+  | { state: 'idle' }
+  | { state: 'working' }
+  | { state: 'routing'; via?: string }
+  | { state: 'code'; again?: boolean }
+  | { state: 'check' }
+  | { state: 'failed'; why: string; code?: number }
+
+/** Proton VPN with the user's own account: who is signed in (never the password), and where signing in stands. */
+export interface ProtonInfo {
+  /** bridge-proton.exe ships with Bridge; false only in a broken install. */
+  installed: boolean
+  user?: string
+  step: ProtonStep
 }
 
 /** "aether" runs the built-in free WARP server (Cloudflare WARP, through the Aether core). */
@@ -738,7 +760,16 @@ export interface BridgeApi {
   findDns(near: boolean): Promise<DnsFound>
   onDnsFound(cb: (f: DnsFound) => void): () => void
   /** Opera's, VeePN's and VPN Gate's locations. Asks the network when none are known yet. */
-  freePlaces(kind: PlacesKind): Promise<WayPlace[]>
+  freePlaces(kind: PlacesKind | 'proton'): Promise<WayPlace[]>
+  /** Proton VPN: who is signed in, and where a sign-in stands. Changes arrive through onProtonInfo. */
+  protonInfo(): Promise<ProtonInfo>
+  /** Starts signing in; the password goes to Proton's sign-in once and is never kept. */
+  protonSignIn(user: string, password: string): Promise<void>
+  /** The code from the authenticator app, or a recovery code. */
+  protonCode(code: string): Promise<void>
+  protonCancel(): Promise<void>
+  protonSignOut(): Promise<void>
+  onProtonInfo(cb: (info: ProtonInfo) => void): () => void
   getTorBridges(): Promise<TorBridges>
   setTorBridges(text: string): Promise<TorBridges>
   /** Each bridge's real handshake, fastest first. */

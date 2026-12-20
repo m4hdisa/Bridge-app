@@ -224,6 +224,8 @@ export function Home({ state, status, stats, run, go }: PageProps) {
                       if (kind === 'warp') return api.addWarpServer()
                       if (kind === 'emergency') return api.useEmergency()
                       if (kind === 'autofree') return api.useAutoFree()
+                      // Proton VPN needs the user's own account first; its row on the Servers page signs in.
+                      if (kind === 'proton') return (await api.protonInfo()).user ? api.useFreeWay('proton') : go('servers')
                       if (kind !== 'firefox') return api.useFreeWay(kind as FreeKind)
                       // It needs a Mozilla account first; its card asks for one.
                       await api.addFirefoxServer()

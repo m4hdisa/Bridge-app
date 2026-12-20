@@ -1,7 +1,7 @@
 // Downloads the sing-box core, the Xray core, the Aether core (free WARP server), Arman VPN's core
 // (Firefox VPN) and the Iran routing rule-sets into resources/.
 // Usage: node scripts/fetch-core.mjs [sing-box version] [xray version] [aether version]
-// FETCH_ONLY=aether (or a comma list of core, xray, aether, tor, arman, perapp, hello, free, lantern, ownways, rules) fetches just
+// FETCH_ONLY=aether (or a comma list of core, xray, aether, tor, arman, perapp, hello, free, lantern, proton, ownways, rules) fetches just
 // those; Bridge's own helpers need Go, so updating one core this way leaves them alone.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -301,6 +301,37 @@ function buildFree() {
   console.log(`Free networks helper -> ${freeDir}`)
 }
 
+// Proton VPN with the user's own account (see src/main/proton.ts): Bridge's own bridge-proton.exe, built here from
+// native/proton (the same source as the Android app's libproton.so).
+const protonDir = join(root, 'resources', 'proton')
+
+function buildProton() {
+  rmSync(protonDir, { recursive: true, force: true })
+  mkdirSync(protonDir, { recursive: true })
+  console.log('Building bridge-proton.exe')
+  execFileSync(goTool(), ['build', '-trimpath', '-buildvcs=false', '-ldflags', '-s -w -buildid=', '-o', join(protonDir, 'bridge-proton.exe'), '.'], {
+    cwd: join(root, 'native', 'proton'),
+    env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' },
+    stdio: 'inherit'
+  })
+  // gVisor's own copy of the Apache License, from the module the build just used.
+  const gvisor = execFileSync(goTool(), ['list', '-m', '-f', '{{.Dir}}', 'gvisor.dev/gvisor'], { cwd: join(root, 'native', 'proton'), encoding: 'utf8' }).trim()
+  cpSync(join(gvisor, 'LICENSE'), join(protonDir, 'LICENSE-Apache-2.0.txt'))
+  writeFileSync(
+    join(protonDir, 'SOURCE.txt'),
+    [
+      "bridge-proton.exe: part of Bridge (GPL-3.0-or-later), source in native/proton. It signs in with the user's own",
+      "  Proton account and connects to Proton VPN's WireGuard servers, as Proton's own apps do (github.com/ProtonVPN, GPL-3.0).",
+      'Built on go-srp (github.com/ProtonMail/go-srp, MIT, Copyright Proton AG) with go-crypto and bcrypt of Proton',
+      '  (BSD-3-Clause), wireguard-go (golang.zx2c4.com/wireguard, MIT, Copyright WireGuard LLC), gVisor (Apache-2.0,',
+      '  LICENSE-Apache-2.0.txt) and golang.org/x/crypto, x/net and x/sys (BSD-3-Clause, Copyright The Go Authors).',
+      'Proton and Proton VPN are trademarks of Proton AG. Bridge is not made, sponsored or endorsed by Proton AG.',
+      ''
+    ].join('\r\n')
+  )
+  console.log(`Proton VPN helper -> ${protonDir}`)
+}
+
 // Lantern (see src/main/ways.ts): bridge-lantern.exe, radiance with native/lantern/main.go.
 const lanternDir = join(root, 'resources', 'lantern')
 
@@ -433,6 +464,7 @@ if (wanted('perapp')) await fetchPerApp()
 if (wanted('hello')) buildHello()
 if (wanted('free')) buildFree()
 if (wanted('lantern')) buildLantern()
+if (wanted('proton')) buildProton()
 if (wanted('ownways')) await fetchOwnWays()
 if (wanted('rules')) await fetchRules()
 for (const f of ['masterdnsvpn.exe', 'masterdnsvpn.toml', 'mhrv-rs.exe', 'Code.gs']) if (!existsSync(join(ownWaysDir, f))) throw new Error(`${f} missing after extraction`)
@@ -443,6 +475,7 @@ if (!existsSync(join(aetherDir, 'pt', 'psiphon-tunnel-core.exe'))) throw new Err
 for (const f of ['tor.exe', 'lyrebird.exe', 'pt_config.json', 'geoip']) if (!existsSync(join(torDir, f))) throw new Error(`${f} missing after extraction`)
 if (!existsSync(join(freeDir, 'bridge-free.exe'))) throw new Error('bridge-free.exe missing after the build')
 if (!existsSync(join(lanternDir, 'bridge-lantern.exe'))) throw new Error('bridge-lantern.exe missing after the build')
+if (!existsSync(join(protonDir, 'bridge-proton.exe'))) throw new Error('bridge-proton.exe missing after the build')
 if (!existsSync(join(foxDir, 'bridge-fox.exe'))) throw new Error('bridge-fox.exe missing after extraction')
 if (!existsSync(join(perAppDir, 'bridge-perapp.exe'))) throw new Error('bridge-perapp.exe missing after the build')
 if (!existsSync(join(helloDir, 'bridge-hello.exe'))) throw new Error('bridge-hello.exe missing after the build')

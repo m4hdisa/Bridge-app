@@ -1017,6 +1017,38 @@ export const fa: Record<string, string> = {
   'Show password': 'نمایش رمز',
   'Hide password': 'پنهان کردن رمز',
 
+  // Proton VPN, with the user's own account (the wording of the Android app)
+  'Proton VPN with your own Proton account; the free plan is enough.': 'Proton VPN با حساب Proton خودتان؛ حساب رایگان کافی است.',
+  "Proton VPN's WireGuard servers, with your own Proton account; the free plan has no data limit. Bridge keeps only the sign-in, never your password. WireGuard works only on your own internet, not inside another tunnel, and some networks block it. Not made or endorsed by Proton.":
+    'سرورهای WireGuard ‏Proton VPN، با حساب Proton خودتان؛ حساب رایگان محدودیت حجم ندارد. Bridge فقط ورود را نگه می‌دارد و رمز شما را هرگز ذخیره نمی‌کند. WireGuard فقط روی اینترنت خود شما کار می‌کند، نه داخل یک تونل دیگر، و بعضی شبکه‌ها آن را می‌بندند. ساخته یا تأییدشده‌ی Proton نیست.',
+  'Needs a Proton account': 'حساب Proton می‌خواهد',
+  'E-mail or user name': 'ایمیل یا نام کاربری',
+  'Sign in to Proton': 'ورود به Proton',
+  "Proton's site is blocked here; reaching it through another way…": 'سایت Proton اینجا بسته است؛ از راه دیگری به آن وصل می‌شود…',
+  'Code from your authenticator app, or a recovery code': 'کد برنامه‌ی احراز هویت، یا کد بازیابی',
+  'Send the code': 'فرستادن کد',
+  'Signed in as {user}': 'وارد شده با {user}',
+  'No account? Make a free one on proton.me': 'حساب ندارید؟ در proton.me یک حساب رایگان بسازید',
+  '(if Proton’s site doesn’t open, connect with Free WARP first).': '(اگر سایت Proton باز نشد، اول با WARP رایگان وصل شوید).',
+  'Proton wants to make sure you are a person. Finish its check in the window that opened.': 'Proton می‌خواهد مطمئن شود که شما انسان هستید. بررسی‌اش را در پنجره‌ای که باز شد تمام کنید.',
+  "Didn't sign in: {why}": 'وارد نشد: {why}',
+  'Signed in to Proton VPN': 'وارد Proton VPN شدید',
+  "That code didn't work. Try again with a new one.": 'این کد کار نکرد. با کد تازه دوباره امتحان کنید.',
+  'Trying {name}…': 'در حال امتحان {name}…',
+  'This can take a few minutes.': 'این کار ممکن است چند دقیقه طول بکشد.',
+  'Wrong e-mail or password.': 'ایمیل یا رمز اشتباه است.',
+  "Proton's check didn't pass. Try again.": 'بررسی Proton رد شد. دوباره امتحان کنید.',
+  "Proton didn't accept this app right now. Try again later.": 'Proton الان این برنامه را نپذیرفت. بعداً دوباره امتحان کنید.',
+  "None of Bridge's ways reached Proton from this network.": 'هیچ‌کدام از راه‌های Bridge از این شبکه به Proton نرسید.',
+  'Signing in took too long. Try again.': 'ورود خیلی طول کشید. دوباره امتحان کنید.',
+  'Proton VPN (bridge-proton.exe) is missing; reinstall Bridge': 'Proton VPN ‏(bridge-proton.exe) پیدا نشد؛ Bridge را دوباره نصب کنید',
+  'Proton VPN only with your own account signed in.': 'Proton VPN فقط وقتی با حساب خودتان وارد شده باشید.',
+  'Connecting to Proton VPN': 'در حال اتصال به Proton VPN',
+  "Reaching Proton's site through another way": 'رسیدن به سایت Proton از راه دیگر',
+  'Sign in to Proton VPN first, on the Servers page': 'اول در صفحه‌ی سرورها وارد Proton VPN شوید',
+  'Proton VPN can only use your own internet, not another tunnel': 'Proton VPN فقط روی اینترنت خود شما کار می‌کند، نه داخل یک تونل دیگر',
+  'The code is 6 to 40 letters and digits': 'کد ۶ تا ۴۰ حرف و رقم است',
+
   // Time
   '{time} ago': '{time} پیش'
 }

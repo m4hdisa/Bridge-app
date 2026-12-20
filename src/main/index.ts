@@ -23,6 +23,7 @@ import { isWarp, isWarpConfig, newWarpConfig, newWarpServer } from './warp'
 import { isFirefox, newFirefoxServer } from './firefox'
 import { isAutoFree, isEmergency, isWay, newAutoFreeServer, newWayServer } from './ways'
 import { dnsServerScript } from './ownways'
+import { showProtonCheck } from './protoncheck'
 import { canNest, FREE_KINDS, hopsKey, INNER_KINDS, isThrough, OWN_KINDS, waysToTest, wayTitle, type FreeKind, type Hop, type OwnKind, type Relay } from '../shared/ways'
 import { normalizeSite } from '../shared/sites'
 import { AUTO_SERVER, PSIPHON_REGIONS, usesTun } from '../shared/types'
@@ -38,6 +39,7 @@ const helloHelper = join(resourcesDir, 'hello', 'bridge-hello.exe')
 const freeHelper = join(resourcesDir, 'free', 'bridge-free.exe')
 const torExe = join(resourcesDir, 'tor', 'tor.exe')
 const lanternExe = join(resourcesDir, 'lantern', 'bridge-lantern.exe')
+const protonExe = join(resourcesDir, 'proton', 'bridge-proton.exe')
 const core = new Core({
   singBox: join(resourcesDir, 'core', 'sing-box.exe'),
   xray: join(resourcesDir, 'xray', 'xray.exe'),
@@ -50,6 +52,7 @@ const core = new Core({
   ownways: join(resourcesDir, 'ownways'),
   tor: torExe,
   lantern: lanternExe,
+  proton: protonExe,
   rulesDir: join(resourcesDir, 'rules'),
   dataDir: join(dataDir, 'core')
 })
@@ -265,6 +268,8 @@ core.on('stats', (s: TrafficStats) => {
 // The SNI finder Bridge runs by itself while connected (see Core.keepSniReserve).
 core.on('warpDiagnosis', (d) => send('warpDiagnosis', d))
 core.on('firefoxInfo', (i) => send('firefoxInfo', i))
+core.proton.onChange = (i) => send('protonInfo', i)
+core.proton.showCheck = (url, port, signal) => showProtonCheck(url, port, signal, win, store.state.settings.language === 'fa')
 // Free WARP found no way through: Bridge looks for server names that get through, and once it has
 // one, connects again, unless the user has done something else meanwhile.
 core.on('warpFailed', () => {
@@ -1194,7 +1199,22 @@ handle('useAdvanced', (hops: Hop[], relay?: Relay) => {
   if (clean.length === 2 ? !canNest(clean[0], clean[1]) : clean.length !== 1 || !INNER_KINDS.includes(clean[0].kind)) throw new Error('These two can not run one inside the other')
   return selectWay(clean, clean.length === 1 ? (cleanRelay(relay) ?? 'auto') : undefined, true)
 })
-handle('freePlaces', (kind: PlacesKind) => (kind === 'opera' || kind === 'veepn' || kind === 'onevpn' || kind === 'vpngate' || kind === 'lantern' ? core.free.findPlaces(kind) : []))
+handle('freePlaces', (kind: PlacesKind | 'proton') => (kind === 'proton' ? core.proton.findPlaces() : kind === 'opera' || kind === 'veepn' || kind === 'onevpn' || kind === 'vpngate' || kind === 'lantern' ? core.free.findPlaces(kind) : []))
+// Proton VPN with the user's own account: the password goes to Proton's sign-in once and is never kept.
+handle('protonInfo', () => core.proton.info())
+handle('protonSignIn', (user: string, password: string) => core.proton.signIn(String(user ?? ''), String(password ?? '')))
+handle('protonCode', (code: string) => {
+  const clean = String(code ?? '').replace(/\s/g, '')
+  if (!/^[\x21-\x7e]{6,40}$/.test(clean)) throw new Error('The code is 6 to 40 letters and digits')
+  core.proton.code(clean)
+})
+handle('protonCancel', () => core.proton.cancel())
+handle('protonSignOut', async () => {
+  // Signed out, Proton VPN can't stay the connection in use.
+  const entry = store.state.servers.find((s) => s.protocol === 'proton' && s.way)
+  if (entry && core.status.serverId === entry.id && core.status.state !== 'stopped') await core.stop()
+  core.proton.signOut()
+})
 handle('getTorBridges', () => ({ own: core.free.ownBridges }))
 handle('setTorBridges', (text: string) => ({ own: core.free.setOwnBridges(String(text ?? '')) }))
 handle('testTorBridges', async () => {
@@ -1207,7 +1227,8 @@ handle('stopWayTest', () => core.stopWayTest())
 handle('testWays', async () => {
   // Firefox VPN only for someone who is signed in to it. Never their own servers or public configs.
   const firefox = store.state.servers.some(isFirefox) && (await core.firefox.info().then((i) => i.accounts.some((a) => a.status === 'ready' || a.active), () => false))
-  const test = await core.testWays(waysToTest(firefox), (t) => send('wayTest', t))
+  // Proton VPN, likewise, only for someone signed in to it with their own account; and only by itself.
+  const test = await core.testWays(waysToTest(firefox, core.proton.installed && !!core.proton.user), (t) => send('wayTest', t))
   const best = test.best === undefined ? undefined : test.tries[test.best]
   // Not when Bridge was told to connect meanwhile: that choice stays.
   if (best && core.status.state === 'stopped') await useHops(best.hops)
@@ -1516,6 +1537,8 @@ app.on('before-quit', (e) => {
   quitting = true
   discord.dispose()
   void core.firefox.quit()
+  // A sign-in still going ends with Bridge: its program and its way in.
+  core.proton.cancel()
   if (core.status.state !== 'stopped') {
     e.preventDefault()
     void core.stop().finally(() => app.quit())

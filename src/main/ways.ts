@@ -17,7 +17,7 @@ import { freePort } from './system'
 const LANTERN_READY_MS = 120_000
 
 /** The advanced connection's link, and the ones of the networks: only a mark, they can't be shared. */
-const LINKS: Record<FreeKind | OwnKind | 'emergency' | 'chain' | 'autofree', string> = { onevpn: 'onevpn://vpn', autofree: 'bridge://free-auto', friend: 'psiphon://friend', google: 'bridge://google', dns: 'bridge://dns', emergency: 'bridge://emergency', psiphon: 'psiphon://network', opera: 'opera://vpn', veepn: 'veepn://vpn', vpngate: 'vpngate://network', lantern: 'lantern://network', tor: 'tor://network', chain: 'bridge://combined' }
+const LINKS: Record<FreeKind | OwnKind | 'emergency' | 'chain' | 'autofree', string> = { onevpn: 'onevpn://vpn', autofree: 'bridge://free-auto', friend: 'psiphon://friend', google: 'bridge://google', dns: 'bridge://dns', emergency: 'bridge://emergency', psiphon: 'psiphon://network', opera: 'opera://vpn', veepn: 'veepn://vpn', vpngate: 'vpngate://network', lantern: 'lantern://network', proton: 'proton://vpn', tor: 'tor://network', chain: 'bridge://combined' }
 
 /** The server entry of one of these networks, or the advanced connection's (`chain`, always with two hops). */
 export function newWayServer(id: string, hops: Hop[], relay?: Relay, chain = hops.length > 1): ServerProfile {
@@ -158,7 +158,7 @@ export class FreeWays {
     private readonly kill: (child?: ChildProcess) => Promise<void>
   ) {}
 
-  installed(kind: Exclude<FreeKind, 'psiphon'>): boolean {
+  installed(kind: Exclude<FreeKind, 'psiphon' | 'proton'>): boolean {
     const exe = kind === 'tor' ? this.torExe : kind === 'lantern' ? this.lanternExe : this.exe
     return !!exe && existsSync(exe)
   }
