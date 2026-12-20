@@ -49,7 +49,8 @@ execFileSync(rcedit, [
   '--set-product-version', version,
   '--set-version-string', 'FileDescription', 'Bridge Setup',
   '--set-version-string', 'ProductName', 'Bridge',
-  '--set-version-string', 'LegalCopyright', 'GPL-3.0-or-later',
+  '--set-version-string', 'CompanyName', 'm4hdisa',
+  '--set-version-string', 'LegalCopyright', 'Copyright (C) 2026 m4hdisa. GPL-3.0-or-later',
   '--set-version-string', 'OriginalFilename', `Bridge Setup ${version}.exe`
 ])
 

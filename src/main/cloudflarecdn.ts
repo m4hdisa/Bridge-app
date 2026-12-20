@@ -4,6 +4,8 @@
 // Cloudflare picks the origin by the server name, not by the address dialled. Only what the
 // official cores understand is used: its upload tricks need patterniha's own Xray build.
 
+import { writtenPort } from './parser'
+
 /** A Cloudflare address that answers on Iranian networks, which every converted config dials. */
 export const CLOUDFLARE_ADDRESS = '188.114.98.0'
 /** Cloudflare's HTTPS ports, which all lead to port 443, and its plain HTTP ones. */
@@ -34,7 +36,7 @@ export function toCloudflare(link: string): string | undefined {
   const security = (params.get('security') ?? '').toLowerCase()
   const transport = (params.get('type') ?? 'tcp').toLowerCase()
   const host = (params.get('host') ?? '').split(',')[0].trim()
-  const port = url.port || (security === 'tls' ? '443' : '80')
+  const port = String(writtenPort(link) ?? (url.port || (security === 'tls' ? '443' : '80')))
   if (!url.username || !host || !TRANSPORTS.has(transport) || !['', 'tls', 'none'].includes(security)) return undefined
   if (TLS_PORTS.has(port) ? security !== 'tls' : !HTTP_PORTS.has(port) || security === 'tls') return undefined
   const out = new URLSearchParams()

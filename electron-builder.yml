@@ -1,5 +1,6 @@
 appId: app.bridge.client
 productName: Bridge
+copyright: Copyright (C) 2026 m4hdisa. GPL-3.0-or-later
 directories:
   output: dist
 files:
@@ -35,6 +36,8 @@ extraResources:
     to: tor
   - from: resources/lantern
     to: lantern
+  - from: resources/proton
+    to: proton
   - from: resources/ownways
     to: ownways
   - from: resources/icon.png
