@@ -29,7 +29,7 @@ import { OwnWays } from './ownways'
 import { ProtonVpn } from './proton'
 import { emergencyOrder, isSlowWay, raceWays, type Candidate, type EmergencyMemory } from './emergency'
 import { SteadyTunnel, SwitchPort } from './steady'
-import { autoOrder, FREE_KINDS, hopsKey, isThrough, relayOrder, WAY_NAMES, wayScore, type FreeKind, type Hop, type Relay, type Through, type WayKind, type WayTest, type WayTry } from '../shared/ways'
+import { autoOrder, FREE_KINDS, hopsKey, isConfigThrough, isThrough, relayHop, relayOrder, WAY_NAMES, wayScore, type FreeKind, type Hop, type Relay, type Through, type WayKind, type WayTest, type WayTry } from '../shared/ways'
 import { HEALTH_INTERVAL_MS, usesTun, WARP_FIREFOX, WARP_FULL_SPEED_REGIONS, warpFullSpeedRegion } from '../shared/types'
 import type { PublicMeasured } from '../shared/publicscore'
 import type { AppRoute, AppRule, AppTraffic, CoreStatus, EmergencyTry, FirefoxInfo, HealthCheck, LogLine, MtuResult, ServerProfile, Settings, SpeedPath, SpeedResult, SpeedTestResult, TrafficStats, WarpCheck, WarpDiagnosis, WarpFirefox, WarpSpeedFind, WarpSpeedTry, WarpFound, WarpMethod, WarpNameResult, WarpNames } from '../shared/types'
@@ -68,6 +68,16 @@ export interface CorePaths {
 }
 
 /** "WARP → Opera", as the log and the connecting steps say it. */
+/**
+ * What one of the user's own configs goes through on a connection: its own choice (ServerProfile.through)
+ * first, else "Your configs go through" (Settings.through). Undefined goes straight.
+ */
+function throughOf(server: ServerProfile, settings: Settings): Exclude<Through, ''> | `server:${string}` | undefined {
+  const own = server.through !== undefined && isConfigThrough(server.through) && server.through !== `server:${server.id}` ? server.through : undefined
+  const value = own ?? (settings.through && isThrough(settings.through) ? settings.through : '')
+  return value ? (value as Exclude<Through, ''> | `server:${string}`) : undefined
+}
+
 function wayNames(hops: Hop[]): string {
   return hops.map((h) => WAY_NAMES[h.kind as Exclude<WayKind, 'server'>] ?? h.kind).join(' → ') || 'a free way'
 }
@@ -1346,7 +1356,7 @@ export class Core extends EventEmitter {
     this.progress('Trying every way')
     const won = await this.raceEmergency(this.emergencyWays(), () => this.status.state !== 'starting' || gen !== this.startGen)
     this.checkCancelled(gen)
-    if (!won) throw new Error('No way got through. Check that your internet works at all, or set up one more way on the Servers page.')
+    if (!won) throw new Error('No way got through. Check that your internet works at all, or set up one more way on the Free page.')
     const port = new SwitchPort()
     await port.open(won.opened.port)
     this.emergency = { port, way: won.way, opened: won.opened, gen, looking: false, lookedAt: 0, timer: setInterval(() => void this.findBetterEmergency(), EMERGENCY_BETTER_MS) }
@@ -1431,7 +1441,10 @@ export class Core extends EventEmitter {
    * the last one's port. A single one whose relay is automatic goes through openRelayed.
    */
   private async viaWay(server: ServerProfile, gen: number): Promise<ServerProfile> {
-    const { hops, relay } = server.way!
+    const { relay } = server.way!
+    // A single way whose relay was chosen by hand: that relay opens first, then the way inside it.
+    const pinned = server.way!.hops.length === 1 ? relayHop(relay) : undefined
+    const hops = pinned ? [pinned, server.way!.hops[0]] : server.way!.hops
     const cancelled = () => this.status.state !== 'starting' || gen !== this.startGen
     const watch = (name: string, opened: Opened) => {
       // A tunnel of a test's kind is the one in use now: stopping a test must leave it alone.
@@ -1439,7 +1452,7 @@ export class Core extends EventEmitter {
       // The health check then finds nothing answering, and Bridge connects again (see watchHealth in index.ts).
       opened.child?.once('exit', (code) => this.status.state === 'running' && gen === this.startGen && this.log(`${name} stopped unexpectedly (exit code ${code})`, 'error'))
     }
-    if (hops.length === 1 && relay !== 'none') {
+    if (hops.length === 1 && relay !== 'none' && !pinned) {
       const won = await this.openRelayed(hops[0], cancelled)
       this.checkCancelled(gen)
       if (won.outer) watch(this.hopName({ kind: won.relay as WayKind }), won.outer)
@@ -1536,7 +1549,7 @@ export class Core extends EventEmitter {
     return won
   }
 
-  // ---------- "Free, auto", and the free way the user's own configs go through ----------
+  // ---------- "Auto connection", and the free way the user's own configs go through ----------
 
   /** A free way's saved choices (its location, and whether it may use a relay), from its entry on the Servers page (index.ts). */
   savedWay?: (kind: WayKind) => { location?: string; relay?: Relay } | undefined
@@ -1544,7 +1557,7 @@ export class Core extends EventEmitter {
   private get autoFile(): string {
     return join(this.paths.dataDir, 'free-auto.json')
   }
-  /** The free way "Free, auto" connected through last: it is tried first next time. */
+  /** The free way "Auto connection" connected through last: it is tried first next time. */
   private lastAuto(): WayKind | undefined {
     try {
       return (JSON.parse(readFileSync(this.autoFile, 'utf8')) as { last?: WayKind }).last
@@ -1632,6 +1645,27 @@ export class Core extends EventEmitter {
     const saved = this.savedWay?.(kind)
     const hop: Hop = { kind, location: saved?.location }
     const name = WAY_NAMES[kind as Exclude<WayKind, 'server'>] ?? kind
+    // Its relay chosen by hand: that one opens first, then the way inside it.
+    const pinned = kind === 'warp' || kind === 'firefox' ? undefined : relayHop(saved?.relay)
+    if (pinned) {
+      const outer = await this.openHop(pinned, { cancelled, progress: (text) => this.progress(text) }, () => this.openWarpApart(cancelled))
+      try {
+        if (cancelled()) throw new Cancelled()
+        this.log(`${this.hopName(pinned)} connected (local SOCKS ${outer.port}); opening ${name} through it`)
+        const opened = await this.openHop(hop, { through: outer.port, inside: pinned.kind, cancelled, progress: (text) => this.progress(text) }, () => this.openWarpApart(cancelled))
+        if (cancelled()) {
+          await opened.stop()
+          throw new Cancelled()
+        }
+        this.watchOpened(this.hopName(pinned), outer, gen)
+        this.watchOpened(name, opened, gen)
+        this.openedWay = { hops: [pinned, hop], failed: [] }
+        return opened.port
+      } catch (e) {
+        await outer.stop().catch(() => undefined)
+        throw e
+      }
+    }
     if (kind === 'warp' || kind === 'firefox' || saved?.relay === 'none') {
       const opened = await this.openHop(hop, { cancelled, progress: (text) => this.progress(text) }, () => this.openWarpApart(cancelled))
       if (cancelled()) {
@@ -1648,7 +1682,7 @@ export class Core extends EventEmitter {
     return won.opened.port
   }
 
-  /** "Free, auto": the installed free ways in turn (AUTO_FREE_ORDER, the one that worked last first) until one connects. */
+  /** "Auto connection": the installed free ways in turn (AUTO_FREE_ORDER, the one that worked last first) until one connects. */
   private async openAutoFree(cancelled: () => boolean, gen: number, carrying = false): Promise<{ kind: WayKind; port: number }> {
     // Proton VPN carries nothing but its own line, so not when the user's own configs go through Auto.
     const order = autoOrder(this.lastAuto()).filter((k) => this.wayInstalled(k) && !(carrying && k === 'proton'))
@@ -1681,22 +1715,35 @@ export class Core extends EventEmitter {
 
   /** The local SOCKS port of the free way the user's own configs go through on this connection (Settings.through), if they do. */
   private throughPort?: number
+  /** What the connection's config goes through, as throughOf gave it ('' straight). */
+  private throughFor = ''
 
   /**
    * Opens the free way the user's own configs go through. If it doesn't connect, connecting stops there:
    * the config never goes straight instead, which the user chose against.
    */
-  private async openThrough(kind: Exclude<Through, ''>, gen: number): Promise<{ hops: Hop[]; port: number }> {
+  private async openThrough(kind: Exclude<Through, ''> | `server:${string}`, gen: number): Promise<{ hops: Hop[]; port: number }> {
     const cancelled = () => this.status.state !== 'starting' || gen !== this.startGen
-    const name = kind === 'auto' ? 'Free, auto' : WAY_NAMES[kind]
-    this.log(`Your configs go through ${name}: opening it first`)
-    this.progress(`Opening ${name} for your config`, kind === 'auto' ? undefined : [{ kind }])
+    const own: Hop | undefined = kind.startsWith('server:') ? { kind: 'server', serverId: kind.slice(7) } : undefined
+    const name = own ? this.hopName(own) : kind === 'auto' ? 'Auto connection' : WAY_NAMES[kind as Exclude<Through, '' | 'auto'>]
+    this.log(`Your config goes through ${name}: opening it first`)
+    this.progress(`Opening ${name} for your config`, kind === 'auto' ? undefined : [own ?? { kind: kind as WayKind }])
     try {
       let port: number
-      if (kind === 'auto') port = (await this.openAutoFree(cancelled, gen, true)).port
+      if (own) {
+        // Another of the user's own configs carries this one: it opens on a local port of its own, straight.
+        const opened = await this.openHop(own, { cancelled }, () => this.openWarpApart(cancelled))
+        if (cancelled()) {
+          await opened.stop()
+          throw new Cancelled()
+        }
+        this.watchOpened(name, opened, gen)
+        this.openedWay = { hops: [own], failed: [] }
+        port = opened.port
+      } else if (kind === 'auto') port = (await this.openAutoFree(cancelled, gen, true)).port
       else {
-        if (!this.wayInstalled(kind)) throw new Error(`${name} is not installed`)
-        port = await this.openFreeAlone(kind, cancelled, gen)
+        if (!this.wayInstalled(kind as WayKind)) throw new Error(`${name} is not installed`)
+        port = await this.openFreeAlone(kind as WayKind, cancelled, gen)
       }
       this.checkCancelled(gen)
       // What really carries it (a relay too, when it needed one), for the path on the Dashboard.
@@ -3761,7 +3808,7 @@ export class Core extends EventEmitter {
     this.throughPort = undefined
     this.warpRelayed = undefined
     this.endEmergency()
-    this.relayAuto = server.way?.hops.length === 1 && server.way.relay !== 'none'
+    this.relayAuto = server.way?.hops.length === 1 && server.way.relay !== 'none' && !relayHop(server.way.relay)
     const gen = ++this.startGen
     // A way opened for an update uses the same programs and folders; it ends now.
     if (this.sideWay) await Promise.race([this.sideWay, new Promise((r) => setTimeout(r, 8000))])
@@ -3804,16 +3851,18 @@ export class Core extends EventEmitter {
       // The tunnels of a way open on local ports and need nothing of what is read below, which takes about 2 s.
       const ways = usesWay ? timed('tunnels', isEmergency(server) ? this.viaEmergency(server, gen) : isAutoFree(server) ? this.viaAutoFree(server, gen) : this.viaWay(server, gen)) : undefined
       ways?.catch(() => undefined)
-      // One of the user's own configs, set to go through a free way (Settings.through): that way opens first.
-      const throughKind = !usesWarp && !usesFirefox && !usesWay && settings.through && isThrough(settings.through) ? (settings.through as Exclude<Through, ''>) : undefined
+      // One of the user's own configs, set to go through a free way (its own choice first, else Settings.through): that way opens first.
+      const throughKind = !usesWarp && !usesFirefox && !usesWay ? throughOf(server, settings) : undefined
+      this.throughFor = throughKind ?? ''
       const throughOpen = throughKind ? timed('free way first', this.openThrough(throughKind, gen)) : undefined
       throughOpen?.catch(() => undefined)
       const ownServer = throughOpen
         ? Promise.all([throughOpen, pinning]).then(([w, [m]]) => {
             this.throughPort = w.port
             this.openedWay = { hops: [...w.hops, { kind: 'server', serverId: server.id }], failed: [] }
-            this.log(`${server.name} connects through ${wayNames(w.hops)} (local SOCKS ${w.port})`)
-            this.progress(`Connecting your config through ${wayNames(w.hops)}`, this.openedWay.hops)
+            const via = w.hops.map((h) => this.hopName(h)).join(' → ') || wayNames(w.hops)
+            this.log(`${server.name} connects through ${via} (local SOCKS ${w.port})`)
+            this.progress(`Connecting your config through ${via}`, this.openedWay.hops)
             return m
           })
         : undefined
@@ -4294,8 +4343,8 @@ export class Core extends EventEmitter {
     const api = this.api
     if (!api || !this.canSwitchTo(server.id)) return false
     if (this.status.serverId === server.id) return true
-    // The user's configs should go through a free way, and this connection doesn't: connecting again opens it.
-    if (this.settings?.through && !this.throughPort) return false
+    // What this config goes through differs from what the running connection opened: connecting again opens the right one.
+    if (this.settings && (throughOf(server, this.settings) ?? '') !== this.throughFor) return false
     await clashPut(api, '/proxies/proxy', { name: serverTag(server.id) })
     // A server kept ready may not work right now (its address changed, or it went down): then
     // connecting to it from scratch is the honest answer, instead of a VPN that silently carries nothing.
@@ -4361,6 +4410,7 @@ export class Core extends EventEmitter {
     this.warpFirefox = undefined
     this.foxPsiphon = undefined
     this.throughPort = undefined
+    this.throughFor = ''
     void this.firefox.disconnect()
     this.dnsRelay?.stop()
     this.dnsRelay = undefined

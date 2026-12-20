@@ -1,22 +1,22 @@
 // The advanced connection: the whole way from this computer to the sites, drawn, with each part a choice.
-// A folded card on the Servers page; on the Dashboard, the connection panel itself while it is the one chosen.
+// A tile on the Free page, its settings in the panel beside the grid; on the Dashboard, the connection panel itself while it is the one chosen.
 import { useState, type ReactNode } from 'react'
-import { Check, Globe, Monitor, Shuffle, SlidersHorizontal, Unplug } from 'lucide-react'
+import { ChevronRight, Globe, Monitor, Shuffle, SlidersHorizontal, Unplug } from 'lucide-react'
 import type { AppState, CoreStatus, ServerProfile } from '../../../shared/types'
 import { canNest, INNER_KINDS, isOwnKind, OUTER_KINDS, WAY_PRESETS, type Hop, type Relay, type WayKind } from '../../../shared/ways'
 import { api, type PageProps } from '../App'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
 import { countryName, RoundFlag } from '@/components/common'
-import { FoldButton, foldedCard, foldedHeader, foldTitle } from '@/components/Fold'
-import { directLabel, ExitNote, hasPlaces, HopPlace, hopName, HopsLabel, Path, WayIcon, type PathState, type PathStop } from '@/components/Ways'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { directLabel, ExitNote, hasPlaces, HopPlace, hopName, HopsLabel, InPanel, Path, WayIcon, WayPanel, WayTile, type OpenWay, type PathState, type PathStop } from '@/components/Ways'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from '@/components/ui/select'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/misc'
 
 /** A choice under a picture: a soft button, as wide as its neighbours. */
 export const quiet = 'h-9 w-full min-w-0 gap-1.5 rounded-lg border-transparent bg-muted/60 ps-3 pe-2.5 font-medium shadow-none hover:bg-muted @max-[34rem]:gap-0.5 @max-[34rem]:ps-2 @max-[34rem]:pe-1 @max-[34rem]:text-xs'
+
+/** A choice in the advanced connection's window: an ordinary select box, full width. */
+const plain = 'h-9 w-full min-w-0'
 
 /** Where the relay leaves from: small, beside the word "Relay". */
 const small = 'h-6 w-auto min-w-0 max-w-32 gap-0.5 rounded-md border-transparent bg-muted/50 ps-2 pe-1.5 text-xs font-normal shadow-none hover:bg-muted @max-[34rem]:ps-1.5 @max-[34rem]:pe-1'
@@ -37,6 +37,7 @@ function Choice({ icon, children }: { icon: ReactNode; children: ReactNode }) {
 }
 
 function PartSelect(props: {
+  className?: string
   value: string
   /** Its name in the picture. */
   shown: string
@@ -48,10 +49,10 @@ function PartSelect(props: {
   disabled?: boolean
   onChange: (value: string) => void
 }) {
-  const { value, shown, label, first, kinds, own, allowed, disabled, onChange } = props
+  const { className, value, shown, label, first, kinds, own, allowed, disabled, onChange } = props
   return (
     <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger className={quiet} aria-label={label}>
+      <SelectTrigger className={className ?? quiet} aria-label={label}>
         <span className="truncate">{shown}</span>
       </SelectTrigger>
       <SelectContent>
@@ -148,8 +149,8 @@ function useAdvanced({ state, status, run, live }: Props & { live?: boolean }) {
 }
 
 /** The way itself, drawn; pressing a name changes that part of it. */
-function Drawing({ a, run, presets }: { a: ReturnType<typeof useAdvanced>; run: PageProps['run']; presets?: boolean }) {
-  const { servers, settings, carrier, tunnel, choose, setTunnel, alone, path, on, outer, exit, ping, own, ownInside, usable, why } = a
+function Drawing({ a, run }: { a: ReturnType<typeof useAdvanced>; run: PageProps['run'] }) {
+  const { servers, settings, carrier, tunnel, choose, setTunnel, alone, path, on, outer, exit, ping, own, ownInside, usable } = a
   const auto = carrier === 'auto'
   const connecting = path === 'connecting'
   // Automatic: the relay in use or being tried stands here by its own name.
@@ -237,8 +238,15 @@ function Drawing({ a, run, presets }: { a: ReturnType<typeof useAdvanced>; run: 
         }}
       />
 
-      {presets && (
-        <div className="flex flex-wrap items-center gap-2 border-t pt-4">
+    </>
+  )
+}
+
+/** Combinations worth trying first, each with its reason. */
+function Presets({ a }: { a: ReturnType<typeof useAdvanced> }) {
+  const { carrier, tunnel, choose, usable, why } = a
+  return (
+        <div className="flex flex-wrap items-center gap-2">
           <span className="text-muted-foreground me-1 text-xs">{t('Good combinations')}</span>
           {WAY_PRESETS.filter((p) => usable({ kind: p.outer })).map((p) => {
             const chosen = typeof carrier === 'object' && carrier.kind === p.outer && tunnel.kind === p.inner
@@ -260,8 +268,6 @@ function Drawing({ a, run, presets }: { a: ReturnType<typeof useAdvanced>; run: 
           })}
           {why && <span className="text-muted-foreground text-xs">{t(why)}</span>}
         </div>
-      )}
-    </>
   )
 }
 
@@ -283,47 +289,73 @@ export function leaveAdvanced(state: AppState): Promise<void> {
   return isOwnKind(tunnel.kind) ? api.useOwnWay(tunnel.kind) : api.useFreeWay(tunnel.kind, tunnel.location)
 }
 
-/** On the Servers page: folded at first, since most people never need it. */
-export function AdvancedCard(props: Props) {
-  const [folded, setFolded] = useState(true)
+/**
+ * On the Free page: a tile across the grid; chosen, its settings show in the panel beside it. There the relay, the tunnel and where it
+ * leaves are chosen as plain choices, the path is drawn under "Show the path", and the good combinations
+ * are a click away. Nothing changes until Use.
+ */
+export function AdvancedTile(props: Props & { open: OpenWay }) {
+  const shown = props.open.id === 'chain'
   const a = useAdvanced(props)
-  const { servers, inUse, outer, tunnel, use } = a
+  const { servers, carrier, tunnel, choose, setTunnel, alone, inUse, outer, own, ownInside, usable, exit, use } = a
+  const hops = outer ? [outer, tunnel] : [tunnel]
+  const relayShown = outer ? hopName(outer, servers) : carrier === 'auto' ? t('Automatic') : t('No relay')
+  const icon = <SlidersHorizontal className="text-brand size-5" />
   return (
-    <Card className={cn(inUse && 'border-brand/50', folded && foldedCard)}>
-      <CardHeader className={cn(folded && foldedHeader)}>
-        <CardTitle className={foldTitle} onClick={() => setFolded(!folded)}>
-          <span className="grid w-6 shrink-0 place-items-center">
-            <SlidersHorizontal className="text-brand size-5" />
-          </span>
-          <span className="shrink-0">{t('Advanced connection')}</span>
-          {folded && (
-            <span className="text-muted-foreground ms-1 min-w-0 truncate py-0.5 text-xs font-normal tracking-normal">
-              {inUse ? <HopsLabel hops={outer ? [outer, tunnel] : [tunnel]} servers={servers} /> : t('One tunnel inside another, as you like')}
-            </span>
-          )}
-        </CardTitle>
-        {!folded && <CardDescription className="max-w-[70ch]">{t('Choose each part of the way. Your provider sees only the relay; sites see only where the tunnel leaves.')}</CardDescription>}
-        <CardAction className="flex items-center gap-1">
-          {inUse ? (
-            <Badge variant="primary">
-              <Check />
-              {t('In use')}
-            </Badge>
-          ) : (
-            !folded && (
-              <Button size="sm" onClick={use}>
-                {t('Use')}
-              </Button>
-            )
-          )}
-          <FoldButton folded={folded} onToggle={() => setFolded(!folded)} />
-        </CardAction>
-      </CardHeader>
-      {!folded && (
-        <CardContent className="flex flex-col gap-4">
-          <Drawing a={a} run={props.run} presets />
-        </CardContent>
-      )}
-    </Card>
+    <>
+      <WayTile icon={icon} color="var(--brand)" title={t('Advanced connection')} line={inUse || outer ? <HopsLabel hops={hops} servers={servers} /> : <span className="truncate">{t('One tunnel inside another, as you like')}</span>} selected={inUse} shown={shown} onOpen={() => props.open.toggle('chain')} onUse={use} />
+      <InPanel show={shown}>
+      <WayPanel icon={icon} color="var(--brand)" title={t('Advanced connection')} description={t('Choose each part of the way. Your provider sees only the relay; sites see only where the tunnel leaves.')} selected={inUse} onUse={use}>
+        <div className="grid gap-3 @min-[30rem]:grid-cols-3">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <div className="text-muted-foreground text-xs font-medium">{t('Relay')}</div>
+            <PartSelect
+              className={plain}
+              value={valueOf(carrier)}
+              shown={relayShown}
+              label={t('Relay')}
+              first={
+                <SelectGroup>
+                  <SelectItem value="auto">
+                    <Choice icon={<Shuffle className="text-brand size-4" />}>{t('Automatic')}</Choice>
+                  </SelectItem>
+                  <SelectItem value="none">
+                    <Choice icon={<Unplug className="size-4" />}>{t('No relay')}</Choice>
+                  </SelectItem>
+                </SelectGroup>
+              }
+              kinds={OUTER_KINDS}
+              own={own}
+              disabled={alone}
+              allowed={(h) => usable(h) && canNest(h, tunnel)}
+              onChange={(v) => choose({ carrier: v === 'auto' || v === 'none' ? v : hopOf(v), tunnel })}
+            />
+          </div>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <div className="text-muted-foreground text-xs font-medium">{t('Tunnel')}</div>
+            <PartSelect className={plain} value={valueOf(tunnel)} shown={hopName(tunnel, servers)} label={t('Tunnel')} kinds={INNER_KINDS} own={ownInside} allowed={usable} onChange={(v) => setTunnel(hopOf(v))} />
+          </div>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <div className="text-muted-foreground text-xs font-medium">{t('Leaves from')}</div>
+            {hasPlaces(tunnel.kind) ? (
+              <HopPlace key={tunnel.kind} className={plain} shown={exit ? countryName(exit) : undefined} hop={tunnel} onChange={(location) => choose({ carrier, tunnel: { ...tunnel, location: location || undefined } })} />
+            ) : (
+              <div className="bg-muted/30 text-muted-foreground flex h-9 items-center rounded-md px-3 text-sm">{exit ? countryName(exit) : t('Where the tunnel leaves')}</div>
+            )}
+          </div>
+        </div>
+        <Presets a={a} />
+        <Collapsible className="border-t pt-3">
+          <CollapsibleTrigger className="group text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 text-sm font-medium">
+            <ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90" />
+            {t('Show the path')}
+          </CollapsibleTrigger>
+          <CollapsibleContent className="mt-3">
+            <Drawing a={a} run={props.run} />
+          </CollapsibleContent>
+        </Collapsible>
+      </WayPanel>
+      </InPanel>
+    </>
   )
 }

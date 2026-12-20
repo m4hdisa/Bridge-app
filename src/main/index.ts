@@ -24,7 +24,7 @@ import { isFirefox, newFirefoxServer } from './firefox'
 import { isAutoFree, isEmergency, isWay, newAutoFreeServer, newWayServer } from './ways'
 import { dnsServerScript } from './ownways'
 import { showProtonCheck } from './protoncheck'
-import { canNest, FREE_KINDS, hopsKey, INNER_KINDS, isThrough, OWN_KINDS, waysToTest, wayTitle, type FreeKind, type Hop, type OwnKind, type Relay } from '../shared/ways'
+import { canNest, cleanRelay, relayHop, FREE_KINDS, hopsKey, INNER_KINDS, isConfigThrough, isThrough, OWN_KINDS, waysToTest, wayTitle, type FreeKind, type Hop, type OwnKind, type Relay } from '../shared/ways'
 import { normalizeSite } from '../shared/sites'
 import { AUTO_SERVER, PSIPHON_REGIONS, usesTun } from '../shared/types'
 import type { AppRule, AppState, CoreStatus, DnsSetup, Engine, ImportResult, LogLine, PlacesKind, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, PrepareInfo, KitResult, Subscription, TrafficStats, UpdateStatus, WarpOptions } from '../shared/types'
@@ -153,7 +153,7 @@ function discordActivity(): DiscordActivity | null {
   const name = !server
     ? 'a VPN server'
     : way && !way.length && isAutoFree(server)
-      ? 'Free, auto'
+      ? 'Auto connection'
       : way
       ? wayTitle(way, server.protocol !== 'chain' || server.way!.hops.length === 1)
       : warp
@@ -311,7 +311,8 @@ function parseLinks(links: string[], keep = new Map<string, ServerProfile>()): {
     try {
       const p = parseLink(link)
       const old = keep.get(link)
-      servers.push(old ? { ...p, id: old.id, latency: old.latency } : p)
+      // What the config goes through, chosen for it alone, stays with it across updates.
+      servers.push(old ? { ...p, id: old.id, latency: old.latency, ...(old.through !== undefined ? { through: old.through } : {}) } : p)
     } catch (e) {
       skipped.push({ ...describeLink(link), reason: e instanceof Error ? e.message : String(e) })
     }
@@ -694,7 +695,7 @@ core.emergencyServers = () => {
 core.hasFirefox = () => store.state.servers.some(isFirefox)
 core.warpHelper = () => lowestLatency(ownServers()) ?? ownServers().find((s) => !isBuiltIn(s))
 core.findServer = (id) => store.state.servers.find((s) => s.id === id)
-// "Free, auto" and the way the user's configs go through open each free way with its own location and relay.
+// "Auto connection" and the way the user's configs go through open each free way with its own location and relay.
 core.savedWay = (kind) => {
   if (kind === 'firefox') return { location: store.state.servers.find(isFirefox)?.firefox?.location }
   const server = store.state.servers.find((s) => s.protocol === kind && !!s.way)
@@ -1042,6 +1043,22 @@ handle('setServerEngine', async (id: string, engine: Engine) => {
   pushState()
   if (store.state.selectedServerId === id) await reconnectIfRunning()
 })
+handle('setServerThrough', async (id: string, through?: string) => {
+  const server = store.state.servers.find((s) => s.id === id)
+  if (!server) throw new Error('Server not found')
+  if (isBuiltIn(server)) throw new Error('Only your own configs can go through another way')
+  const value = through === undefined || through === null ? undefined : isConfigThrough(through) && through !== `server:${id}` ? through : undefined
+  // Another config as the relay must exist and not itself go through this one.
+  const other = value?.startsWith('server:') ? store.state.servers.find((s) => s.id === value.slice(7)) : undefined
+  if (value?.startsWith('server:') && (!other || isBuiltIn(other) || other.through === `server:${id}`)) throw new Error('That config can\'t carry this one')
+  if (server.through === value) return
+  store.update(() => {
+    if (value === undefined) delete server.through
+    else server.through = value
+  })
+  pushState()
+  if (core.status.serverId === id && (core.status.state === 'running' || core.status.state === 'starting')) await connect()
+})
 handle('addWarpServer', async () => {
   let server = store.state.servers.find((s) => isWarp(s) && !isWarpConfig(s))
   store.update((s) => {
@@ -1120,12 +1137,16 @@ function cleanHop(h: Hop): Hop {
   return { kind: h?.kind, location, serverId: h?.kind === 'server' ? String(h.serverId ?? '') : undefined }
 }
 
-const cleanRelay = (r: unknown): Relay | undefined => (r === 'auto' || r === 'none' ? r : undefined)
 
 handle('useFreeWay', (kind: FreeKind, location?: string, relay?: Relay) => {
   if (!FREE_KINDS.includes(kind)) throw new Error('Unknown network')
   const now = store.state.servers.find((s) => s.protocol === kind)?.way?.relay
-  return selectWay([cleanHop({ kind, location })], cleanRelay(relay) ?? now)
+  const asked = cleanRelay(relay)
+  // A relay chosen by hand must be able to carry this network (Lantern none, Proton VPN only ways that carry UDP).
+  const pinned = relayHop(asked)
+  if (pinned && (!canNest(pinned, { kind }) || (pinned.kind === 'server' && !store.state.servers.some((s) => s.id === pinned.serverId && !isBuiltIn(s))))) throw new Error("That relay can't carry this way")
+  const kept = relayHop(now) && !canNest(relayHop(now)!, { kind }) ? undefined : now
+  return selectWay([cleanHop({ kind, location })], asked ?? kept)
 })
 handle('useEmergency', () => selectWay([], undefined, false))
 handle('useAutoFree', async () => {
@@ -1358,7 +1379,8 @@ handle('updateSettings', async (patch: Partial<Settings>) => {
   if (connectionPart(store.state.settings) !== before) await reconnectIfRunning()
   else if (store.state.settings.through !== throughBefore && (core.status.state === 'running' || core.status.state === 'starting')) {
     const server = store.state.servers.find((s) => s.id === core.status.serverId)
-    if (server && !isBuiltIn(server)) await connect()
+    // A config with a relay of its own doesn't follow the setting.
+    if (server && !isBuiltIn(server) && server.through === undefined) await connect()
   }
 })
 

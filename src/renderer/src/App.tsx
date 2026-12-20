@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Download, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
-import { AppWindow, GearSix, Gauge, GlobeHemisphereWest, Scroll, SquaresFour, type Icon as PhosphorIcon } from '@phosphor-icons/react'
+import { AppWindow, GearSix, Gauge, Gift, GlobeHemisphereWest, Scroll, SquaresFour, type Icon as PhosphorIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import type { AppState, CoreStatus, LogLine, TrafficStats, UpdateStatus } from '../../shared/types'
 import { errorMessage, speed } from './format'
@@ -15,6 +15,7 @@ import { Progress } from '@/components/ui/progress'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { Home } from './pages/Home'
 import { Servers } from './pages/Servers'
+import { Free } from './pages/Free'
 import { Apps } from './pages/Apps'
 import { Logs } from './pages/Logs'
 import { Tools } from './pages/Tools'
@@ -22,7 +23,7 @@ import { SettingsPage } from './pages/Settings'
 
 export const api = window.bridge
 
-export type Page = 'home' | 'servers' | 'apps' | 'tools' | 'logs' | 'settings'
+export type Page = 'home' | 'free' | 'servers' | 'apps' | 'tools' | 'logs' | 'settings'
 
 export interface PageProps {
   state: AppState
@@ -41,6 +42,7 @@ export interface PageProps {
 /** The sidebar's pages. Phosphor icons: outline normally, filled for the page you're on (Lucide has no filled set). */
 const NAV: { id: Page; label: string; icon: PhosphorIcon }[] = [
   { id: 'home', label: 'Dashboard', icon: SquaresFour },
+  { id: 'free', label: 'Free', icon: Gift },
   { id: 'servers', label: 'Servers', icon: GlobeHemisphereWest },
   { id: 'apps', label: 'Apps', icon: AppWindow },
   { id: 'tools', label: 'Tools', icon: Gauge },
@@ -302,7 +304,7 @@ export function App() {
                     ) : (
                       status.exit && <Flag code={status.exit.countryCode} className="h-3 w-4" />
                     ))}
-                  <span className="truncate">{server ? (server.way ? (server.way.hops.length ? server.way.hops : (status.hops ?? [])).map((h) => hopName(h, state.servers)).join(' + ') || (server.protocol === 'autofree' ? t('Free, auto') : t('Emergency mode')) : server.name) : t('No server selected')}</span>
+                  <span className="truncate">{server ? (server.way ? (server.way.hops.length ? server.way.hops : (status.hops ?? [])).map((h) => hopName(h, state.servers)).join(' + ') || (server.protocol === 'autofree' ? t('Auto connection') : t('Emergency mode')) : server.name) : t('No server selected')}</span>
                 </div>
                 {status.state === 'running' && (
                   <div className="tabular mt-1.5 grid grid-cols-2 gap-2 border-t pt-2 text-xs">
@@ -324,6 +326,7 @@ export function App() {
         <main className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
           <div key={page} className="animate-page-in mx-auto max-w-5xl px-8 pt-5 pb-7">
             {page === 'home' && <Home {...props} />}
+            {page === 'free' && <Free {...props} />}
             {page === 'servers' && <Servers {...props} />}
             {page === 'apps' && <Apps {...props} />}
             {page === 'logs' && <Logs {...props} />}

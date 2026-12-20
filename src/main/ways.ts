@@ -26,9 +26,9 @@ export function newWayServer(id: string, hops: Hop[], relay?: Relay, chain = hop
   return { id, name, protocol: kind, server: name, port: 0, link: LINKS[kind], outbound: { type: kind }, way: { hops, relay } }
 }
 
-/** "Free, auto": the installed free ways in turn until one connects (see viaAutoFree in core.ts). It has no hops of its own. */
+/** "Auto connection": the installed free ways in turn until one connects (see viaAutoFree in core.ts). It has no hops of its own. */
 export function newAutoFreeServer(id: string): ServerProfile {
-  return { id, name: 'Free, auto', protocol: 'autofree', server: 'Free, auto', port: 0, link: LINKS.autofree, outbound: { type: 'autofree' }, way: { hops: [] } }
+  return { id, name: 'Auto connection', protocol: 'autofree', server: 'Auto connection', port: 0, link: LINKS.autofree, outbound: { type: 'autofree' }, way: { hops: [] } }
 }
 
 export function isAutoFree(s: ServerProfile): boolean {

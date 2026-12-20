@@ -345,7 +345,7 @@ export class OwnWays {
   /** The settings that make Psiphon go only through this friend, as a file for aether's --psiphon-config. */
   friendConfig(): string {
     const { friend } = this.read()
-    if (!friend) throw new Error('Set up Psiphon through a friend first, on the Servers page')
+    if (!friend) throw new Error('Set up Psiphon through a friend first, on the Free page')
     const file = join(this.dataDir, 'friend.json')
     writeFileSync(
       file,
@@ -447,7 +447,7 @@ export class OwnWays {
   private async openGoogle(o: OpenOptions): Promise<Opened> {
     const exe = this.googleExe
     if (!exe || !existsSync(exe)) throw new Error('The Google relay (mhrv-rs.exe) is missing; reinstall Bridge')
-    if (!this.read().google?.ids.length) throw new Error('Set up the Google relay first, on the Servers page')
+    if (!this.read().google?.ids.length) throw new Error('Set up the Google relay first, on the Free page')
     const inner = await freePort()
     // What Google answers when the address, or who may open it, is wrong: waiting longer changes nothing.
     let refused = 0
@@ -518,7 +518,7 @@ export class OwnWays {
     const exe = this.dnsExe
     if (!exe || !existsSync(exe)) throw new Error('The DNS tunnel (masterdnsvpn.exe) is missing; reinstall Bridge')
     let { dns } = this.read()
-    if (!dns) throw new Error('Set up the DNS tunnel first, on the Servers page')
+    if (!dns) throw new Error('Set up the DNS tunnel first, on the Free page')
     if (!dns.resolvers?.length || Date.now() - (dns.foundAt ?? 0) > 24 * 3600_000) {
       o.progress?.('Looking for DNS servers that reach yours')
       await this.findDns(false, undefined, o.cancelled).catch(() => undefined)

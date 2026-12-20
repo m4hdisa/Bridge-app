@@ -83,7 +83,7 @@ function progressText(text: string): string {
   const auto = text.match(/^Auto: trying (.+)$/)
   if (auto) return t('Auto: trying {name}', { name: t(auto[1]) })
   const opening = text.match(/^Opening (.+) for your config$/)
-  if (opening) return t('Opening {name} for your config', { name: opening[1] === 'Free, auto' ? t('Free, auto') : t(opening[1]) })
+  if (opening) return t('Opening {name} for your config', { name: opening[1] === 'Auto connection' ? t('Auto connection') : t(opening[1]) })
   const yours = text.match(/^Connecting your config through (.+)$/)
   if (yours) return t('Connecting your config through {name}', { name: t(yours[1]) })
   const moved = text.match(/^Switching the relay: connecting (.+) through (.+)$/)
@@ -224,12 +224,12 @@ export function Home({ state, status, stats, run, go }: PageProps) {
                       if (kind === 'warp') return api.addWarpServer()
                       if (kind === 'emergency') return api.useEmergency()
                       if (kind === 'autofree') return api.useAutoFree()
-                      // Proton VPN needs the user's own account first; its row on the Servers page signs in.
-                      if (kind === 'proton') return (await api.protonInfo()).user ? api.useFreeWay('proton') : go('servers')
+                      // Proton VPN needs the user's own account first; its window on the Free page signs in.
+                      if (kind === 'proton') return (await api.protonInfo()).user ? api.useFreeWay('proton') : go('free', 'proton')
                       if (kind !== 'firefox') return api.useFreeWay(kind as FreeKind)
                       // It needs a Mozilla account first; its card asks for one.
                       await api.addFirefoxServer()
-                      go('servers')
+                      go('free', 'firefox')
                     })
                   }
                 />
@@ -470,7 +470,7 @@ function ConnectError({ error, firefox, onRetry, onEmergency, onLogs, onNames }:
       <AlertDescription>
         <p className="line-clamp-3">{errorText(error)}</p>
         {noWay && <p className="mt-1">{t('Bridge is now looking for server names that get through on your network, and connects again when it finds one.')}</p>}
-        {noWay && <p className="mt-1">{firefox ? t('Or pick Firefox VPN under Location on the Free WARP card.') : t('Or add Firefox VPN on the Servers page and sign in, then pick it under Location on the Free WARP card.')}</p>}
+        {noWay && <p className="mt-1">{firefox ? t('Or pick Firefox VPN under Location on the Free WARP card.') : t('Or add Firefox VPN on the Free page and sign in, then pick it under Location in Free WARP.')}</p>}
         <div className="mt-2 flex flex-wrap gap-2">
           <Button size="sm" onClick={onRetry}>
             {t('Try again')}
@@ -682,7 +682,7 @@ function ServerPicker({
     id: servers.find((s) => s.protocol === 'autofree')?.id ?? `${NOT_ADDED}autofree`,
     icon: <Sparkles className="text-brand size-5" />,
     color: undefined,
-    name: t('Free, auto'),
+    name: t('Auto connection'),
     note: t('Tries the free ways in turn'),
     end: undefined
   }

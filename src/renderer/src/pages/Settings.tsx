@@ -95,7 +95,7 @@ export function SettingsPage({ state, status, update, run }: PageProps) {
             </Row>
             <Row
               title={t('Ways for days when the internet is cut off')}
-              description={t('Adds a section to the Servers page: emergency mode, a kit to take along, and ways to set up beforehand. Hiding it removes nothing you set up.')}
+              description={t('Adds a section to the Free page: emergency mode, a kit to take along, and ways to set up beforehand. Hiding it removes nothing you set up.')}
             >
               <Switch checked={draft.cutoffWays} onCheckedChange={(v) => set('cutoffWays', v)} />
             </Row>

@@ -20,6 +20,7 @@ const api: BridgeApi = {
   removeServer: invoke('removeServer'),
   selectServer: invoke('selectServer'),
   setServerEngine: invoke('setServerEngine'),
+  setServerThrough: invoke('setServerThrough'),
   addWarpServer: invoke('addWarpServer'),
   setWarpMethod: invoke('setWarpMethod'),
   findWarpConfigs: invoke('findWarpConfigs'),

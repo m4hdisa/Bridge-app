@@ -332,6 +332,8 @@ export const fa: Record<string, string> = {
   Test: 'تست',
   'Use this server': 'استفاده از این سرور',
   'In use': 'در حال استفاده',
+  '{n} countries': '{n} کشور',
+  Worked: 'کار کرد',
   Use: 'استفاده',
   'Copy link': 'کپی لینک',
   'Link copied': 'لینک کپی شد',
@@ -400,7 +402,7 @@ export const fa: Record<string, string> = {
   'Monthly data left: {left}': 'حجم باقی‌مانده‌ی این ماه: \u2066{left}\u2069',
   "Uses your Mozilla account's monthly data": 'از حجم ماهانه‌ی حساب Mozilla کم می‌کند',
   'Or pick Firefox VPN under Location on the Free WARP card.': 'یا در کارت WARP رایگان، زیر «لوکیشن»، Firefox VPN را انتخاب کنید.',
-  'Or add Firefox VPN on the Servers page and sign in, then pick it under Location on the Free WARP card.': 'یا در صفحه‌ی سرورها Firefox VPN را اضافه کنید و وارد حساب شوید، بعد در کارت WARP رایگان، زیر «لوکیشن»، آن را انتخاب کنید.',
+  'Or add Firefox VPN on the Free page and sign in, then pick it under Location in Free WARP.': 'یا در صفحه‌ی رایگان Firefox VPN را اضافه کنید و وارد حساب شوید، بعد در WARP رایگان، زیر «لوکیشن»، آن را انتخاب کنید.',
   'Connecting WARP through Firefox VPN': 'اتصال WARP از راه Firefox VPN',
   "Firefox VPN didn't work; looking for another way": 'Firefox VPN جواب نداد؛ گشتن دنبال راه دیگر',
   'Whatever works now': 'هر راهی که الان کار کند',
@@ -835,8 +837,8 @@ export const fa: Record<string, string> = {
   // Emergency mode and the ways the user sets up
   'For days when the internet is cut off': 'برای روزهای قطعی اینترنت',
   'Ways for days when the internet is cut off': 'راه‌های روزهای قطعی اینترنت',
-  'Adds a section to the Servers page: emergency mode, a kit to take along, and ways to set up beforehand. Hiding it removes nothing you set up.':
-    'یک بخش به صفحه‌ی سرورها اضافه می‌کند: حالت اضطراری، بسته برای همراه بردن، و راه‌هایی که از قبل آماده می‌کنید. با مخفی کردنش چیزی که آماده کرده‌اید پاک نمی‌شود.',
+  'Adds a section to the Free page: emergency mode, a kit to take along, and ways to set up beforehand. Hiding it removes nothing you set up.':
+    'یک بخش به صفحه‌ی رایگان اضافه می‌کند: حالت اضطراری، بسته برای همراه بردن، و راه‌هایی که از قبل آماده می‌کنید. با مخفی کردنش چیزی که آماده کرده‌اید پاک نمی‌شود.',
   'Set these up while the internet is open. Emergency mode then uses them by itself.': 'این‌ها را تا اینترنت باز است آماده کنید. حالت اضطراری بعداً خودش از آن‌ها استفاده می‌کند.',
   'Emergency mode': 'حالت اضطراری',
   'Tries every way until one works, and moves to another when it is blocked.': 'همه‌ی راه‌ها را امتحان می‌کند تا یکی جواب بدهد، و اگر بسته شد سراغ بعدی می‌رود.',
@@ -850,7 +852,7 @@ export const fa: Record<string, string> = {
   'Trying every way: {name}': 'در حال امتحان همه‌ی راه‌ها: {name}',
   'Bridge starts with what worked on this network before, then tries the free ways, your own servers, the best public configs and the ways you set up below. When the one in use stops carrying traffic, Bridge looks for another while your apps stay connected. On a slow way it checks every few minutes whether a faster one opens again. The exit, and with it your IP address, can change at any moment: some sites may ask you to sign in again.':
     'Bridge از راهی شروع می‌کند که قبلاً روی همین شبکه جواب داده، بعد راه‌های رایگان، سرورهای خودتان، بهترین کانفیگ‌های عمومی و راه‌هایی که پایین آماده کرده‌اید را امتحان می‌کند. اگر راه فعلی از کار بیفتد، بدون قطع کردن برنامه‌ها دنبال راه دیگری می‌گردد. وقتی روی راه کندی باشد، هر چند دقیقه نگاه می‌کند که راه سریع‌تری باز شده یا نه. محل خروج و آی‌پی شما هر لحظه ممکن است عوض شود، برای همین شاید بعضی سایت‌ها دوباره از شما ورود بخواهند.',
-  'No way got through. Check that your internet works at all, or set up one more way on the Servers page.': 'هیچ راهی جواب نداد. ببینید اینترنت اصلاً وصل است یا نه، یا در صفحه‌ی سرورها راه دیگری آماده کنید.',
+  'No way got through. Check that your internet works at all, or set up one more way on the Free page.': 'هیچ راهی جواب نداد. ببینید اینترنت اصلاً وصل است یا نه، یا در صفحه‌ی رایگان راه دیگری آماده کنید.',
   'Psiphon through a friend': 'سایفون از طریق دوست',
   'Google relay': 'رله‌ی گوگل',
   'DNS tunnel': 'تونل DNS',
@@ -1019,8 +1021,8 @@ export const fa: Record<string, string> = {
 
   // Proton VPN, with the user's own account (the wording of the Android app)
   'Proton VPN with your own Proton account; the free plan is enough.': 'Proton VPN با حساب Proton خودتان؛ حساب رایگان کافی است.',
-  "Proton VPN's WireGuard servers, with your own Proton account; the free plan has no data limit. Bridge keeps only the sign-in, never your password. WireGuard works only on your own internet, not inside another tunnel, and some networks block it. Not made or endorsed by Proton.":
-    'سرورهای WireGuard ‏Proton VPN، با حساب Proton خودتان؛ حساب رایگان محدودیت حجم ندارد. Bridge فقط ورود را نگه می‌دارد و رمز شما را هرگز ذخیره نمی‌کند. WireGuard فقط روی اینترنت خود شما کار می‌کند، نه داخل یک تونل دیگر، و بعضی شبکه‌ها آن را می‌بندند. ساخته یا تأییدشده‌ی Proton نیست.',
+  "Proton VPN's WireGuard servers, with your own Proton account; the free plan has no data limit. Bridge keeps only the sign-in, never your password. WireGuard is blocked on many networks here, so when it doesn't answer on your own internet Bridge carries it through WARP, or through the relay you pick under Advanced. Not made or endorsed by Proton.":
+    'سرورهای WireGuard ‏Proton VPN، با حساب Proton خودتان؛ حساب رایگان محدودیت حجم ندارد. Bridge فقط ورود را نگه می‌دارد و رمز شما را هرگز ذخیره نمی‌کند. WireGuard در بسیاری از شبکه‌های اینجا مسدود است، پس وقتی روی اینترنت خودتان جواب ندهد، Bridge آن را از راه WARP یا رله‌ای که در «پیشرفته» انتخاب می‌کنید می‌برد. ساخته یا تأییدشده‌ی Proton نیست.',
   'Needs a Proton account': 'حساب Proton می‌خواهد',
   'E-mail or user name': 'ایمیل یا نام کاربری',
   'Sign in to Proton': 'ورود به Proton',
@@ -1045,9 +1047,42 @@ export const fa: Record<string, string> = {
   'Proton VPN only with your own account signed in.': 'Proton VPN فقط وقتی با حساب خودتان وارد شده باشید.',
   'Connecting to Proton VPN': 'در حال اتصال به Proton VPN',
   "Reaching Proton's site through another way": 'رسیدن به سایت Proton از راه دیگر',
-  'Sign in to Proton VPN first, on the Servers page': 'اول در صفحه‌ی سرورها وارد Proton VPN شوید',
+  'Sign in to Proton VPN first, on the Free page': 'اول در صفحه‌ی رایگان وارد Proton VPN شوید',
   'Proton VPN can only use your own internet, not another tunnel': 'Proton VPN فقط روی اینترنت خود شما کار می‌کند، نه داخل یک تونل دیگر',
   'The code is 6 to 40 letters and digits': 'کد ۶ تا ۴۰ حرف و رقم است',
+
+  // The Free page, per-way relays and per-config relays
+  'Auto connection': 'اتصال خودکار',
+  'Ways to connect without a server of your own. Pick one, or let Auto connection find one that works on your network.': 'راه‌های اتصال بدون سرور شخصی. یکی را انتخاب کنید، یا بگذارید اتصال خودکار راهی را که روی شبکه‌ی شما کار می‌کند پیدا کند.',
+  'Free configs': 'کانفیگ‌های رایگان',
+  'Show all ({n})': 'نمایش همه ({n})',
+  'Show fewer': 'نمایش کمتر',
+  'Your own configs and subscriptions. The free ways to connect are on the Free page.': 'کانفیگ‌ها و اشتراک‌های خودتان. راه‌های رایگان اتصال در صفحه‌ی رایگان است.',
+  'Bridge uses whichever of your configs answers fastest, and moves when it stops.': 'Bridge از کانفیگی استفاده می‌کند که سریع‌تر جواب می‌دهد، و اگر قطع شد سراغ بعدی می‌رود.',
+  'A config can have its own relay instead: pick it, then Advanced in its details.': 'هر کانفیگ می‌تواند رله‌ی خودش را داشته باشد: انتخابش کنید، بعد در جزئیاتش «پیشرفته».',
+  'Goes through {name} (its own relay)': 'از راه {name} (رله‌ی خودش)',
+  'Goes through {name}': 'از راه {name}',
+  'Relay…': 'رله…',
+  'Details and relay': 'جزئیات و رله',
+  Protocol: 'پروتکل',
+  Core: 'هسته',
+  Ping: 'پینگ',
+  'A config from the public lists.': 'کانفیگی از فهرست‌های عمومی.',
+  'One of your own configs.': 'یکی از کانفیگ‌های خودتان.',
+  Advanced: 'پیشرفته',
+  'This config connects inside the relay, so your server is reached even where it is filtered. Sites see your server’s address. Most free ways carry TCP only.': 'این کانفیگ داخل رله وصل می‌شود، پس سرور شما حتی جایی که فیلتر است هم در دسترس است. سایت‌ها آدرس سرور شما را می‌بینند. بیشتر راه‌های رایگان فقط TCP را می‌برند.',
+  'Follow the setting': 'طبق تنظیم کلی',
+  'Leaves from': 'خروج از',
+  'Its own internet only': 'فقط اینترنت خودش',
+  "Lantern's core reaches its servers only on your own internet, so it never goes through a relay.": 'هسته‌ی Lantern فقط روی اینترنت خود شما به سرورهایش می‌رسد، پس هرگز از رله نمی‌گذرد.',
+  "What carries WireGuard to Proton's server. Only ways that carry UDP can: WARP, Firefox VPN where it can, and your own configs. Automatic tries your own internet first, then WARP.": 'چیزی که WireGuard را به سرور Proton می‌رساند. فقط راه‌هایی که UDP را می‌برند می‌توانند: WARP، Firefox VPN هر جا بتواند، و کانفیگ‌های خودتان. حالت خودکار اول اینترنت خودتان و بعد WARP را امتحان می‌کند.',
+  'What carries this way to its network. Your provider sees only the relay. Automatic tries your own internet first, then other free ways.': 'چیزی که این راه را به شبکه‌اش می‌رساند. اپراتور شما فقط رله را می‌بیند. حالت خودکار اول اینترنت خودتان و بعد راه‌های رایگان دیگر را امتحان می‌کند.',
+  'Show the path': 'نمایش مسیر',
+  "WARP's connection can start inside Firefox VPN, where filtering can't see it. Needs a signed-in Mozilla account.": 'اتصال WARP می‌تواند داخل Firefox VPN شروع شود، جایی که فیلترینگ آن را نمی‌بیند. حساب Mozilla واردشده می‌خواهد.',
+  'WARP goes on your own internet. Sign in to Firefox VPN to start it inside Firefox VPN instead.': 'WARP روی اینترنت خودتان می‌رود. برای شروع آن داخل Firefox VPN، وارد Firefox VPN شوید.',
+  'Where the tunnel leaves': 'جایی که تونل خارج می‌شود',
+  "That relay can't carry this way": 'این رله نمی‌تواند این راه را ببرد',
+  "That config can't carry this one": 'آن کانفیگ نمی‌تواند این یکی را ببرد',
 
   // Time
   '{time} ago': '{time} پیش'

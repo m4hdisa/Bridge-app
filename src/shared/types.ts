@@ -41,6 +41,11 @@ export interface ServerProfile {
    * Emergency mode (protocol "emergency") has none: Bridge picks them as it goes.
    */
   way?: { hops: Hop[]; relay?: Relay }
+  /**
+   * One of the user's own configs: what it goes through, over Settings.through (see isConfigThrough in
+   * shared/ways.ts). '' straight, 'auto', a free way's kind or `server:<id>`; missing follows the setting.
+   */
+  through?: string
 }
 
 /** A Mozilla account signed in to Firefox VPN, with what is left of its monthly data. */
@@ -409,7 +414,7 @@ export interface Settings {
   warpPsiphon: string
   /**
    * What the user's own configs go through (see Through in shared/ways.ts): '' straight (default), 'auto'
-   * the free way "Free, auto" finds, or one free way, opened first as a local SOCKS port.
+   * the free way "Auto connection" finds, or one free way, opened first as a local SOCKS port.
    */
   through?: string
   /** Which defaults the saved settings have been moved to (see Store.load). */
@@ -678,6 +683,8 @@ export interface BridgeApi {
   selectServer(id: string): Promise<void>
   /** Switch which core runs a server (only when both can). */
   setServerEngine(id: string, engine: Engine): Promise<void>
+  /** What one config goes through, over "Your configs go through"; undefined follows that setting again. Reconnects if it is in use. */
+  setServerThrough(id: string, through?: string): Promise<void>
   /** Adds the built-in free WARP server (or returns the existing one) and selects it. */
   addWarpServer(): Promise<void>
   setWarpMethod(id: string, method: WarpOptions['method']): Promise<void>
@@ -733,7 +740,7 @@ export interface BridgeApi {
   useAdvanced(hops: Hop[], relay?: Relay): Promise<void>
   /** Puts emergency mode in use. */
   useEmergency(): Promise<void>
-  /** Puts "Free, auto" in use: the installed free ways in turn, the one that worked last first. */
+  /** Puts "Auto connection" in use: the installed free ways in turn, the one that worked last first. */
   useAutoFree(): Promise<void>
   getOwnWays(): Promise<OwnWaysInfo>
   /** Each takes what the user pasted and throws when it isn't right. */

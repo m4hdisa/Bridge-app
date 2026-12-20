@@ -72,6 +72,8 @@ export class Store {
         }
         for (const s of servers) if (s.protocol === 'chain') s.name = s.server = 'Advanced connection'
       }
+      // "Free, auto" was renamed "Auto connection" after 0.9.16.
+      for (const s of servers) if (s.protocol === 'autofree' && s.name === 'Free, auto') s.name = s.server = 'Auto connection'
       return { ...empty, ...saved, servers, selectedServerId, settings }
     } catch {
       // Keep the broken file for inspection and start fresh.

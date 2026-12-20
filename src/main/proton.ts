@@ -6,8 +6,10 @@
 //
 // Proton's site is filtered in Iran, so signing in, the server list and this computer's key are asked
 // for through another of Bridge's ways (see protonRoute in core.ts); WireGuard itself goes straight,
-// since Proton's servers often answer where its site doesn't. WireGuard is UDP, which the other tunnels
-// don't carry, so Proton VPN only ever runs on this computer's own line and never carries another.
+// since Proton's servers often answer where its site doesn't. Where WireGuard is blocked, it goes through
+// a relay whose local SOCKS carries UDP (WARP, Firefox VPN where it can, the user's own configs): the
+// program's --relay sends WireGuard (and the API) through SOCKS5 UDP ASSOCIATE, and fails at once with
+// "<relay> can't carry WireGuard's UDP" when that relay can't. Proton VPN never carries another way.
 // Not made, sponsored or endorsed by Proton AG.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -21,6 +23,8 @@ import { freePort } from './system'
 const LINE = 'BRIDGE-PROTON '
 /** How long connecting gets: up to three servers on several ports each, and Proton's API through a way in first. */
 const PROTON_READY_MS = 130_000
+/** Through a relay: up to three servers on two ports each, 15 s per handshake, and the API through the relay. */
+const PROTON_RELAY_READY_MS = 150_000
 /** A sign-in that hasn't ended by then is stopped, so nothing waits forever. */
 const LOGIN_LIMIT_MS = 10 * 60_000
 /** Telling Proton to end a session after signing out is only a courtesy; it gets this long. */
@@ -382,12 +386,13 @@ export class ProtonVpn {
   /**
    * Proton's WireGuard servers in the program's own network stack, as a local SOCKS port. With this
    * computer's key and the saved server list Proton's site isn't needed; otherwise it is asked through
-   * another of Bridge's ways, and WireGuard still goes straight to the server.
+   * another of Bridge's ways, and WireGuard still goes straight to the server. Inside another way
+   * (`o.through`), WireGuard and the API both go through that way's local SOCKS (--relay).
    */
   async open(location: string | undefined, o: OpenOptions): Promise<Opened> {
     if (!this.installed) throw new Error('Proton VPN (bridge-proton.exe) is missing; reinstall Bridge')
-    if (o.through) throw new Error('Proton VPN can only use your own internet, not another tunnel')
-    if (!this.user) throw new Error('Sign in to Proton VPN first, on the Servers page')
+    if (!this.user) throw new Error('Sign in to Proton VPN first, on the Free page')
+    if (o.through) return this.connect(location, o, undefined, o.through)
     if (!this.needsApi()) {
       try {
         return await this.connect(location, o)
@@ -410,14 +415,14 @@ export class ProtonVpn {
     }
   }
 
-  private async connect(location: string | undefined, o: OpenOptions, route?: Opened): Promise<Opened> {
+  private async connect(location: string | undefined, o: OpenOptions, route?: Opened, relay?: number): Promise<Opened> {
     const port = await freePort()
     const country = location && /^[A-Za-z]{2}$/.test(location) ? location.toUpperCase() : undefined
-    this.log(`Proton VPN: connecting${country ? `, leaving from ${country}` : ''}`)
+    this.log(`Proton VPN: connecting${country ? `, leaving from ${country}` : ''}${relay ? ` through the relay on local SOCKS ${relay}` : ''}`)
     o.progress?.('Connecting to Proton VPN')
     let ready = false
     let problem = ''
-    const child = this.start(['connect', '--port', String(port), ...(country ? ['--country', country] : []), ...ProtonVpn.proxyArgs(route)])
+    const child = this.start(['connect', '--port', String(port), ...(country ? ['--country', country] : []), ...(relay ? ['--relay', `127.0.0.1:${relay}`] : ProtonVpn.proxyArgs(route))])
     this.track(child)
     readLines(child, (line) => {
       if (!line.startsWith(LINE)) return this.log(`[proton] ${line.slice(0, 300)}`)
@@ -432,7 +437,8 @@ export class ProtonVpn {
         this.log(`[proton] ${t}`, 'warn')
       } else this.log(`[proton] ${t.slice(0, 300)}`)
     })
-    const deadline = Date.now() + PROTON_READY_MS
+    const limit = relay ? PROTON_RELAY_READY_MS : PROTON_READY_MS
+    const deadline = Date.now() + limit
     while (Date.now() < deadline && !o.cancelled() && child.exitCode === null) {
       if (ready && (await quickPing(port, 10_000)) !== undefined) return { port, child, stop: () => this.kill(child) }
       await new Promise((r) => setTimeout(r, 250))
@@ -442,6 +448,6 @@ export class ProtonVpn {
     if (ended && !problem) await new Promise((r) => setTimeout(r, 300))
     await this.kill(child)
     if (o.cancelled()) throw new Error('Cancelled')
-    throw new Error(problem ? `Proton VPN: ${problem.slice(0, 200)}` : ended ? 'Proton VPN stopped' : ready ? 'Proton VPN connected, but nothing passed through it' : `Proton VPN did not connect within ${PROTON_READY_MS / 1000} s`)
+    throw new Error(problem ? `Proton VPN: ${problem.slice(0, 200)}` : ended ? 'Proton VPN stopped' : ready ? 'Proton VPN connected, but nothing passed through it' : `Proton VPN did not connect within ${limit / 1000} s`)
   }
 }

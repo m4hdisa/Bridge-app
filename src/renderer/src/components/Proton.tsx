@@ -1,5 +1,5 @@
-// Proton VPN with the user's own Proton account (see src/main/proton.ts): its row on the Servers page, with
-// the sign-in under it. The password goes to Proton's sign-in once and is never kept; only the session stays.
+// Proton VPN with the user's own Proton account (see src/main/proton.ts): its tile on the Free page, with
+// the sign-in in its window. The password goes to Proton's sign-in once and is never kept; only the session stays.
 // Proton's check that a person is signing in opens in a window of its own (src/main/protoncheck.ts).
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -9,7 +9,7 @@ import { WAY_NAMES, type Hop, type WayTry } from '../../../shared/ways'
 import { api, type PageProps } from '../App'
 import { t } from '@/i18n'
 import { countryName } from '@/components/common'
-import { COLOR, FREE_TEXT, FreePlaces, WayIcon, WayRow, type OpenWay } from '@/components/Ways'
+import { COLOR, FREE_TEXT, FreePlaces, WayAdvanced, WayIcon, WayRow, type OpenWay } from '@/components/Ways'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -50,7 +50,7 @@ function protonWhy(step: Extract<ProtonStep, { state: 'failed' }>): string {
   }
 }
 
-export function ProtonRow({ server, selected, tested, open, run }: { server?: ServerProfile; selected: boolean; tested?: WayTry; open: OpenWay; run: PageProps['run'] }) {
+export function ProtonRow({ server, servers = [], selected, tested, open, run }: { server?: ServerProfile; /** All servers: WARP, Firefox VPN and the user's own configs can be its relay. */ servers?: ServerProfile[]; selected: boolean; tested?: WayTry; open: OpenWay; run: PageProps['run'] }) {
   const info = useProtonInfo()
   const user = info?.user
   const hop: Hop = server?.way?.hops[0] ?? { kind: 'proton' }
@@ -76,10 +76,11 @@ export function ProtonRow({ server, selected, tested, open, run }: { server?: Se
       description={t(FREE_TEXT.proton.description)}
       badge={info && !user ? <Badge variant="outline">{t('Needs a Proton account')}</Badge> : undefined}
       place={country ? { code: country, name: countryName(country) } : undefined}
-      where={user ? t('Fastest') : t('Needs a Proton account')}
+      where={user ? t('Fastest') : undefined}
       tested={user ? tested : undefined}
       selected={selected && !!user}
-      onUse={() => (user ? run(() => api.useFreeWay('proton', hop.location)) : open.id !== 'proton' && open.toggle('proton'))}
+      // Signed out, its window is where to sign in: the button opens it, and inside the window the form has its own.
+      onUse={user ? () => run(() => api.useFreeWay('proton', hop.location)) : open.id !== 'proton' ? () => open.toggle('proton') : undefined}
       useLabel={user ? undefined : t('Sign in')}
       open={open}
     >
@@ -87,6 +88,7 @@ export function ProtonRow({ server, selected, tested, open, run }: { server?: Se
       {/* The countries come with the sign-in; mounted again for another account. */}
       {user && <FreePlaces key={user} hop={hop} selected={selected} run={run} />}
       <p className="text-muted-foreground max-w-[85ch] text-xs leading-relaxed">{t(FREE_TEXT.proton.more)}</p>
+      {user && <WayAdvanced kind="proton" hop={hop} relay={server?.way?.relay} servers={servers} leaves={country ? { code: country, name: countryName(country) } : undefined} onRelay={(relay) => run(() => api.useFreeWay('proton', hop.location, relay))} />}
     </WayRow>
   )
 }

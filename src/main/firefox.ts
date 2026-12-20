@@ -14,7 +14,7 @@ const START_MS = 20_000
 /** How long a connect may take: the first one may sign in again and pick a server. */
 export const FIREFOX_CONNECT_MS = 60_000
 /** What connecting says when no Mozilla account is ready to be used. */
-export const FIREFOX_SIGN_IN = 'Sign in to Firefox VPN first: Servers page, the Firefox VPN card'
+export const FIREFOX_SIGN_IN = 'Sign in to Firefox VPN first: Free page, Firefox VPN'
 /** Opening the Firefox VPN card measures the locations by itself at most this often. */
 const PING_AGAIN_MS = 10 * 60 * 1000
 

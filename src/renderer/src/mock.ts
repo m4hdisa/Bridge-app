@@ -174,6 +174,11 @@ export function createMockBridge(): BridgeApi {
       if (s) s.engine = engine
       emitState()
     },
+    setServerThrough: async (id, through) => {
+      const s = state.servers.find((x) => x.id === id)
+      if (s) s.through = through
+      emitState()
+    },
     addWarpServer: async () => {
       let warp = state.servers.find((s) => s.engine === 'aether')
       if (!warp) {
@@ -377,7 +382,7 @@ export function createMockBridge(): BridgeApi {
     useEmergency: async () => selectWay([], undefined, false),
     useAutoFree: async () => {
       let s = state.servers.find((x) => x.protocol === 'autofree')
-      if (!s) state.servers.unshift((s = { id: 'autofree', name: 'Free, auto', protocol: 'autofree', server: 'Free, auto', port: 0, link: 'bridge://free-auto', outbound: { type: 'autofree' }, way: { hops: [] } }))
+      if (!s) state.servers.unshift((s = { id: 'autofree', name: 'Auto connection', protocol: 'autofree', server: 'Auto connection', port: 0, link: 'bridge://free-auto', outbound: { type: 'autofree' }, way: { hops: [] } }))
       state.selectedServerId = s.id
       state.settings.autoServer = false
       emitState()
