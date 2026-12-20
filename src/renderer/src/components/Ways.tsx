@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown, ChevronRight, FileCode2, Globe, HeartHandshake, LifeBuoy, LoaderCircle, Monitor, Network, Server, Shuffle, Unplug } from 'lucide-react'
 import { PSIPHON_REGIONS, WARP_FIREFOX, WARP_FULL_SPEED, WARP_FULL_SPEED_REGIONS, type HealthCheck, type ServerProfile, type TorBridges, type WayPlace } from '../../../shared/types'
-import { ALONE_KINDS, canNest, relayChoices, relayHop, WAY_NAMES, type FreeKind, type Hop, type Relay, type WayKind, type WayTest, type WayTry } from '../../../shared/ways'
+import { canNest, relayChoices, relayHop, WAY_NAMES, type FreeKind, type Hop, type Relay, type WayKind, type WayTest, type WayTry } from '../../../shared/ways'
 import { api, type PageProps } from '../App'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
@@ -323,7 +323,7 @@ export function WayTile(props: {
   return (
     <div
       className={cn(
-        'bg-card relative flex min-w-0 items-center gap-3 rounded-2xl border p-3.5 transition-[background-color,border-color,box-shadow]',
+        'bg-card relative flex h-full min-h-[5.5rem] min-w-0 items-start gap-3 rounded-2xl border p-3.5 transition-[background-color,border-color,box-shadow]',
         selected ? 'border-brand/55 bg-primary/8' : 'hover:border-foreground/15 hover:bg-muted/25',
         shown && 'shadow-[0_0_0_3px_color-mix(in_oklch,var(--brand)_22%,transparent)]',
         shown && !selected && 'border-brand/40',
@@ -345,7 +345,7 @@ export function WayTile(props: {
         {tested && (
           <div className={cn('tabular mt-1.5 flex items-center gap-1.5 text-[0.7rem] font-medium', tested.state === 'ok' ? 'text-success' : 'text-muted-foreground/80')}>
             <span className={cn('size-1.5 rounded-full', tested.state === 'ok' ? 'bg-success' : 'bg-muted-foreground/50')} />
-            {tested.state === 'ok' ? <bdi dir="ltr">{[tested.pingMs !== undefined && `${tested.pingMs} ms`, tested.mbps !== undefined && `${tested.mbps} Mbps`].filter(Boolean).join(' · ') || t('Worked')}</bdi> : t("Didn't work in the last test")}
+            {tested.state === 'ok' ? <bdi dir="ltr">{[tested.pingMs !== undefined && `${tested.pingMs} ms`, tested.mbps !== undefined && `${tested.mbps} Mbps`].filter(Boolean).join(' · ') || t('Worked')}</bdi> : <span className="truncate">{t('Failed in the last test')}</span>}
           </div>
         )}
       </div>
@@ -726,13 +726,14 @@ function relayName(relay: Relay | undefined, servers: ServerProfile[]): string {
 
 /**
  * Folded at first: what carries the way to its network (the relay), and the way drawn from this computer
- * to where it leaves. Picking a relay puts the way in use with it. Lantern only uses its own internet.
+ * to where it leaves. Picking a relay puts the way in use with it. Lantern has no automatic relay: it goes
+ * through one only when it is chosen, and otherwise runs on the own internet exactly as before.
  */
 export function WayAdvanced({ kind, hop, relay, servers, leaves, only, hint, onRelay }: { kind: WayKind; hop: Hop; relay?: Relay; servers: ServerProfile[]; leaves?: { code?: string; name: string }; /** Instead of every relay that fits: only these (Free WARP: none, or Firefox VPN). */ only?: Relay[]; hint?: string; onRelay?: (relay: Relay) => void }) {
-  const alone = ALONE_KINDS.includes(kind)
   const kinds = (only ? (only.filter((r) => r !== 'auto' && r !== 'none' && !r.startsWith('server:')) as WayKind[]) : relayChoices(kind)).filter((k) => k !== 'firefox' || servers.some((s) => s.firefox))
   const own = only ? [] : relayConfigs(servers).filter((s) => canNest({ kind: 'server', serverId: s.id }, hop))
-  const value = alone ? 'none' : (relay ?? (only && !only.includes('auto') ? 'none' : 'auto'))
+  const straight = kind === 'lantern'
+  const value = straight && (!relay || relay === 'auto') ? 'none' : (relay ?? (only && !only.includes('auto') ? 'none' : 'auto'))
   const pinned = relayHop(value)
   const stops: PathStop[] = [
     { icon: <Monitor className="size-5" />, name: t('You'), note: t('This computer') },
@@ -749,7 +750,7 @@ export function WayAdvanced({ kind, hop, relay, servers, leaves, only, hint, onR
       <CollapsibleTrigger className="group text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 text-sm font-medium">
         <ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90" />
         {t('Advanced')}
-        <span className="text-muted-foreground/80 ms-1 truncate text-xs font-normal">{alone ? t('Its own internet only') : relayName(value, servers)}</span>
+        <span className="text-muted-foreground/80 ms-1 truncate text-xs font-normal">{relayName(value, servers)}</span>
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-3 flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -757,21 +758,21 @@ export function WayAdvanced({ kind, hop, relay, servers, leaves, only, hint, onR
             <div className="text-sm font-medium">{t('Relay')}</div>
             <p className="text-muted-foreground mt-0.5 max-w-[60ch] text-xs leading-relaxed">
               {hint ??
-                (alone
-                ? t("Lantern's core reaches its servers only on your own internet, so it never goes through a relay.")
-                : kind === 'proton'
+                (straight
+                  ? t('What carries Lantern to its servers. Your provider sees only the relay. With no relay, Lantern goes on your own internet.')
+                  : kind === 'proton'
                   ? t("What carries WireGuard to Proton's server. Only ways that carry UDP can: WARP, Firefox VPN where it can, and your own configs. Automatic tries your own internet first, then WARP.")
                   : t('What carries this way to its network. Your provider sees only the relay. Automatic tries your own internet first, then other free ways.'))}
             </p>
           </div>
-          {!alone && onRelay && (
+          {onRelay && (
             <Select value={value} onValueChange={(v) => v !== value && onRelay(v as Relay)}>
               <SelectTrigger className="w-56 max-w-full overflow-hidden *:data-[slot=select-value]:min-w-0" aria-label={t('Relay')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="end">
                 <SelectGroup>
-                  {(!only || only.includes('auto')) && (
+                  {!straight && (!only || only.includes('auto')) && (
                     <SelectItem value="auto">
                       <span className="flex items-center gap-2">
                         <Shuffle className="text-brand size-4" />

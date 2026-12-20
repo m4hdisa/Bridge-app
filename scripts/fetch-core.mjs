@@ -9,6 +9,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } fro
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { applyBridgeUpstream } from '../native/lantern/radiance/apply.mjs'
 
 const SING_BOX_VERSION = process.argv[2] || '1.14.4'
 // Xray runs only the configs sing-box can't (xhttp, VLESS Encryption, ...).
@@ -32,7 +33,7 @@ const GOOGLE_RELAY_VERSION = 'v1.9.38'
 const GOOGLE_RELAY_SHA256 = '36fce2bc0977e3d123bb01f61649496fd7d59c0867bed3ebfe5d83b852a21c5c'
 const GOOGLE_SCRIPT_SHA256 = '8b363a2a2356f92ea3a29359b28685801f3c3f1f92cb5d7ef722c551dc81f29c'
 // Lantern's own client core (github.com/getlantern/radiance, GPL-3.0), built at this commit with
-// Bridge's native/lantern/main.go as a local proxy. Radiance itself is unmodified.
+// Bridge's native/lantern/main.go as a local proxy, plus Bridge's relay hook (native/lantern/radiance).
 const RADIANCE_COMMIT = '2a209d3'
 // The tags radiance's own Makefile builds lanternd with; novpn is added to them.
 const RADIANCE_TAGS = 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme'
@@ -347,6 +348,8 @@ function buildLantern() {
   execFileSync('git', ['-C', work, 'checkout', '-q', '--force', RADIANCE_COMMIT], { stdio: 'inherit' })
   mkdirSync(join(work, 'cmd', 'bridge-lantern'), { recursive: true })
   cpSync(join(root, 'native', 'lantern', 'main.go'), join(work, 'cmd', 'bridge-lantern', 'main.go'))
+  // Bridge's one addition inside radiance: dialling Lantern's servers through a relay when asked (--through).
+  applyBridgeUpstream(work)
   console.log('Building bridge-lantern.exe')
   execFileSync(goTool(), ['build', '-tags', `novpn,${RADIANCE_TAGS}`, '-trimpath', '-buildvcs=false', '-ldflags', '-s -w -buildid=', '-o', join(lanternDir, 'bridge-lantern.exe'), './cmd/bridge-lantern'], {
     cwd: work,
@@ -358,7 +361,9 @@ function buildLantern() {
     join(lanternDir, 'SOURCE.txt'),
     [
       `bridge-lantern.exe: Lantern's client core radiance (github.com/getlantern/radiance, GPL-3.0), commit ${RADIANCE_COMMIT},`,
-      '  unmodified, built with the novpn tag and a small main of Bridge\'s own (native/lantern/main.go in Bridge, GPL-3.0-or-later).',
+      '  built with the novpn tag and a small main of Bridge\'s own (native/lantern/main.go in Bridge, GPL-3.0-or-later).',
+      '  One change: native/lantern/radiance/bridge_upstream.go is added to its vpn package and called from buildOptions and',
+      '  the tunnel\'s server loading, so Lantern\'s servers can be dialled through one of Bridge\'s relays when Bridge asks.',
       "  Radiance's own dependencies are listed in its go.mod at that commit.",
       'Lantern is a trademark of Brave New Software Project, Inc. Not made, owned, sponsored or endorsed by Lantern.',
       ''

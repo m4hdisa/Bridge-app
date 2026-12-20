@@ -163,12 +163,13 @@ function ProtonAccount({ info, run }: { info?: ProtonInfo; run: PageProps['run']
 
   return (
     <form
-      className="flex max-w-md flex-col gap-3"
+      className="bg-muted/15 flex flex-col gap-4 rounded-xl border p-4"
       onSubmit={(e) => {
         e.preventDefault()
         if (!working && email.trim() && password) void run(() => api.protonSignIn(email.trim(), password))
       }}
     >
+      <div className="grid gap-3 @min-[34rem]:grid-cols-2">
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="proton-email">{t('E-mail or user name')}</Label>
         <Input id="proton-email" dir="ltr" autoComplete="username" spellCheck={false} disabled={working} value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -181,6 +182,7 @@ function ProtonAccount({ info, run }: { info?: ProtonInfo; run: PageProps['run']
             {showPassword ? <EyeOff /> : <Eye />}
           </Button>
         </div>
+      </div>
       </div>
       {step.state === 'failed' && (
         <Alert variant="destructive">
@@ -195,19 +197,16 @@ function ProtonAccount({ info, run }: { info?: ProtonInfo; run: PageProps['run']
         </div>
       )}
       {step.state === 'check' && <p className="text-muted-foreground text-xs">{t('Proton wants to make sure you are a person. Finish its check in the window that opened.')}</p>}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={working || !email.trim() || !password}>
           {working && <LoaderCircle className="animate-spin" />}
           {step.state === 'routing' ? t("Proton's site is blocked here; reaching it through another way…") : working ? t('Signing in…') : t('Sign in to Proton')}
         </Button>
         {working && cancel}
-      </div>
-      <p className="text-muted-foreground text-xs">
-        <button type="button" className="text-brand font-medium hover:underline" onClick={() => window.open(PROTON_SIGNUP, '_blank')}>
+        <button type="button" title={t('(if Proton’s site doesn’t open, connect with Free WARP first).')} className="text-brand ms-auto text-xs font-medium hover:underline" onClick={() => window.open(PROTON_SIGNUP, '_blank')}>
           {t('No account? Make a free one on proton.me')}
-        </button>{' '}
-        {t('(if Proton’s site doesn’t open, connect with Free WARP first).')}
-      </p>
+        </button>
+      </div>
     </form>
   )
 }

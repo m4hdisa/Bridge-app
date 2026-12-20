@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react'
 import { ChevronRight, Globe, Monitor, Shuffle, SlidersHorizontal, Unplug } from 'lucide-react'
 import type { AppState, CoreStatus, ServerProfile } from '../../../shared/types'
-import { canNest, INNER_KINDS, isOwnKind, OUTER_KINDS, WAY_PRESETS, type Hop, type Relay, type WayKind } from '../../../shared/ways'
+import { canNest, fitOther, INNER_KINDS, isOwnKind, OUTER_KINDS, WAY_PRESETS, type Hop, type Relay, type WayKind } from '../../../shared/ways'
 import { api, type PageProps } from '../App'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
@@ -127,7 +127,14 @@ function useAdvanced({ state, status, run, live }: Props & { live?: boolean }) {
   const ownInside = own.filter(canBeInside)
   // Firefox VPN needs a Mozilla account, added on its own card.
   const usable = (h: Hop) => h.kind !== 'firefox' || servers.some((s) => s.firefox)
-  const setTunnel = (h: Hop) => choose({ carrier: typeof carrier === 'object' && !canNest(carrier, h) ? 'auto' : carrier, tunnel: h })
+  // Every way can be picked for either part: when it can't go with the other part, that part changes to one
+  // that fits (WARP first), and the same one twice changes places.
+  const setTunnel = (h: Hop) => choose({ carrier: typeof carrier === 'object' ? (fitOther(h, 'inner', carrier, tunnel) ?? carrier) : carrier, tunnel: h })
+  const setCarrier = (v: string) => {
+    if (v === 'auto' || v === 'none') return choose({ carrier: v, tunnel })
+    const h = hopOf(v)
+    choose({ carrier: h, tunnel: fitOther(h, 'outer', tunnel, typeof carrier === 'object' ? carrier : tunnel) ?? tunnel })
+  }
 
   const apply = (p: Parts) => (typeof p.carrier === 'object' ? api.useAdvanced([p.carrier, p.tunnel]) : api.useAdvanced([p.tunnel], p.carrier))
   const choose = (p: Parts) => {
@@ -145,12 +152,12 @@ function useAdvanced({ state, status, run, live }: Props & { live?: boolean }) {
   const why = typeof carrier === 'object' ? WAY_PRESETS.find((p) => p.outer === carrier.kind && p.inner === tunnel.kind)?.why : undefined
   // A server of the user's own that can't run inside another tunnel: only the tunnel can be changed.
   const alone = servers.find((s) => tunnel.kind === 'server' && s.id === tunnel.serverId && !canBeInside(s))
-  return { servers, settings, carrier, tunnel, choose, setTunnel, alone: !!alone, inUse, path, on, outer, exit, ping: on ? status.health?.server : undefined, own, ownInside, usable, use, why }
+  return { servers, settings, carrier, tunnel, choose, setTunnel, setCarrier, alone: !!alone, inUse, path, on, outer, exit, ping: on ? status.health?.server : undefined, own, ownInside, usable, use, why }
 }
 
 /** The way itself, drawn; pressing a name changes that part of it. */
 function Drawing({ a, run }: { a: ReturnType<typeof useAdvanced>; run: PageProps['run'] }) {
-  const { servers, settings, carrier, tunnel, choose, setTunnel, alone, path, on, outer, exit, ping, own, ownInside, usable } = a
+  const { servers, settings, carrier, tunnel, choose, setTunnel, setCarrier, alone, path, on, outer, exit, ping, own, ownInside, usable } = a
   const auto = carrier === 'auto'
   const connecting = path === 'connecting'
   // Automatic: the relay in use or being tried stands here by its own name.
@@ -178,8 +185,8 @@ function Drawing({ a, run }: { a: ReturnType<typeof useAdvanced>; run: PageProps
           kinds={OUTER_KINDS}
           own={own}
           disabled={alone}
-          allowed={(h) => usable(h) && canNest(h, tunnel)}
-          onChange={(v) => choose({ carrier: v === 'auto' || v === 'none' ? v : hopOf(v), tunnel })}
+          allowed={usable}
+          onChange={setCarrier}
         />
       ),
       // A relay with places of its own: where it leaves from. With WARP inside that is WARP's exit too,
@@ -297,7 +304,7 @@ export function leaveAdvanced(state: AppState): Promise<void> {
 export function AdvancedTile(props: Props & { open: OpenWay }) {
   const shown = props.open.id === 'chain'
   const a = useAdvanced(props)
-  const { servers, carrier, tunnel, choose, setTunnel, alone, inUse, outer, own, ownInside, usable, exit, use } = a
+  const { servers, carrier, tunnel, choose, setTunnel, setCarrier, alone, inUse, outer, own, ownInside, usable, exit, use } = a
   const hops = outer ? [outer, tunnel] : [tunnel]
   const relayShown = outer ? hopName(outer, servers) : carrier === 'auto' ? t('Automatic') : t('No relay')
   const icon = <SlidersHorizontal className="text-brand size-5" />
@@ -327,8 +334,8 @@ export function AdvancedTile(props: Props & { open: OpenWay }) {
               kinds={OUTER_KINDS}
               own={own}
               disabled={alone}
-              allowed={(h) => usable(h) && canNest(h, tunnel)}
-              onChange={(v) => choose({ carrier: v === 'auto' || v === 'none' ? v : hopOf(v), tunnel })}
+              allowed={usable}
+              onChange={setCarrier}
             />
           </div>
           <div className="flex min-w-0 flex-col gap-1.5">

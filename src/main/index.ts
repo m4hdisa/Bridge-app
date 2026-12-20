@@ -1142,7 +1142,7 @@ handle('useFreeWay', (kind: FreeKind, location?: string, relay?: Relay) => {
   if (!FREE_KINDS.includes(kind)) throw new Error('Unknown network')
   const now = store.state.servers.find((s) => s.protocol === kind)?.way?.relay
   const asked = cleanRelay(relay)
-  // A relay chosen by hand must be able to carry this network (Lantern none, Proton VPN only ways that carry UDP).
+  // A relay chosen by hand must be able to carry this network (Proton VPN only ways that carry UDP).
   const pinned = relayHop(asked)
   if (pinned && (!canNest(pinned, { kind }) || (pinned.kind === 'server' && !store.state.servers.some((s) => s.id === pinned.serverId && !isBuiltIn(s))))) throw new Error("That relay can't carry this way")
   const kept = relayHop(now) && !canNest(relayHop(now)!, { kind }) ? undefined : now

@@ -27,7 +27,7 @@ import { emergencyOrder, raceWays } from '../src/main/emergency'
 import { readKit } from '../src/main/kit'
 import { cloudLink, CloudflareError, hostName, makeCloudServer } from '../src/main/cloudflare'
 import { downloadTo, sha256Of } from '../src/main/download'
-import { bestWay, canNest, hopsKey, relayOrder, wayScore, waysToTest, wayTitle, type WayTry } from '../src/shared/ways'
+import { bestWay, canNest, fitOther, hopsKey, relayChoices, relayOrder, wayScore, waysToTest, wayTitle, type WayTry } from '../src/shared/ways'
 import { answering, type DirectDns } from '../src/main/resolve'
 import type { AppRule, ConnectionMode, ServerProfile, Settings } from '../src/shared/types'
 
@@ -528,12 +528,13 @@ console.log('MTU finder')
     same('relays: Psiphon by itself first too', relayOrder('psiphon').slice(0, 2), ['none', 'warp'])
     same('the Discord activity names the tunnels', [wayTitle([{ kind: 'firefox' }, { kind: 'opera' }]), wayTitle([{ kind: 'warp' }, { kind: 'tor', location: 'DE' }], true), wayTitle([{ kind: 'veepn' }]), wayTitle([{ kind: 'server', serverId: 'x' }, { kind: 'warp' }])], ['Opera inside Firefox VPN', 'Tor through WARP', 'VeePN', 'WARP inside own server'])
     const tested = waysToTest(true)
-    same('the full test: each alone and each inside each other, none of your own servers', [tested.length, tested.some((w) => w.some((h) => h.kind === 'server')), tested.some((w) => w.map((h) => h.kind).join() === 'firefox,opera'), waysToTest(false).some((w) => w.some((h) => h.kind === 'firefox'))], [48, false, true, false])
+    same('the full test: each alone and each inside each other, none of your own servers', [tested.length, tested.some((w) => w.some((h) => h.kind === 'server')), tested.some((w) => w.map((h) => h.kind).join() === 'firefox,opera'), waysToTest(false).some((w) => w.some((h) => h.kind === 'firefox'))], [54, false, true, false])
     const pairs = (kind: string) => tested.filter((w) => w.length === 2 && w.some((h) => h.kind === kind)).map((w) => w.map((h) => h.kind).join('>'))
     same('the full test: VPN Gate alone and inside the fast ways only, never outside', pairs('vpngate'), ['warp>vpngate', 'firefox>vpngate', 'opera>vpngate', 'veepn>vpngate'])
     same('relays: what the full test saw working before what it did not try, what failed after', relayOrder('tor', undefined, undefined, { warp: false, veepn: true }), ['none', 'veepn', 'opera', 'warp'])
     same('relays: never VPN Gate, whose servers belong to volunteers', relayOrder('opera').includes('vpngate'), false)
-    same('Lantern: only on the own line, never inside another tunnel', [relayOrder('lantern'), tested.some((w) => w.length === 2 && w[1].kind === 'lantern')], [['none'], false])
+    same('Lantern: automatic is its own line; inside a relay only when chosen; tested inside WARP only', [relayOrder('lantern'), relayChoices('lantern'), pairs('lantern').filter((p) => p.endsWith('>lantern'))], [['none'], ['warp', 'firefox', 'psiphon', 'opera', 'veepn', 'onevpn', 'tor'], ['warp>lantern']])
+    same('the advanced connection: a part that does not fit changes to one that does', [fitOther({ kind: 'proton' }, 'inner', { kind: 'opera' }, { kind: 'psiphon' }), fitOther({ kind: 'lantern' }, 'inner', { kind: 'opera' }, { kind: 'warp' }), fitOther({ kind: 'opera' }, 'outer', { kind: 'opera' }, { kind: 'tor' }), fitOther({ kind: 'opera' }, 'outer', { kind: 'proton' }, { kind: 'tor' })], [{ kind: 'warp' }, undefined, { kind: 'tor' }, { kind: 'warp' }])
     {
       const file = join(dir, 'old-state.json')
       const moved = (warpPsiphon: string) => {

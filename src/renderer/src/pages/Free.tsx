@@ -60,7 +60,7 @@ export function Free({ state, status, run, tab }: PageProps) {
   const [openId, setOpenId] = useState<string>(tab ?? inUseId ?? 'autofree')
   useEffect(() => void (tab && setOpenId(tab)), [tab])
   const [panel, setPanel] = useState<HTMLElement | null>(null)
-  const openWay: OpenWay = { id: openId, toggle: (id) => id && (setOpenId(id), showPanel(panel)) }
+  const openWay: OpenWay = { id: openId, toggle: (id) => id && (id === openId ? setOpenId('') : (setOpenId(id), showPanel(panel))) }
   // The grid has 4 columns in a wide window, 3 or 2 in narrower ones; the panel goes after the open tile's row.
   const [grid, setGrid] = useState<HTMLElement | null>(null)
   const [cols, setCols] = useState(4)

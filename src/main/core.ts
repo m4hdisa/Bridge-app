@@ -1589,13 +1589,13 @@ export class Core extends EventEmitter {
    * is blocked: Bridge's own connection while it is on, else one of the user's own servers, WARP, Psiphon,
    * Lantern or Tor. WireGuard itself still goes straight. Undefined when none of them reached the internet.
    */
-  private async protonRoute(halt: () => boolean, onVia?: (name: string) => void): Promise<Opened | undefined> {
+  private async protonRoute(halt: () => boolean, onVia?: (name: string) => void, skip: Set<string> = new Set()): Promise<(Opened & { via?: string }) | undefined> {
     const works = async (port: number) => (await quickPing(port, 12_000)) !== undefined
     // Connected already: the way in use reaches Proton's site, and nothing more has to open.
     const running = this.status.state === 'running' ? this.status.proxyPort : undefined
-    if (running && !halt() && (await works(running))) {
+    if (running && !skip.has('connection') && !halt() && (await works(running))) {
       this.log('Proton VPN: reaching its API through the connection in use')
-      return { port: running, stop: async () => undefined }
+      return { port: running, stop: async () => undefined, via: 'connection' }
     }
     this.log("Proton VPN: its site may be filtered here, so Bridge reaches it through another of its ways")
     const tries: { name: string; open: () => Promise<Opened> }[] = [
@@ -1610,7 +1610,7 @@ export class Core extends EventEmitter {
           open: () => (k === 'warp' ? this.openWarpApart(halt) : this.openHop({ kind: k }, { cancelled: halt, inside: 'proton-api', apart: 'sign-in-proton' }, () => this.openWarpApart(halt)))
         }))
     ]
-    for (const t of tries) {
+    for (const t of tries.filter((x) => !skip.has(x.name))) {
       if (halt()) return undefined
       onVia?.(t.name)
       this.log(`Proton VPN: trying to reach its API through ${t.name}`)
@@ -1622,7 +1622,7 @@ export class Core extends EventEmitter {
       if (opened.child) this.testChildren.delete(opened.child)
       if (!halt() && (await works(opened.port))) {
         this.log(`Proton VPN: reaching its API through ${t.name}`)
-        return opened
+        return Object.assign(opened, { via: t.name })
       }
       await opened.stop().catch(() => undefined)
     }
@@ -4194,6 +4194,7 @@ export class Core extends EventEmitter {
   }
 
   private checkingHealth = false
+  private missedChecks = 0
 
   private async checkHealthOnce(api: ClashApi): Promise<void> {
     const testUrl = this.settings?.testUrl || 'https://www.gstatic.com/generate_204'
@@ -4203,10 +4204,13 @@ export class Core extends EventEmitter {
     const [server, internet] = await Promise.all([this.probe(api, 'proxy', testUrl), direct ? this.probeDirect(api) : Promise.resolve(last)])
     if (this.api !== api || this.status.state !== 'running') return
     const prev = this.status.health?.server
-    if (prev && prev.ok !== server.ok) {
-      this.log(server.ok ? `VPN server is responding again (${server.latency} ms)` : `VPN server is not responding: ${server.error}`, server.ok ? 'info' : 'warn')
+    // One lost check is often the test site, not the tunnel: the page shows "not responding" only after three in a row.
+    this.missedChecks = server.ok ? 0 : this.missedChecks + 1
+    const shown = !server.ok && prev?.ok && this.missedChecks < 3 ? prev : server
+    if (prev && prev.ok !== shown.ok) {
+      this.log(shown.ok ? `VPN server is responding again (${shown.latency} ms)` : `VPN server is not responding: ${shown.error}`, shown.ok ? 'info' : 'warn')
     }
-    this.setStatus({ ...this.status, health: { server, internet } })
+    this.setStatus({ ...this.status, health: { server: shown, internet } })
     if (server.ok) for (const t of this.steady) t.heard()
     if (this.emergency) {
       if (server.ok) this.failingSince = undefined

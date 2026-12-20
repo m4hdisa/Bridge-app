@@ -44,10 +44,12 @@ export interface ProtonCheckAnswer {
  * A tunnel only for Proton's API, where the API is blocked: `halt` says when to give up, `onVia` names the
  * way being tried. Undefined when none opened, and Proton is then asked straight.
  */
-export type ProtonRoute = (halt: () => boolean, onVia?: (name: string) => void) => Promise<Opened | undefined>
+export type ProtonRoute = (halt: () => boolean, onVia?: (name: string) => void, skip?: Set<string>) => Promise<(Opened & { via?: string }) | undefined>
 
 /** Whether the program's answer means Proton's API couldn't be reached at all. */
 const unreachable = (why: string) => why.includes("didn't answer")
+/** The way in opened, but Proton's site was cut on it (EOF, reset, timeout): another way may still reach it. */
+const cut = (why: string) => /didn't answer|EOF|reset|timeout|timed out|refused|handshake/i.test(why)
 
 /** Hands over a program's lines, whichever stream they come on. */
 function readLines(child: ChildProcess, onLine: (line: string) => void): void {
@@ -65,7 +67,7 @@ function readLines(child: ChildProcess, onLine: (line: string) => void): void {
 interface Login {
   cancelled: boolean
   child?: ChildProcess
-  route?: Opened
+  route?: Opened & { via?: string }
   write?: (line: string) => void
   /** Ends Proton's check window, if it is open. */
   abort: AbortController
@@ -219,12 +221,25 @@ export class ProtonVpn {
       try {
         // Proton's site is filtered in Iran: it is reached through another of Bridge's ways first, and
         // straight only when none of them opens.
-        update({ state: 'routing' })
-        login.route = await this.route(() => !alive(), (via) => update({ state: 'routing', via }))
-        if (!alive()) return
-        update({ state: 'working' })
-        const failed = await this.attempt(login, user, password, update)
-        if (alive()) this.set(failed ?? { state: 'idle' })
+        // A way that opens but whose line to Proton is cut (EOF) is dropped, and the next one is tried.
+        const skip = new Set<string>()
+        for (let round = 0; ; round++) {
+          update({ state: 'routing' })
+          login.route = await this.route(() => !alive(), (via) => update({ state: 'routing', via }), skip)
+          if (!alive()) return
+          update({ state: 'working' })
+          const failed = await this.attempt(login, user, password, update)
+          if (failed && login.route?.via && cut(failed.why) && round < 5 && alive()) {
+            this.log(`Proton VPN sign-in: ${login.route.via} opened but Proton's site was cut on it (${failed.why}); trying another way`, 'warn')
+            skip.add(login.route.via)
+            const r = login.route
+            login.route = undefined
+            await r.stop().catch(() => undefined)
+            continue
+          }
+          if (alive()) this.set(failed ?? { state: 'idle' })
+          break
+        }
       } catch (e) {
         if (alive()) this.set({ state: 'failed', why: e instanceof Error ? e.message : String(e) })
       } finally {
