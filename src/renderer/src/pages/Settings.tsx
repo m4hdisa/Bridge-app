@@ -257,6 +257,9 @@ export function SettingsPage({ state, status, update, run }: PageProps) {
                 {t('Join the channel')}
               </Button>
             </Row>
+            <Row title={t('Made by')} description={t('Bridge by m4hdisa: github.com/m4hdisa/Bridge-app. Free software under the GPL-3.0 with added terms (ADDITIONAL-TERMS.md): a copy must keep this credit and have its own name and icon.')}>
+              {null}
+            </Row>
             <Row
               title={t('Cores')}
               description={t('sing-box (GPL-3.0) and Xray-core (MPL-2.0) run your servers. Free WARP runs on Aether by CluvexStudio (AGPL-3.0, unmodified; source github.com/CluvexStudio/Aether, channel t.me/CluvexStudio).')}

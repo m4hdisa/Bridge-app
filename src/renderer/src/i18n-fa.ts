@@ -760,6 +760,8 @@ export const fa: Record<string, string> = {
   'Not now': 'فعلاً نه',
   'Join the channel': 'عضویت در کانال',
   'Telegram channel': 'کانال تلگرام',
+  'Made by': 'سازنده',
+  'Bridge by m4hdisa: github.com/m4hdisa/Bridge-app. Free software under the GPL-3.0 with added terms (ADDITIONAL-TERMS.md): a copy must keep this credit and have its own name and icon.': 'Bridge ساخته‌ی m4hdisa: github.com/m4hdisa/Bridge-app. نرم‌افزار آزاد با مجوز GPL-3.0 و شرط‌های افزوده (ADDITIONAL-TERMS.md): هر نسخه‌ی کپی باید همین نام سازنده را نگه دارد و نام و آیکون خودش را داشته باشد.',
   'Let Bridge choose': 'انتخاب با Bridge',
   'Copy report': 'کپی گزارش',
   'Report copied': 'گزارش کپی شد',

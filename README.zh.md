@@ -98,3 +98,5 @@ Tor 网络使用 Tor Project 官方的 Tor Expert Bundle（BSD 许可证），�
 ## 许可证
 
 Bridge 采用 [GNU General Public License v3.0](LICENSE) 许可证。
+
+并按 GPL 第 7 条附加了[附加条款](ADDITIONAL-TERMS.md)：任何副本或修改版都必须在 README、下载页和应用的“关于”页面保留 "Based on Bridge by m4hdisa: https://github.com/m4hdisa/Bridge-app"，不得声称是他人的原创作品，并且必须使用自己的名称和图标。请通过在 GitHub 上 fork 来复制 Bridge。
