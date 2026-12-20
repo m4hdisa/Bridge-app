@@ -62,6 +62,24 @@ export function withName(link: string, name: string): string {
   return `vmess://${Buffer.from(JSON.stringify({ ...body, ps: name }), 'utf8').toString('base64')}`
 }
 
+/** xhttp first: reports from Iran gathered by Derafsh found it got through best on every network. The speed order holds within each part. */
+function firstXhttp<T extends { server: { link: string } }>(kept: T[]): T[] {
+  const isX = (k: T) => /[?&]type=xhttp/i.test(k.server.link) || /"net"\s*:\s*"xhttp"/i.test(k.server.link)
+  return [...kept.filter(isX), ...kept.filter((k) => !isX(k))]
+}
+
+/** At most 3 servers from one /24 network: one host's many configs would all die together. */
+function spread<T extends { server: { server: string } }>(kept: T[]): T[] {
+  const per = new Map<string, number>()
+  return kept.filter((k) => {
+    const m = /^(\d+\.\d+\.\d+)\.\d+$/.exec(k.server.server)
+    const net = m ? m[1] : k.server.server.toLowerCase()
+    const n = per.get(net) ?? 0
+    per.set(net, n + 1)
+    return n < 3
+  })
+}
+
 async function main() {
   const started = Date.now()
   const cores = arg('--cores') ?? join(__dirname, 'cores')
@@ -99,7 +117,7 @@ async function main() {
   const dataDir = mkdtempSync(join(tmpdir(), 'bridge-collect-'))
   const core = new Core({ singBox: join(cores, 'sing-box.exe'), xray: join(cores, 'xray.exe'), rulesDir: join(cores, 'rules'), dataDir })
   core.on('log', (l: { text: string }) => /^Public configs/.test(l.text) && console.log(l.text))
-  const kept = await core.checkPublicConfigs(candidates, DEFAULT_SETTINGS.testUrl, KEEP_MAX)
+  const kept = spread(firstXhttp(await core.checkPublicConfigs(candidates, DEFAULT_SETTINGS.testUrl, Math.round(KEEP_MAX * 1.3)))).slice(0, KEEP_MAX)
   const cfKept = await core.checkPublicConfigs(cfCandidates, DEFAULT_SETTINGS.testUrl, CF_KEEP_MAX)
   await core.stop().catch(() => undefined)
   rmSync(dataDir, { recursive: true, force: true })
