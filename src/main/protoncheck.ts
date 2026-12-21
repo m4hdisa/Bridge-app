@@ -26,6 +26,7 @@ const LISTEN = `(() => {
 
 interface Texts {
   title: string
+  loading: string
   problem: (why: string) => string
   stopQuestion: string
   stop: string
@@ -36,6 +37,7 @@ function texts(fa: boolean): Texts {
   return fa
     ? {
         title: 'Proton می‌خواهد مطمئن شود که شما انسان هستید',
+        loading: 'در حال باز کردن بررسی Proton… ممکن است کمی طول بکشد',
         problem: (why) => `بررسی به مشکل خورد: ${why}`,
         stopQuestion: 'ورود متوقف شود؟',
         stop: 'توقف',
@@ -43,6 +45,7 @@ function texts(fa: boolean): Texts {
       }
     : {
         title: 'Proton wants to make sure you are a person',
+        loading: 'Opening Proton\'s check… this can take a moment',
         problem: (why) => `The check had a problem: ${why}`,
         stopQuestion: 'Stop signing in?',
         stop: 'Stop',
@@ -54,7 +57,7 @@ function texts(fa: boolean): Texts {
  * Shows Proton's check and waits for it. The answer, or undefined when the user stopped signing in (closing
  * the window asks first) or `signal` ended the sign-in. The window and its session go either way.
  */
-export async function showProtonCheck(url: string, proxyPort: number | undefined, signal: AbortSignal, parent: BrowserWindow | undefined, fa: boolean): Promise<ProtonCheckAnswer | undefined> {
+export async function showProtonCheck(url: string, proxyPort: number | undefined, signal: AbortSignal, parent: BrowserWindow | undefined, fa: boolean, log: (line: string) => void = () => undefined): Promise<ProtonCheckAnswer | undefined> {
   if (signal.aborted) return undefined
   const words = texts(fa)
   const ses = session.fromPartition(PARTITION)
@@ -67,7 +70,7 @@ export async function showProtonCheck(url: string, proxyPort: number | undefined
     minHeight: 520,
     parent: parent && !parent.isDestroyed() ? parent : undefined,
     modal: !!parent && !parent.isDestroyed() && parent.isVisible(),
-    title: words.title,
+    title: words.loading,
     autoHideMenuBar: true,
     backgroundColor: '#17171a',
     show: false,
@@ -99,10 +102,43 @@ export async function showProtonCheck(url: string, proxyPort: number | undefined
     const aborted = () => finish()
     signal.addEventListener('abort', aborted)
 
+    // What the page did, in Bridge's log: an empty window says nothing by itself.
+    const started = Date.now()
+    const secs = () => Math.round((Date.now() - started) / 1000)
+    let drawn = false
+    let reloaded = false
+    let errors = 0
+    win.webContents.on('did-fail-load', (_e, code, why, at, main) => main && log(`Proton VPN check: the page didn't load (${why} ${code}) after ${secs()} s: ${at.split('?')[0]}`))
+    win.webContents.on('did-finish-load', () => {
+      log(`Proton VPN check: page loaded after ${secs()} s`)
+      if (!win.isDestroyed()) win.setTitle(words.title)
+    })
+    // Proton's page draws its check itself; if nothing appears in it, the page is loaded again once.
+    const watch = setInterval(() => {
+      if (done || win.isDestroyed()) return clearInterval(watch)
+      void win.webContents
+        .executeJavaScript('(document.body && document.body.innerText.trim().length) || document.querySelectorAll("iframe").length', true)
+        .then((n: number) => {
+          if (n) {
+            if (!drawn) log(`Proton VPN check: the check appeared after ${secs()} s`)
+            drawn = true
+            return
+          }
+          if (!reloaded && secs() > 45) {
+            reloaded = true
+            log('Proton VPN check: the page is still empty after 45 s; loading it again')
+            win.webContents.reloadIgnoringCache()
+          }
+        })
+        .catch(() => undefined)
+    }, 3000)
     win.webContents.on('dom-ready', () => void win.webContents.executeJavaScript(LISTEN, true).catch(() => undefined))
     win.webContents.on('console-message', (details) => {
       const line = details.message
-      if (!line.startsWith(MARK)) return
+      if (!line.startsWith(MARK)) {
+        if (details.level === 'error' && errors++ < 5) log(`Proton VPN check: page error: ${line.slice(0, 200)}`)
+        return
+      }
       let o: { type?: string; payload?: { token?: string; type?: string; message?: string }; message?: string }
       try {
         o = JSON.parse(line.slice(MARK.length)) as typeof o
@@ -116,6 +152,7 @@ export async function showProtonCheck(url: string, proxyPort: number | undefined
       } else if (o.type === 'CLOSE') finish()
       else if (o.type === 'ERROR') {
         const why = String(o.payload?.message || o.message || '?').slice(0, 200)
+        log(`Proton VPN check: the page reported a problem (${why})`)
         if (!win.isDestroyed()) win.setTitle(words.problem(why))
       }
     })

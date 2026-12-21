@@ -269,7 +269,7 @@ core.on('stats', (s: TrafficStats) => {
 core.on('warpDiagnosis', (d) => send('warpDiagnosis', d))
 core.on('firefoxInfo', (i) => send('firefoxInfo', i))
 core.proton.onChange = (i) => send('protonInfo', i)
-core.proton.showCheck = (url, port, signal) => showProtonCheck(url, port, signal, win, store.state.settings.language === 'fa')
+core.proton.showCheck = (url, port, signal) => showProtonCheck(url, port, signal, win, store.state.settings.language === 'fa', (line) => core.log(line, 'warn'))
 // Free WARP found no way through: Bridge looks for server names that get through, and once it has
 // one, connects again, unless the user has done something else meanwhile.
 core.on('warpFailed', () => {
