@@ -3,7 +3,7 @@
 // Iran, and its token only counts from the address that asked for it. The window has a session of its
 // own, kept only in memory, so nothing of it stays and nothing else in Bridge goes through that proxy.
 //
-// In an app's window (embed=true) the page posts its answer as a message to the window:
+// The page posts its answer as a message to the window:
 // HUMAN_VERIFICATION_SUCCESS with the token, CLOSE, or ERROR. Bridge listens for those messages in the
 // page and hands them over through the page's console, with a mark of its own.
 import { BrowserWindow, dialog, session } from 'electron'
@@ -166,8 +166,10 @@ export async function showProtonCheck(url: string, proxyPort: number | undefined
     })
     win.webContents.once('render-process-gone', () => finish())
 
-    // embed: the page made for an app's window; theme 1 is dark, like Bridge.
-    const page = `${url}${url.includes('?') ? '&' : '?'}embed=true&theme=1&vpn=true`
+    // Not embedded, as in Proton's own Linux app: solved as a full page, the check records its answer on
+    // Proton's token, which the program then sends back. (embed=true kept the answer in the page, and
+    // Proton refused it.) theme 1 is dark, like Bridge.
+    const page = `${url}${url.includes('?') ? '&' : '?'}theme=1&vpn=true`
     win.loadURL(page).catch(() => {
       // A page that didn't load still shows Chromium's error in the window; closing it asks as always.
     })
