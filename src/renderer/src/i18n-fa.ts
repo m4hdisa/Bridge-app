@@ -332,6 +332,7 @@ export const fa: Record<string, string> = {
   Test: 'تست',
   'Use this server': 'استفاده از این سرور',
   'In use': 'در حال استفاده',
+  'If the window stays empty, connect with any way first (Free WARP, for one) and sign in again.': 'اگر پنجره خالی ماند، اول با یکی از راه‌ها (مثلاً Free WARP) وصل شوید و دوباره وارد شوید.',
   'Failed in the last test': 'در تست آخر کار نکرد',
   'Subscription ended': 'اشتراک تمام شده',
   'More': 'بیشتر',

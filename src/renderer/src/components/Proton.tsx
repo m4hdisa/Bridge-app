@@ -196,7 +196,11 @@ function ProtonAccount({ info, run }: { info?: ProtonInfo; run: PageProps['run']
           <span>{t('This can take a few minutes.')}</span>
         </div>
       )}
-      {step.state === 'check' && <p className="text-muted-foreground text-xs">{t('Proton wants to make sure you are a person. Finish its check in the window that opened.')}</p>}
+      {step.state === 'check' && (
+        <p className="text-muted-foreground text-xs">
+          {t('Proton wants to make sure you are a person. Finish its check in the window that opened.')} {t('If the window stays empty, connect with any way first (Free WARP, for one) and sign in again.')}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={working || !email.trim() || !password}>
           {working && <LoaderCircle className="animate-spin" />}

@@ -229,7 +229,7 @@ export class ProtonVpn {
           if (!alive()) return
           update({ state: 'working' })
           const failed = await this.attempt(login, user, password, update)
-          if (failed && login.route?.via && cut(failed.why) && round < 5 && alive()) {
+          if (failed && login.route?.via && cut(failed.why) && round < 2 && alive()) {
             this.log(`Proton VPN sign-in: ${login.route.via} opened but Proton's site was cut on it (${failed.why}); trying another way`, 'warn')
             skip.add(login.route.via)
             const r = login.route

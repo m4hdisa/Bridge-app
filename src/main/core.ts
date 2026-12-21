@@ -1599,15 +1599,22 @@ export class Core extends EventEmitter {
     }
     this.log("Proton VPN: its site may be filtered here, so Bridge reaches it through another of its ways")
     const tries: { name: string; open: () => Promise<Opened> }[] = [
-      ...(this.emergencyServers?.() ?? [])
-        .filter((s) => !!this.findServer?.(s.id))
-        .slice(0, 2)
-        .map((s) => ({ name: s.name, open: () => this.openHop({ kind: 'server', serverId: s.id }, { cancelled: halt }, () => this.openWarpApart(halt)) })),
-      ...(['warp', 'psiphon', 'lantern', 'tor'] as const)
+      // WARP first: it carries Proton's check page (a heavy one) fast; the user's own servers next, then the slower ways.
+      ...(['warp'] as const)
         .filter((k) => this.wayInstalled(k))
         .map((k) => ({
           name: WAY_NAMES[k],
           open: () => (k === 'warp' ? this.openWarpApart(halt) : this.openHop({ kind: k }, { cancelled: halt, inside: 'proton-api', apart: 'sign-in-proton' }, () => this.openWarpApart(halt)))
+        })),
+      ...(this.emergencyServers?.() ?? [])
+        .filter((s) => !!this.findServer?.(s.id))
+        .slice(0, 2)
+        .map((s) => ({ name: s.name, open: () => this.openHop({ kind: 'server', serverId: s.id }, { cancelled: halt }, () => this.openWarpApart(halt)) })),
+      ...(['psiphon', 'lantern', 'tor'] as const)
+        .filter((k) => this.wayInstalled(k))
+        .map((k) => ({
+          name: WAY_NAMES[k],
+          open: () => (this.openHop({ kind: k }, { cancelled: halt, inside: 'proton-api', apart: 'sign-in-proton' }, () => this.openWarpApart(halt)))
         }))
     ]
     for (const t of tries.filter((x) => !skip.has(x.name))) {
