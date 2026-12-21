@@ -81,6 +81,9 @@ export async function showProtonCheck(url: string, proxyPort: number | undefined
     if (!/^https:\/\/([a-z0-9-]+\.)*proton\.me\//i.test(to)) e.preventDefault()
   })
   win.once('ready-to-show', () => !win.isDestroyed() && win.show())
+  // Through a slow way in, the page may take long or never draw: the window shows anyway after a moment, with Chromium's error if it failed.
+  setTimeout(() => !win.isDestroyed() && !win.isVisible() && win.show(), 1500)
+  win.webContents.on('did-fail-load', () => !win.isDestroyed() && !win.isVisible() && win.show())
 
   return new Promise<ProtonCheckAnswer | undefined>((resolve) => {
     let done = false
