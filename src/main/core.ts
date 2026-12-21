@@ -559,7 +559,7 @@ export class Core extends EventEmitter {
       paths.proton,
       join(paths.dataDir, 'free', 'proton'),
       (text, level) => this.log(text, level),
-      (halt, onVia) => this.protonRoute(halt, onVia),
+      (halt, onVia, skip) => this.protonRoute(halt, onVia, skip),
       (child) => {
         this.warpChildren.add(child)
         child.once('exit', () => this.warpChildren.delete(child))
