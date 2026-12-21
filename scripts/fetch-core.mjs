@@ -1,7 +1,7 @@
 // Downloads the sing-box core, the Xray core, the Aether core (free WARP server), Arman VPN's core
 // (Firefox VPN) and the Iran routing rule-sets into resources/.
 // Usage: node scripts/fetch-core.mjs [sing-box version] [xray version] [aether version]
-// FETCH_ONLY=aether (or a comma list of core, xray, aether, tor, arman, perapp, hello, free, lantern, ownways, rules) fetches just
+// FETCH_ONLY=aether (or a comma list of core, xray, aether, tor, arman, perapp, hello, free, lantern, proton, ownways, rules) fetches just
 // those; Bridge's own helpers need Go, so updating one core this way leaves them alone.
 // It fetches for the system it runs on; BRIDGE_TARGET=linux or win32 fetches for the other one. On
 // Linux "perapp" is not there (Per-App needs no driver), and "tun" is (native/tun, see src/main/tunhelper.ts).
@@ -11,6 +11,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFil
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { applyBridgeUpstream } from '../native/lantern/radiance/apply.mjs'
 
 const LINUX = (process.env.BRIDGE_TARGET || process.platform) === 'linux'
 const exe = (name) => (LINUX ? name : `${name}.exe`)
@@ -40,7 +41,7 @@ const GOOGLE_RELAY_VERSION = 'v1.9.38'
 const GOOGLE_RELAY_SHA256 = LINUX ? '63e39dd879838813e2500dd913b308bf5f645c3d1dd87206c39d258485bf7b0e' : '36fce2bc0977e3d123bb01f61649496fd7d59c0867bed3ebfe5d83b852a21c5c'
 const GOOGLE_SCRIPT_SHA256 = '8b363a2a2356f92ea3a29359b28685801f3c3f1f92cb5d7ef722c551dc81f29c'
 // Lantern's own client core (github.com/getlantern/radiance, GPL-3.0), built at this commit with
-// Bridge's native/lantern/main.go as a local proxy. Radiance itself is unmodified.
+// Bridge's native/lantern/main.go as a local proxy, plus Bridge's relay hook (native/lantern/radiance).
 const RADIANCE_COMMIT = '2a209d3'
 // The tags radiance's own Makefile builds lanternd with; novpn is added to them.
 const RADIANCE_TAGS = 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme'
@@ -352,6 +353,39 @@ function buildTun() {
   console.log(`VPN adapter helper -> ${tunDir}`)
 }
 
+// Proton VPN with the user's own account (see src/main/proton.ts): Bridge's own bridge-proton(.exe), built here from
+// native/proton (the same source as the Android app's libproton.so).
+const protonDir = join(root, 'resources', 'proton')
+
+function buildProton() {
+  rmSync(protonDir, { recursive: true, force: true })
+  mkdirSync(protonDir, { recursive: true })
+  console.log(`Building ${exe('bridge-proton')}`)
+  execFileSync(goTool(), ['build', '-trimpath', '-buildvcs=false', '-ldflags', '-s -w -buildid=', '-o', join(protonDir, exe('bridge-proton')), '.'], {
+    cwd: join(root, 'native', 'proton'),
+    env: { ...process.env, GOOS: LINUX ? 'linux' : 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' },
+    stdio: 'inherit'
+  })
+  program(join(protonDir, exe('bridge-proton')))
+  // gVisor's own copy of the Apache License, from the module the build just used.
+  const gvisor = execFileSync(goTool(), ['list', '-m', '-f', '{{.Dir}}', 'gvisor.dev/gvisor'], { cwd: join(root, 'native', 'proton'), encoding: 'utf8' }).trim()
+  cpSync(join(gvisor, 'LICENSE'), join(protonDir, 'LICENSE-Apache-2.0.txt'))
+  writeFileSync(
+    join(protonDir, 'SOURCE.txt'),
+    [
+      `${exe('bridge-proton')}: part of Bridge (GPL-3.0-or-later), source in native/proton. It signs in with the user's own`,
+      "  Proton account and connects to Proton VPN's WireGuard servers, as Proton's own apps do (github.com/ProtonVPN, GPL-3.0).",
+      'Built on go-srp (github.com/ProtonMail/go-srp, MIT, Copyright Proton AG) with go-crypto and bcrypt of Proton',
+      '  (BSD-3-Clause), wireguard-go (golang.zx2c4.com/wireguard, MIT, Copyright WireGuard LLC), gVisor (Apache-2.0,',
+      '  LICENSE-Apache-2.0.txt) and golang.org/x/crypto, x/net and x/sys (BSD-3-Clause, Copyright The Go Authors).',
+      'Proton and Proton VPN are trademarks of Proton AG. Bridge is not made, sponsored or endorsed by Proton AG.',
+      ''
+    ].join(EOL)
+  )
+  for (const f of ['LICENSE-Apache-2.0.txt', 'SOURCE.txt']) readable(join(protonDir, f))
+  console.log(`Proton VPN helper -> ${protonDir}`)
+}
+
 // Lantern (see src/main/ways.ts): bridge-lantern(.exe), radiance with native/lantern/main.go.
 const lanternDir = join(root, 'resources', 'lantern')
 
@@ -367,6 +401,8 @@ function buildLantern() {
   execFileSync('git', ['-C', work, 'checkout', '-q', '--force', RADIANCE_COMMIT], { stdio: 'inherit' })
   mkdirSync(join(work, 'cmd', 'bridge-lantern'), { recursive: true })
   cpSync(join(root, 'native', 'lantern', 'main.go'), join(work, 'cmd', 'bridge-lantern', 'main.go'))
+  // Bridge's one addition inside radiance: dialling Lantern's servers through a relay when asked (--through).
+  applyBridgeUpstream(work)
   console.log(`Building ${exe('bridge-lantern')}`)
   execFileSync(goTool(), ['build', '-tags', `novpn,${RADIANCE_TAGS}`, '-trimpath', '-buildvcs=false', '-ldflags', '-s -w -buildid=', '-o', join(lanternDir, exe('bridge-lantern')), './cmd/bridge-lantern'], {
     cwd: work,
@@ -379,7 +415,9 @@ function buildLantern() {
     join(lanternDir, 'SOURCE.txt'),
     [
       `${exe('bridge-lantern')}: Lantern's client core radiance (github.com/getlantern/radiance, GPL-3.0), commit ${RADIANCE_COMMIT},`,
-      '  unmodified, built with the novpn tag and a small main of Bridge\'s own (native/lantern/main.go in Bridge, GPL-3.0-or-later).',
+      '  built with the novpn tag and a small main of Bridge\'s own (native/lantern/main.go in Bridge, GPL-3.0-or-later).',
+      '  One change: native/lantern/radiance/bridge_upstream.go is added to its vpn package and called from buildOptions and',
+      '  the tunnel\'s server loading, so Lantern\'s servers can be dialled through one of Bridge\'s relays when Bridge asks.',
       "  Radiance's own dependencies are listed in its go.mod at that commit.",
       'Lantern is a trademark of Brave New Software Project, Inc. Not made, owned, sponsored or endorsed by Lantern.',
       ''
@@ -489,6 +527,7 @@ if (wanted('tun') && LINUX) buildTun()
 if (wanted('hello')) buildHello()
 if (wanted('free')) buildFree()
 if (wanted('lantern')) buildLantern()
+if (wanted('proton')) buildProton()
 if (wanted('ownways')) await fetchOwnWays()
 if (wanted('rules')) await fetchRules()
 for (const p of [
@@ -499,6 +538,8 @@ for (const p of [
   ...[exe('tor'), exe('lyrebird'), 'pt_config.json', 'geoip'].map((f) => join(torDir, f)),
   join(freeDir, exe('bridge-free')),
   join(lanternDir, exe('bridge-lantern')),
+  join(protonDir, exe('bridge-proton')),
+  ...[exe('masterdnsvpn'), 'masterdnsvpn.toml', exe('mhrv-rs'), 'Code.gs'].map((f) => join(ownWaysDir, f)),
   join(foxDir, exe('bridge-fox')),
   LINUX ? join(tunDir, 'bridge-tun') : join(perAppDir, 'bridge-perapp.exe'),
   join(helloDir, exe('bridge-hello'))

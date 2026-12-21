@@ -26,9 +26,10 @@ import { CloudflareError, makeCloudServer } from './cloudflare'
 import { KIT_MAX_BYTES, kitReadme, readKit, type Kit } from './kit'
 import { isWarp, isWarpConfig, newWarpConfig, newWarpServer } from './warp'
 import { isFirefox, newFirefoxServer } from './firefox'
-import { isEmergency, isWay, newWayServer } from './ways'
+import { isAutoFree, isEmergency, isWay, newAutoFreeServer, newWayServer } from './ways'
 import { dnsServerScript } from './ownways'
-import { canNest, FREE_KINDS, hopsKey, INNER_KINDS, OWN_KINDS, waysToTest, wayTitle, type FreeKind, type Hop, type OwnKind, type Relay } from '../shared/ways'
+import { showProtonCheck } from './protoncheck'
+import { canNest, cleanRelay, relayHop, FREE_KINDS, hopsKey, INNER_KINDS, isConfigThrough, isThrough, OWN_KINDS, waysToTest, wayTitle, type FreeKind, type Hop, type OwnKind, type Relay } from '../shared/ways'
 import { normalizeSite } from '../shared/sites'
 import { AUTO_SERVER, PSIPHON_REGIONS, usesTun } from '../shared/types'
 import type { AppRule, AppState, CoreStatus, DnsSetup, Engine, ImportResult, LogLine, PlacesKind, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, PrepareInfo, KitResult, Subscription, TrafficStats, UpdateStatus, WarpOptions } from '../shared/types'
@@ -45,6 +46,7 @@ const helloHelper = join(resourcesDir, 'hello', exeName('bridge-hello'))
 const freeHelper = join(resourcesDir, 'free', exeName('bridge-free'))
 const torExe = join(resourcesDir, 'tor', exeName('tor'))
 const lanternExe = join(resourcesDir, 'lantern', exeName('bridge-lantern'))
+const protonExe = join(resourcesDir, 'proton', exeName('bridge-proton'))
 const singBox = join(resourcesDir, 'core', exeName('sing-box'))
 /** Linux's way to the VPN adapter (see tunhelper.ts). */
 const tunHelper = LINUX ? new TunHelper(join(resourcesDir, 'tun', 'bridge-tun'), singBox, dataDir) : undefined
@@ -62,6 +64,7 @@ const core = new Core({
   ownways: join(resourcesDir, 'ownways'),
   tor: torExe,
   lantern: lanternExe,
+  proton: protonExe,
   rulesDir: join(resourcesDir, 'rules'),
   dataDir: join(dataDir, 'core')
 })
@@ -161,7 +164,9 @@ function discordActivity(): DiscordActivity | null {
   const way = server?.way && (s.state === 'running' && s.hops?.length ? s.hops : server.way.hops)
   const name = !server
     ? 'a VPN server'
-    : way
+    : way && !way.length && isAutoFree(server)
+      ? 'Auto connection'
+      : way
       ? wayTitle(way, server.protocol !== 'chain' || server.way!.hops.length === 1)
       : warp
         ? s.warpFirefox
@@ -275,6 +280,8 @@ core.on('stats', (s: TrafficStats) => {
 // The SNI finder Bridge runs by itself while connected (see Core.keepSniReserve).
 core.on('warpDiagnosis', (d) => send('warpDiagnosis', d))
 core.on('firefoxInfo', (i) => send('firefoxInfo', i))
+core.proton.onChange = (i) => send('protonInfo', i)
+core.proton.showCheck = (url, port, signal) => showProtonCheck(url, port, signal, win, store.state.settings.language === 'fa', (line) => core.log(line, 'warn'))
 // Free WARP found no way through: Bridge looks for server names that get through, and once it has
 // one, connects again, unless the user has done something else meanwhile.
 core.on('warpFailed', () => {
@@ -316,7 +323,8 @@ function parseLinks(links: string[], keep = new Map<string, ServerProfile>()): {
     try {
       const p = parseLink(link)
       const old = keep.get(link)
-      servers.push(old ? { ...p, id: old.id, latency: old.latency } : p)
+      // What the config goes through, chosen for it alone, stays with it across updates.
+      servers.push(old ? { ...p, id: old.id, latency: old.latency, ...(old.through !== undefined ? { through: old.through } : {}) } : p)
     } catch (e) {
       skipped.push({ ...describeLink(link), reason: e instanceof Error ? e.message : String(e) })
     }
@@ -699,6 +707,12 @@ core.emergencyServers = () => {
 core.hasFirefox = () => store.state.servers.some(isFirefox)
 core.warpHelper = () => lowestLatency(ownServers()) ?? ownServers().find((s) => !isBuiltIn(s))
 core.findServer = (id) => store.state.servers.find((s) => s.id === id)
+// "Auto connection" and the way the user's configs go through open each free way with its own location and relay.
+core.savedWay = (kind) => {
+  if (kind === 'firefox') return { location: store.state.servers.find(isFirefox)?.firefox?.location }
+  const server = store.state.servers.find((s) => s.protocol === kind && !!s.way)
+  return server?.way ? { location: server.way.hops[0]?.location, relay: server.way.relay } : undefined
+}
 // A saved WARP config's gateway stopped answering and the scan found another: keep the new one.
 core.onWarpPeer = (id, peer, method) => {
   const server = store.state.servers.find((s) => s.id === id)
@@ -1045,6 +1059,22 @@ handle('setServerEngine', async (id: string, engine: Engine) => {
   pushState()
   if (store.state.selectedServerId === id) await reconnectIfRunning()
 })
+handle('setServerThrough', async (id: string, through?: string) => {
+  const server = store.state.servers.find((s) => s.id === id)
+  if (!server) throw new Error('Server not found')
+  if (isBuiltIn(server)) throw new Error('Only your own configs can go through another way')
+  const value = through === undefined || through === null ? undefined : isConfigThrough(through) && through !== `server:${id}` ? through : undefined
+  // Another config as the relay must exist and not itself go through this one.
+  const other = value?.startsWith('server:') ? store.state.servers.find((s) => s.id === value.slice(7)) : undefined
+  if (value?.startsWith('server:') && (!other || isBuiltIn(other) || other.through === `server:${id}`)) throw new Error('That config can\'t carry this one')
+  if (server.through === value) return
+  store.update(() => {
+    if (value === undefined) delete server.through
+    else server.through = value
+  })
+  pushState()
+  if (core.status.serverId === id && (core.status.state === 'running' || core.status.state === 'starting')) await connect()
+})
 handle('addWarpServer', async () => {
   let server = store.state.servers.find((s) => isWarp(s) && !isWarpConfig(s))
   store.update((s) => {
@@ -1123,14 +1153,29 @@ function cleanHop(h: Hop): Hop {
   return { kind: h?.kind, location, serverId: h?.kind === 'server' ? String(h.serverId ?? '') : undefined }
 }
 
-const cleanRelay = (r: unknown): Relay | undefined => (r === 'auto' || r === 'none' ? r : undefined)
 
 handle('useFreeWay', (kind: FreeKind, location?: string, relay?: Relay) => {
   if (!FREE_KINDS.includes(kind)) throw new Error('Unknown network')
   const now = store.state.servers.find((s) => s.protocol === kind)?.way?.relay
-  return selectWay([cleanHop({ kind, location })], cleanRelay(relay) ?? now)
+  const asked = cleanRelay(relay)
+  // A relay chosen by hand must be able to carry this network (Proton VPN only ways that carry UDP).
+  const pinned = relayHop(asked)
+  if (pinned && (!canNest(pinned, { kind }) || (pinned.kind === 'server' && !store.state.servers.some((s) => s.id === pinned.serverId && !isBuiltIn(s))))) throw new Error("That relay can't carry this way")
+  const kept = relayHop(now) && !canNest(relayHop(now)!, { kind }) ? undefined : now
+  return selectWay([cleanHop({ kind, location })], asked ?? kept)
 })
 handle('useEmergency', () => selectWay([], undefined, false))
+handle('useAutoFree', async () => {
+  let server = store.state.servers.find(isAutoFree)
+  const unchanged = !!server && server.id === store.state.selectedServerId && !store.state.settings.autoServer
+  store.update((s) => {
+    if (!server) s.servers.unshift((server = newAutoFreeServer(randomUUID())))
+    s.selectedServerId = server.id
+    s.settings.autoServer = false
+  })
+  pushState()
+  if (!unchanged) await connectToPicked()
+})
 handle('getOwnWays', async () => {
   if (core.own.info().google) await core.own.checkCert()
   return core.own.info()
@@ -1191,7 +1236,22 @@ handle('useAdvanced', (hops: Hop[], relay?: Relay) => {
   if (clean.length === 2 ? !canNest(clean[0], clean[1]) : clean.length !== 1 || !INNER_KINDS.includes(clean[0].kind)) throw new Error('These two can not run one inside the other')
   return selectWay(clean, clean.length === 1 ? (cleanRelay(relay) ?? 'auto') : undefined, true)
 })
-handle('freePlaces', (kind: PlacesKind) => (kind === 'opera' || kind === 'veepn' || kind === 'vpngate' || kind === 'lantern' ? core.free.findPlaces(kind) : []))
+handle('freePlaces', (kind: PlacesKind | 'proton') => (kind === 'proton' ? core.proton.findPlaces() : kind === 'opera' || kind === 'veepn' || kind === 'onevpn' || kind === 'vpngate' || kind === 'lantern' ? core.free.findPlaces(kind) : []))
+// Proton VPN with the user's own account: the password goes to Proton's sign-in once and is never kept.
+handle('protonInfo', () => core.proton.info())
+handle('protonSignIn', (user: string, password: string) => core.proton.signIn(String(user ?? ''), String(password ?? '')))
+handle('protonCode', (code: string) => {
+  const clean = String(code ?? '').replace(/\s/g, '')
+  if (!/^[\x21-\x7e]{6,40}$/.test(clean)) throw new Error('The code is 6 to 40 letters and digits')
+  core.proton.code(clean)
+})
+handle('protonCancel', () => core.proton.cancel())
+handle('protonSignOut', async () => {
+  // Signed out, Proton VPN can't stay the connection in use.
+  const entry = store.state.servers.find((s) => s.protocol === 'proton' && s.way)
+  if (entry && core.status.serverId === entry.id && core.status.state !== 'stopped') await core.stop()
+  core.proton.signOut()
+})
 handle('getTorBridges', () => ({ own: core.free.ownBridges }))
 handle('setTorBridges', (text: string) => ({ own: core.free.setOwnBridges(String(text ?? '')) }))
 handle('testTorBridges', async () => {
@@ -1204,7 +1264,8 @@ handle('stopWayTest', () => core.stopWayTest())
 handle('testWays', async () => {
   // Firefox VPN only for someone who is signed in to it. Never their own servers or public configs.
   const firefox = store.state.servers.some(isFirefox) && (await core.firefox.info().then((i) => i.accounts.some((a) => a.status === 'ready' || a.active), () => false))
-  const test = await core.testWays(waysToTest(firefox), (t) => send('wayTest', t))
+  // Proton VPN, likewise, only for someone signed in to it with their own account; and only by itself.
+  const test = await core.testWays(waysToTest(firefox, core.proton.installed && !!core.proton.user), (t) => send('wayTest', t))
   const best = test.best === undefined ? undefined : test.tries[test.best]
   // Not when Bridge was told to connect meanwhile: that choice stays.
   if (best && core.status.state === 'stopped') await useHops(best.hops)
@@ -1318,8 +1379,11 @@ handle('removeSubscription', (id: string) => {
 
 handle('updateSettings', async (patch: Partial<Settings>) => {
   // Auto ping, Auto server, the Discord activity, the language and the button's look don't change the running connection.
-  const connectionPart = ({ autoPing: _p, cutoffWays: _c, autoServer: _a, showInDiscord: _d, language: _l, buttonStyle: _b, ...rest }: Settings) => JSON.stringify(rest)
+  // What the user's configs go through only changes a connection to one of those configs (below).
+  const connectionPart = ({ autoPing: _p, cutoffWays: _c, autoServer: _a, showInDiscord: _d, language: _l, buttonStyle: _b, through: _t, ...rest }: Settings) => JSON.stringify(rest)
+  if ('through' in patch && !isThrough(patch.through)) patch = { ...patch, through: '' }
   const before = connectionPart(store.state.settings)
+  const throughBefore = store.state.settings.through
   const pingWasOn = store.state.settings.autoPing
   const lanWasOn = store.state.settings.lanShare
   store.update((s) => Object.assign(s.settings, patch))
@@ -1329,6 +1393,11 @@ handle('updateSettings', async (patch: Partial<Settings>) => {
   if (!pingWasOn) autoPing('turned on')
   if (lanWasOn && !store.state.settings.lanShare) void forgetLan()
   if (connectionPart(store.state.settings) !== before) await reconnectIfRunning()
+  else if (store.state.settings.through !== throughBefore && (core.status.state === 'running' || core.status.state === 'starting')) {
+    const server = store.state.servers.find((s) => s.id === core.status.serverId)
+    // A config with a relay of its own doesn't follow the setting.
+    if (server && !isBuiltIn(server) && server.through === undefined) await connect()
+  }
 })
 
 // App rule changes are applied live (no core restart, so the connection never drops).
@@ -1527,6 +1596,8 @@ app.on('before-quit', (e) => {
   quitting = true
   discord.dispose()
   void core.firefox.quit()
+  // A sign-in still going ends with Bridge: its program and its way in.
+  core.proton.cancel()
   if (core.status.state !== 'stopped') {
     e.preventDefault()
     void core.stop().finally(() => app.quit())

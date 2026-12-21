@@ -1,17 +1,20 @@
 // The free ways in, drawn the same everywhere: an icon and a name per network, the path a connection
-// takes, and the rows of the Servers page. The full test is in WayTest.tsx, the advanced connection in Advanced.tsx.
-import { useEffect, useState, type ReactNode } from 'react'
-import { Check, ChevronDown, FileCode2, Globe, HeartHandshake, LifeBuoy, LoaderCircle, Monitor, Network, Server } from 'lucide-react'
+// takes, and the tiles of the Free page (rows where a list still shows them), the chosen one's settings beside them. The full test is in WayTest.tsx, the advanced connection in Advanced.tsx.
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { Check, ChevronDown, ChevronRight, FileCode2, Globe, HeartHandshake, LifeBuoy, LoaderCircle, Monitor, Network, Server, Shuffle, Unplug } from 'lucide-react'
 import { PSIPHON_REGIONS, WARP_FIREFOX, WARP_FULL_SPEED, WARP_FULL_SPEED_REGIONS, type HealthCheck, type ServerProfile, type TorBridges, type WayPlace } from '../../../shared/types'
-import { WAY_NAMES, type FreeKind, type Hop, type WayKind, type WayTest, type WayTry } from '../../../shared/ways'
+import { canNest, relayChoices, relayHop, WAY_NAMES, type FreeKind, type Hop, type Relay, type WayKind, type WayTest, type WayTry } from '../../../shared/ways'
 import { api, type PageProps } from '../App'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
-import { byPing, CloudflareMark, countryName, FASTEST, FirefoxMark, FOX, LatencyPill, PsiphonMark, RoundFlag, LanternMark, TorMark, VeepnMark } from '@/components/common'
+import { byPing, CloudflareMark, countryName, FASTEST, FirefoxMark, FOX, LatencyPill, PsiphonMark, RoundFlag, LanternMark, ProtonMark, TorMark, VeepnMark } from '@/components/common'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/misc'
+import onevpnLogo from '@/assets/logos/onevpn.png'
 
 // ---------- names and icons ----------
 
@@ -21,7 +24,9 @@ export const COLOR: Record<WayKind, string> = {
   firefox: '#9059FF',
   opera: '#FA3A4B',
   lantern: '#00BCD4',
+  proton: '#6D4AFF',
   veepn: '#20DF9E',
+  onevpn: '#2D7FF9',
   vpngate: '#2BB3C0',
   tor: '#A06BE0',
   psiphon: '#A3A9B5',
@@ -37,9 +42,12 @@ export function WayIcon({ kind, small, className }: { kind: WayKind; small?: boo
   if (kind === 'warp') return <CloudflareMark className={cn(small ? 'h-2.5! w-4!' : 'h-4! w-6!', className)} />
   if (kind === 'firefox') return <FirefoxMark className={cn(small ? 'size-4' : 'size-6', className)} />
   if (kind === 'veepn') return <VeepnMark className={cn(small ? 'size-4' : 'size-6', className)} />
+  // 1VPN's own logo, only to say which network is meant; it belongs to 1VPN.
+  if (kind === 'onevpn') return <img src={onevpnLogo} alt="" aria-hidden draggable={false} className={cn('inline-block shrink-0 rounded-md select-none', small ? 'size-4' : 'size-6', className)} />
   if (kind === 'psiphon') return <PsiphonMark className={cn(small ? 'size-4' : 'size-5', className)} />
   if (kind === 'tor') return <TorMark className={cn(small ? 'size-4' : 'size-5', className)} />
   if (kind === 'lantern') return <LanternMark className={cn(small ? 'size-4' : 'size-5', className)} />
+  if (kind === 'proton') return <ProtonMark className={cn(small ? 'size-4' : 'size-5', className)} />
   const props = { className: cn(size, 'shrink-0', className), style: { color: COLOR[kind] } }
   if (kind === 'opera')
     return (
@@ -257,6 +265,147 @@ function FlagRow({ codes }: { codes: string[] }) {
  * A free way in the Servers page's list: what it is, how it did in the last full test, where it leaves from,
  * and whether it is in use. Pressing the row opens its locations and the rest under it.
  */
+/**
+ * How the ways are laid out where they are: `row` in a list, each opening under itself; `tile` in the Free
+ * page's grid, the chosen one's settings drawn in the panel beside it (`panel`, the element WayPanel fills).
+ */
+export const WayLayout = createContext<{ layout: 'row' | 'tile'; panel?: HTMLElement | null }>({ layout: 'row' })
+
+/** In a narrow window the detail panel sits under the list: brings it into view when something is picked. */
+export function showPanel(panel: HTMLElement | null | undefined) {
+  requestAnimationFrame(() => {
+    if (panel && panel.getBoundingClientRect().top > window.innerHeight * 0.6) panel.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  })
+}
+
+/** Draws a way's panel into the Free page's detail column, while it is the way chosen there. */
+export function InPanel({ show, children }: { show: boolean; children: ReactNode }) {
+  const { panel } = useContext(WayLayout)
+  return show && panel ? createPortal(children, panel) : null
+}
+
+/** Where a way leaves from, in one line: its flag and name, or its flags, or a word. */
+function WhereLine({ place, flags, where }: { place?: { code?: string; name: string }; flags?: string[]; where?: string }) {
+  if (place)
+    return (
+      <span className="flex min-w-0 items-center gap-1.5">
+        <RoundFlag code={place.code} className="size-3.5" />
+        <span className="truncate">{place.name}</span>
+      </span>
+    )
+  if (flags)
+    return (
+      <span className="flex min-w-0 items-center gap-1.5">
+        <FlagRow codes={flags.slice(0, 4)} />
+        {flags.length > 4 && <span className="tabular shrink-0">+{flags.length - 4}</span>}
+      </span>
+    )
+  return where ? <span className="truncate">{where}</span> : null
+}
+
+/** A way on the Free page: its logo, its name, where it leaves from and how it did in the last test; pressing it opens its settings under its row. */
+export function WayTile(props: {
+  icon: ReactNode
+  color: string
+  title: string
+  line: ReactNode
+  badge?: ReactNode
+  tested?: WayTry
+  selected: boolean
+  /** Its settings are the ones open. */
+  shown?: boolean
+  onOpen: () => void
+  onUse?: () => void
+  useLabel?: string
+  className?: string
+}) {
+  const { icon, color, title, line, tested, selected, shown, onOpen, className } = props
+  return (
+    <div
+      className={cn(
+        'bg-card relative flex h-full min-h-[5.5rem] min-w-0 items-start gap-3 rounded-2xl border p-3.5 transition-[background-color,border-color,box-shadow]',
+        selected ? 'border-brand/55 bg-primary/8' : 'hover:border-foreground/15 hover:bg-muted/25',
+        shown && 'shadow-[0_0_0_3px_color-mix(in_oklch,var(--brand)_22%,transparent)]',
+        shown && !selected && 'border-brand/40',
+        className,
+      )}
+    >
+      <button type="button" aria-expanded={shown} aria-label={title} onClick={onOpen} className="absolute inset-0 cursor-pointer rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50" />
+      <IconTile color={color} className="size-11 rounded-xl">{icon}</IconTile>
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-[0.9rem] font-semibold tracking-[-0.01em]">{title}</span>
+          {selected && (
+            <span className="bg-brand text-background flex size-4 shrink-0 items-center justify-center rounded-full" title={t('In use')}>
+              <Check className="size-2.5" strokeWidth={4} />
+            </span>
+          )}
+        </div>
+        <div className="text-muted-foreground mt-1 flex min-w-0 items-center text-xs">{line}</div>
+        {tested && (
+          <div className={cn('tabular mt-1.5 flex items-center gap-1.5 text-[0.7rem] font-medium', tested.state === 'ok' ? 'text-success' : 'text-muted-foreground/80')}>
+            <span className={cn('size-1.5 rounded-full', tested.state === 'ok' ? 'bg-success' : 'bg-muted-foreground/50')} />
+            {tested.state === 'ok' ? <bdi dir="ltr">{[tested.pingMs !== undefined && `${tested.pingMs} ms`, tested.mbps !== undefined && `${tested.mbps} Mbps`].filter(Boolean).join(' · ') || t('Worked')}</bdi> : <span className="truncate">{t('Failed in the last test')}</span>}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** The chosen way's settings, in the panel beside the grid: its main settings, then whatever else it has. */
+export function WayPanel(props: {
+  icon: ReactNode
+  color: string
+  title: string
+  description: ReactNode
+  badge?: ReactNode
+  tested?: WayTry
+  selected: boolean
+  onUse?: () => void
+  useLabel?: string
+  children: ReactNode
+}) {
+  const { icon, color, title, description, badge, tested, selected, onUse, useLabel, children } = props
+  return (
+    <section aria-label={title} className="bg-card flex min-w-0 flex-col rounded-xl border shadow-[inset_0_1px_0_oklch(1_0_0/4%)]">
+      <header className="flex min-w-0 items-start gap-3 border-b px-5 pt-4 pb-3.5">
+        <IconTile color={color} className="size-9">
+          {icon}
+        </IconTile>
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <h2 className="truncate text-base font-semibold tracking-[-0.01em]">{title}</h2>
+            {badge}
+          </div>
+          <p className="text-muted-foreground mt-1 text-xs leading-relaxed">
+            {description}
+            {tested && (
+              <span className={cn('ms-1.5 whitespace-nowrap', tested.state === 'ok' ? 'text-success' : 'text-muted-foreground')}>
+                ·{' '}
+                {tested.state === 'ok' ? <bdi dir="ltr" className="tabular">{[tested.mbps !== undefined && `↓ ${tested.mbps}`, tested.pingMs !== undefined && `${tested.pingMs} ms`].filter(Boolean).join(' · ')}</bdi> : t("Didn't work in the last test")}
+              </span>
+            )}
+          </p>
+        </div>
+        {selected ? (
+          <Badge variant="primary" className="shrink-0">
+            <Check />
+            {t('In use')}
+          </Badge>
+        ) : (
+          onUse && (
+            <Button size="sm" className="shrink-0" onClick={onUse}>
+              {useLabel ?? t('Use')}
+            </Button>
+          )
+        )}
+      </header>
+      <div className="@container flex min-w-0 flex-col gap-4 px-5 pt-4 pb-5">{children}</div>
+    </section>
+  )
+}
+
 export function WayRow(props: {
   id: string
   icon: ReactNode
@@ -279,6 +428,18 @@ export function WayRow(props: {
 }) {
   const { id, icon, color, title, description, badge, place, flags, where, tested, selected, onUse, useLabel, open, children } = props
   const isOpen = open.id === id
+  const { layout } = useContext(WayLayout)
+  if (layout === 'tile')
+    return (
+      <>
+        <WayTile icon={icon} color={color} title={title} badge={badge} line={place || flags || where ? <WhereLine place={place} flags={flags} where={where} /> : <span className="truncate">{description}</span>} tested={tested} selected={selected} shown={isOpen} onOpen={() => open.toggle(id)} onUse={onUse} useLabel={useLabel} />
+        <InPanel show={isOpen}>
+          <WayPanel icon={icon} color={color} title={title} badge={badge} description={description} tested={tested} selected={selected} onUse={onUse} useLabel={useLabel}>
+            {children}
+          </WayPanel>
+        </InPanel>
+      </>
+    )
   return (
     <div className={cn('relative', selected && 'bg-primary/6')}>
       {selected && <span className="bg-brand absolute inset-y-0 start-0 w-0.5" aria-hidden />}
@@ -352,7 +513,7 @@ export function PlaceGrid({ groups, value, onPick }: { groups: Place[][]; /** Mi
       {groups
         .filter((g) => g.length)
         .map((group, i, all) => (
-          <div key={i} className={cn('grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-1', i < all.length - 1 && 'mb-3 border-b pb-3')}>
+          <div key={i} className={cn('grid gap-1', i === 0 && all.length > 1 ? '' : 'grid-cols-[repeat(auto-fit,minmax(12rem,1fr))]', i < all.length - 1 && 'mb-2 border-b pb-2')} style={i === 0 && all.length > 1 ? { gridTemplateColumns: `repeat(${group.length}, minmax(0, 1fr))` } : undefined}>
             {group.map((p) => {
               const on = value === p.value
               return (
@@ -363,8 +524,8 @@ export function PlaceGrid({ groups, value, onPick }: { groups: Place[][]; /** Mi
                   aria-checked={on}
                   onClick={() => !on && onPick(p.value)}
                   className={cn(
-                    'flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-                    on ? 'border-brand/50 bg-primary/8' : 'hover:bg-muted/40 border-transparent'
+                    'flex min-h-12 min-w-0 cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                    on ? 'bg-primary/12' : 'hover:bg-muted/40'
                   )}
                 >
                   <RoundFlag code={p.code} className="size-5" />
@@ -373,7 +534,7 @@ export function PlaceGrid({ groups, value, onPick }: { groups: Place[][]; /** Mi
                     {p.note && <span className="text-muted-foreground truncate text-xs">{p.note}</span>}
                   </span>
                   {p.end}
-                  {on && <Check className="text-brand size-4 shrink-0" />}
+                  <span className={cn('flex size-4 shrink-0 items-center justify-center rounded-full border', on ? 'border-brand bg-brand' : 'border-muted-foreground/40')}>{on && <span className="bg-background size-1.5 rounded-full" />}</span>
                 </button>
               )
             })}
@@ -420,7 +581,7 @@ const OPERA_PLACES: WayPlace[] = [
   { code: 'AS', name: 'Asia' }
 ]
 
-const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
+export const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
   psiphon: {
     description: 'Made to get around filtering, with the country of your choice. No account.',
     more: "On networks where Psiphon doesn't answer by itself, Bridge reaches it through WARP, Opera, VeePN or Tor. Your traffic passes through the Psiphon network. Not made or endorsed by Psiphon, which may stop it working at any time."
@@ -433,9 +594,17 @@ const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
     description: "VeePN's free locations. No account.",
     more: "The free locations of VeePN's browser extension. Bridge tries every server and keeps the fastest. If VeePN's sign-in is blocked on your network, Bridge signs in through Tor. Not made or endorsed by VeePN, which may stop it working at any time."
   },
+  onevpn: {
+    description: "1VPN's free locations. No account.",
+    more: "The free locations of 1VPN's open-source browser extension, in many countries. Bridge tries their servers and keeps the fastest. Not made or endorsed by 1VPN, which may stop it working at any time."
+  },
   lantern: {
     description: "Lantern's own free network, 512 MB a day. No account.",
     more: "Bridge runs Lantern's open-source client core (radiance, GPL-3.0) as it is; Lantern fetches its servers through its own ways past filtering. It works only on your own internet, not inside another tunnel. Lantern gives each device 512 MB a day for free; when it runs out, pick another way until it renews. Not made or endorsed by Lantern."
+  },
+  proton: {
+    description: 'Proton VPN with your own Proton account; the free plan is enough.',
+    more: "Proton VPN's WireGuard servers, with your own Proton account; the free plan has no data limit. Bridge keeps only the sign-in, never your password. WireGuard is blocked on many networks here, so when it doesn't answer on your own internet Bridge carries it through WARP, or through the relay you pick under Advanced. Not made or endorsed by Proton."
   },
   vpngate: {
     description: 'Servers that volunteers around the world lend for free, mostly in Japan and Korea. No account; calls and games work too.',
@@ -447,19 +616,19 @@ const FREE_TEXT: Record<FreeKind, { description: string; more: string }> = {
   }
 }
 
-export const hasPlaces = (kind: WayKind) => kind === 'opera' || kind === 'veepn' || kind === 'vpngate' || kind === 'lantern' || kind === 'tor' || kind === 'psiphon' || kind === 'firefox'
+export const hasPlaces = (kind: WayKind) => kind === 'opera' || kind === 'veepn' || kind === 'onevpn' || kind === 'vpngate' || kind === 'lantern' || kind === 'proton' || kind === 'tor' || kind === 'psiphon' || kind === 'firefox'
 
 /** A place's ping, where its network measures one (Firefox VPN). */
 const pingOf = (p: WayPlace & { pingMs?: number }) => p.pingMs
 
 /** Networks whose places are asked for: VeePN and VPN Gate from their servers, Firefox VPN from its core. */
-const asked = (kind: WayKind) => kind === 'veepn' || kind === 'vpngate' || kind === 'lantern' || kind === 'firefox'
+const asked = (kind: WayKind) => kind === 'veepn' || kind === 'onevpn' || kind === 'vpngate' || kind === 'lantern' || kind === 'proton' || kind === 'firefox'
 
 /** Where a network can leave from: what it picks by itself, then its places. `loading` while VeePN, VPN Gate or Firefox VPN is asked for its list. */
 function usePlaces(hop: Hop): { groups: Place[][]; loading: boolean } {
   const [found, setFound] = useState<(WayPlace & { pingMs?: number })[]>()
   useEffect(() => {
-    if (hop.kind === 'veepn' || hop.kind === 'vpngate' || hop.kind === 'lantern') void api.freePlaces(hop.kind).then(setFound, () => setFound([]))
+    if (hop.kind === 'veepn' || hop.kind === 'onevpn' || hop.kind === 'vpngate' || hop.kind === 'lantern' || hop.kind === 'proton') void api.freePlaces(hop.kind).then(setFound, () => setFound([]))
     // Firefox VPN's countries come from its core, as on its card; the code is the country's.
     if (hop.kind === 'firefox')
       void api.firefoxInfo().then(
@@ -472,7 +641,7 @@ function usePlaces(hop: Hop): { groups: Place[][]; loading: boolean } {
   const any: Place = byCountry ? { value: '', name: t('Any country') } : hop.kind === 'firefox' ? { value: '', name: t('Recommended'), code: FASTEST } : { value: '', name: t('Fastest'), code: FASTEST }
   const places: Place[] = byCountry
     ? (hop.kind === 'tor' ? TOR_COUNTRIES : PSIPHON_REGIONS).map((code) => ({ value: code, code, name: countryName(code) }))
-    : (hop.kind === 'opera' ? OPERA_PLACES : (found ?? [])).map((p) => ({ value: p.code, code: p.country, name: p.country ? countryName(p.country) : t(p.name), note: hop.kind === 'veepn' && p.country && p.country !== 'SG' ? t(p.name) : undefined, end: pingOf(p) !== undefined ? <LatencyPill ms={pingOf(p)} className="shrink-0" /> : undefined }))
+    : (hop.kind === 'opera' ? OPERA_PLACES : (found ?? [])).map((p) => ({ value: p.code, code: p.country, name: p.country ? countryName(p.country) : t(p.name), note: (hop.kind === 'veepn' && p.country && p.country !== 'SG') || hop.kind === 'onevpn' ? t(p.name) : undefined, end: pingOf(p) !== undefined ? <LatencyPill ms={pingOf(p)} className="shrink-0" /> : undefined }))
   const value = hop.location ?? ''
   // The chosen one stays visible while the network's own list isn't here yet.
   if (value && !places.some((p) => p.value === value)) places.push({ value, name: value })
@@ -484,7 +653,7 @@ export function HopPlace({ hop, onChange, className, shown }: { hop: Hop; onChan
 }
 
 /** A network's locations as the grid. Mounted only while its row is open, so VeePN and VPN Gate are asked for their lists only then. */
-function FreePlaces({ hop, selected, run }: { hop: Hop; selected: boolean; run: PageProps['run'] }) {
+export function FreePlaces({ hop, selected, run }: { hop: Hop; selected: boolean; run: PageProps['run'] }) {
   const { groups, loading } = usePlaces(hop)
   return (
     <div className="flex flex-col gap-1.5">
@@ -502,14 +671,19 @@ function FreePlaces({ hop, selected, run }: { hop: Hop; selected: boolean; run: 
 
 /** VeePN's free locations, as a hint on its row; opened, it asks for the real list. */
 const VEEPN_COUNTRIES = ['NL', 'FR', 'GB', 'US', 'SG']
+/** A few of 1VPN's free locations, as a hint on its row; opened, it asks for the real list. */
+const ONEVPN_COUNTRIES = ['DE', 'NL', 'FR', 'GB', 'US', 'CA']
 /** What Lantern's free servers offered from Iran on 2026-12-18, as a hint on its row; opened, it shows its real list. */
 const LANTERN_COUNTRIES = ['DE', 'NL', 'SE']
+/** Where most of VPN Gate's volunteer servers are, as a hint on its tile; opened, it asks for the real list. */
+const VPNGATE_COUNTRIES = ['JP', 'KR']
 
-export function FreeRow({ kind, server, selected, tested, open, run }: { kind: FreeKind; server?: ServerProfile; selected: boolean; tested?: WayTry; open: OpenWay; run: PageProps['run'] }) {
+export function FreeRow({ kind, server, servers = [], selected, tested, open, run }: { kind: FreeKind; server?: ServerProfile; /** All servers: the user's own configs can be its relay. */ servers?: ServerProfile[]; selected: boolean; tested?: WayTry; open: OpenWay; run: PageProps['run'] }) {
   const hop: Hop = server?.way?.hops[0] ?? { kind }
   // VeePN's codes start with the country's; Opera's are regions, without a flag.
   const region = kind === 'opera' ? OPERA_PLACES.find((p) => p.code === hop.location)?.name : undefined
-  const country = kind !== 'opera' ? hop.location?.slice(0, 2).toUpperCase() : undefined
+  // 1VPN's codes are its own, not a country's: its row shows the flags until its list is open.
+  const country = kind !== 'opera' && kind !== 'onevpn' ? hop.location?.slice(0, 2).toUpperCase() : undefined
   return (
     <WayRow
       id={kind}
@@ -518,8 +692,8 @@ export function FreeRow({ kind, server, selected, tested, open, run }: { kind: F
       title={WAY_NAMES[kind]}
       description={t(FREE_TEXT[kind].description)}
       place={country ? { code: country, name: countryName(country) } : region ? { name: t(region) } : undefined}
-      flags={kind === 'psiphon' ? PSIPHON_REGIONS : kind === 'tor' ? TOR_COUNTRIES : kind === 'veepn' ? VEEPN_COUNTRIES : kind === 'lantern' ? LANTERN_COUNTRIES : undefined}
-      where={OPERA_PLACES.map((p) => t(p.name)).join(t(', '))}
+      flags={kind === 'psiphon' ? PSIPHON_REGIONS : kind === 'tor' ? TOR_COUNTRIES : kind === 'veepn' ? VEEPN_COUNTRIES : kind === 'onevpn' ? ONEVPN_COUNTRIES : kind === 'lantern' ? LANTERN_COUNTRIES : kind === 'vpngate' ? VPNGATE_COUNTRIES : undefined}
+      where={kind === 'opera' ? OPERA_PLACES.map((p) => t(p.name)).join(t(', ')) : undefined}
       tested={tested}
       selected={selected}
       onUse={() => run(() => api.useFreeWay(kind, hop.location))}
@@ -530,7 +704,120 @@ export function FreeRow({ kind, server, selected, tested, open, run }: { kind: F
         {t(FREE_TEXT[kind].more)} {kind !== 'psiphon' && kind !== 'vpngate' && t("Calls and games that need UDP don't work.")}
       </p>
       {kind === 'tor' && <BridgesPanel run={run} />}
+      <WayAdvanced kind={kind} hop={hop} relay={server?.way?.relay} servers={servers} leaves={country ? { code: country, name: countryName(country) } : region ? { name: t(region) } : undefined} onRelay={(relay) => run(() => api.useFreeWay(kind, hop.location, relay))} />
     </WayRow>
+  )
+}
+
+// ---------- a way's Advanced section: its relay, and the path ----------
+
+/** The user's own configs that can carry a way: not the built-in ones, nor public configs, nor Xray-only ones. */
+export function relayConfigs(servers: ServerProfile[]): ServerProfile[] {
+  return servers.filter((s) => !s.way && !s.firefox && s.engine !== 'aether' && !s.publicConfig)
+}
+
+/** A relay's name in the window's words. */
+function relayName(relay: Relay | undefined, servers: ServerProfile[]): string {
+  if (!relay || relay === 'auto') return t('Automatic relay')
+  if (relay === 'none') return t('No relay')
+  const hop = relayHop(relay)
+  return hop ? hopName(hop, servers) : t('Automatic relay')
+}
+
+/**
+ * Folded at first: what carries the way to its network (the relay), and the way drawn from this computer
+ * to where it leaves. Picking a relay puts the way in use with it. Lantern has no automatic relay: it goes
+ * through one only when it is chosen, and otherwise runs on the own internet exactly as before.
+ */
+export function WayAdvanced({ kind, hop, relay, servers, leaves, only, hint, onRelay }: { kind: WayKind; hop: Hop; relay?: Relay; servers: ServerProfile[]; leaves?: { code?: string; name: string }; /** Instead of every relay that fits: only these (Free WARP: none, or Firefox VPN). */ only?: Relay[]; hint?: string; onRelay?: (relay: Relay) => void }) {
+  const kinds = (only ? (only.filter((r) => r !== 'auto' && r !== 'none' && !r.startsWith('server:')) as WayKind[]) : relayChoices(kind)).filter((k) => k !== 'firefox' || servers.some((s) => s.firefox))
+  const own = only ? [] : relayConfigs(servers).filter((s) => canNest({ kind: 'server', serverId: s.id }, hop))
+  const straight = kind === 'lantern'
+  const value = straight && (!relay || relay === 'auto') ? 'none' : (relay ?? (only && !only.includes('auto') ? 'none' : 'auto'))
+  const pinned = relayHop(value)
+  const stops: PathStop[] = [
+    { icon: <Monitor className="size-5" />, name: t('You'), note: t('This computer') },
+    pinned
+      ? { icon: <WayIcon kind={pinned.kind} />, name: hopName(pinned, servers), note: t('Relay'), depth: 2, tunnel: true }
+      : value === 'auto'
+        ? { icon: <Shuffle className="text-brand size-4.5" />, name: t('Automatic'), note: t('Relay'), depth: 1, dashed: true }
+        : { icon: <Unplug className="text-muted-foreground size-4.5" />, name: t('No relay'), note: t('Your own internet'), dashed: true },
+    { icon: <WayIcon kind={kind} />, name: hopName({ kind }), note: t('Tunnel'), depth: 1, tunnel: true },
+    { icon: leaves?.code ? <RoundFlag code={leaves.code} className="size-5" /> : <Globe className="size-5" />, name: leaves?.name ?? (kind === 'psiphon' || kind === 'tor' ? t('Any country') : t('Fastest')), note: t('Leaves from') }
+  ]
+  return (
+    <Collapsible className="border-t pt-3">
+      <CollapsibleTrigger className="group text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 text-sm font-medium">
+        <ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90" />
+        {t('Advanced')}
+        <span className="text-muted-foreground/80 ms-1 truncate text-xs font-normal">{relayName(value, servers)}</span>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="mt-3 flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-medium">{t('Relay')}</div>
+            <p className="text-muted-foreground mt-0.5 max-w-[60ch] text-xs leading-relaxed">
+              {hint ??
+                (straight
+                  ? t('What carries Lantern to its servers. Your provider sees only the relay. With no relay, Lantern goes on your own internet.')
+                  : kind === 'proton'
+                  ? t("What carries WireGuard to Proton's server. Only ways that carry UDP can: WARP, Firefox VPN where it can, and your own configs. Automatic tries your own internet first, then WARP.")
+                  : t('What carries this way to its network. Your provider sees only the relay. Automatic tries your own internet first, then other free ways.'))}
+            </p>
+          </div>
+          {onRelay && (
+            <Select value={value} onValueChange={(v) => v !== value && onRelay(v as Relay)}>
+              <SelectTrigger className="w-56 max-w-full overflow-hidden *:data-[slot=select-value]:min-w-0" aria-label={t('Relay')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                <SelectGroup>
+                  {!straight && (!only || only.includes('auto')) && (
+                    <SelectItem value="auto">
+                      <span className="flex items-center gap-2">
+                        <Shuffle className="text-brand size-4" />
+                        {t('Automatic relay')}
+                      </span>
+                    </SelectItem>
+                  )}
+                  <SelectItem value="none">
+                    <span className="flex items-center gap-2">
+                      <Unplug className="size-4" />
+                      {t('No relay')}
+                    </span>
+                  </SelectItem>
+                </SelectGroup>
+                {kinds.length > 0 && (
+                  <SelectGroup className="mt-1 border-t pt-1">
+                    {kinds.map((k) => (
+                      <SelectItem key={k} value={k}>
+                        <span className="flex items-center gap-2">
+                          <WayIcon kind={k} small />
+                          {k === 'warp' ? t('Free WARP') : hopName({ kind: k })}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
+                {own.length > 0 && (
+                  <SelectGroup className="mt-1 border-t pt-1">
+                    {own.map((s) => (
+                      <SelectItem key={s.id} value={`server:${s.id}`}>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <WayIcon kind="server" small />
+                          <span className="truncate">{s.name}</span>
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+        <Path stops={stops} state="idle" className="bg-muted/15 rounded-lg border px-3 py-4" />
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 

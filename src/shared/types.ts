@@ -2,7 +2,7 @@
 import type { FreeKind, Hop, OwnKind, Relay, WayKind, WayTest } from './ways'
 import type { PublicMeasured } from './publicscore'
 
-export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp' | 'firefox' | 'psiphon' | 'lantern' | 'opera' | 'veepn' | 'vpngate' | 'tor' | 'friend' | 'google' | 'dns' | 'emergency' | 'chain'
+export type Protocol = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'warp' | 'firefox' | 'psiphon' | 'lantern' | 'proton' | 'opera' | 'veepn' | 'onevpn' | 'vpngate' | 'tor' | 'friend' | 'google' | 'dns' | 'emergency' | 'chain' | 'autofree'
 
 /** A sing-box outbound object, without its `tag` (the tag is assigned when the config is built). */
 export type Outbound = Record<string, unknown> & { type: Protocol }
@@ -41,6 +41,11 @@ export interface ServerProfile {
    * Emergency mode (protocol "emergency") has none: Bridge picks them as it goes.
    */
   way?: { hops: Hop[]; relay?: Relay }
+  /**
+   * One of the user's own configs: what it goes through, over Settings.through (see isConfigThrough in
+   * shared/ways.ts). '' straight, 'auto', a free way's kind or `server:<id>`; missing follows the setting.
+   */
+  through?: string
 }
 
 /** A Mozilla account signed in to Firefox VPN, with what is left of its monthly data. */
@@ -82,6 +87,28 @@ export interface FirefoxSignIn {
   errorCode?: string
   /** A data: URL of the CAPTCHA image, for need_captcha. */
   captcha?: string
+}
+
+/**
+ * Where signing in to Proton VPN stands. `routing`: Proton's site is blocked here, so Bridge opens another of its
+ * ways to reach it (`via` is the one being tried). `code`: a code from an authenticator app is needed (`again`:
+ * the last one didn't work). `check`: Proton's own check that a person is signing in, in a window of its own.
+ * `failed`: `code` is Proton's number for the error, or -1 (Proton unreachable) or -2 (it took too long).
+ */
+export type ProtonStep =
+  | { state: 'idle' }
+  | { state: 'working' }
+  | { state: 'routing'; via?: string }
+  | { state: 'code'; again?: boolean }
+  | { state: 'check' }
+  | { state: 'failed'; why: string; code?: number }
+
+/** Proton VPN with the user's own account: who is signed in (never the password), and where signing in stands. */
+export interface ProtonInfo {
+  /** bridge-proton.exe ships with Bridge; false only in a broken install. */
+  installed: boolean
+  user?: string
+  step: ProtonStep
 }
 
 /** "aether" runs the built-in free WARP server (Cloudflare WARP, through the Aether core). */
@@ -385,6 +412,11 @@ export interface Settings {
    * through Firefox VPN (see WARP_FIREFOX).
    */
   warpPsiphon: string
+  /**
+   * What the user's own configs go through (see Through in shared/ways.ts): '' straight (default), 'auto'
+   * the free way "Auto connection" finds, or one free way, opened first as a local SOCKS port.
+   */
+  through?: string
   /** Which defaults the saved settings have been moved to (see Store.load). */
   settingsVersion?: number
 }
@@ -523,7 +555,7 @@ export interface EmergencyTry {
 }
 
 /** The networks that say where they can leave from. */
-export type PlacesKind = 'opera' | 'veepn' | 'vpngate' | 'lantern'
+export type PlacesKind = 'opera' | 'veepn' | 'onevpn' | 'vpngate' | 'lantern'
 
 /** Opera's, VeePN's or VPN Gate's locations, as the network named them last. */
 export interface WayPlace {
@@ -655,6 +687,8 @@ export interface BridgeApi {
   selectServer(id: string): Promise<void>
   /** Switch which core runs a server (only when both can). */
   setServerEngine(id: string, engine: Engine): Promise<void>
+  /** What one config goes through, over "Your configs go through"; undefined follows that setting again. Reconnects if it is in use. */
+  setServerThrough(id: string, through?: string): Promise<void>
   /** Adds the built-in free WARP server (or returns the existing one) and selects it. */
   addWarpServer(): Promise<void>
   setWarpMethod(id: string, method: WarpOptions['method']): Promise<void>
@@ -710,6 +744,8 @@ export interface BridgeApi {
   useAdvanced(hops: Hop[], relay?: Relay): Promise<void>
   /** Puts emergency mode in use. */
   useEmergency(): Promise<void>
+  /** Puts "Auto connection" in use: the installed free ways in turn, the one that worked last first. */
+  useAutoFree(): Promise<void>
   getOwnWays(): Promise<OwnWaysInfo>
   /** Each takes what the user pasted and throws when it isn't right. */
   setFriend(link: string): Promise<OwnWaysInfo>
@@ -735,7 +771,16 @@ export interface BridgeApi {
   findDns(near: boolean): Promise<DnsFound>
   onDnsFound(cb: (f: DnsFound) => void): () => void
   /** Opera's, VeePN's and VPN Gate's locations. Asks the network when none are known yet. */
-  freePlaces(kind: PlacesKind): Promise<WayPlace[]>
+  freePlaces(kind: PlacesKind | 'proton'): Promise<WayPlace[]>
+  /** Proton VPN: who is signed in, and where a sign-in stands. Changes arrive through onProtonInfo. */
+  protonInfo(): Promise<ProtonInfo>
+  /** Starts signing in; the password goes to Proton's sign-in once and is never kept. */
+  protonSignIn(user: string, password: string): Promise<void>
+  /** The code from the authenticator app, or a recovery code. */
+  protonCode(code: string): Promise<void>
+  protonCancel(): Promise<void>
+  protonSignOut(): Promise<void>
+  onProtonInfo(cb: (info: ProtonInfo) => void): () => void
   getTorBridges(): Promise<TorBridges>
   setTorBridges(text: string): Promise<TorBridges>
   /** Each bridge's real handshake, fastest first. */

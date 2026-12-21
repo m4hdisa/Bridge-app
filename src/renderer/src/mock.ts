@@ -1,6 +1,6 @@
 // Fake backend so the UI can run in a normal browser (npm run dev:ui).
 // Nothing here touches the network or the system.
-import type { AppState, BridgeApi, DnsFound, EmergencyTry, FirefoxInfo, CoreStatus, LogLine, OwnWaysInfo, PrepareInfo, SpeedTestStatus, TrafficStats, UpdateStatus, WarpDiagnosis, WarpFastWay, WarpNameResult, WarpSpeedFind } from '../../shared/types'
+import type { AppState, BridgeApi, DnsFound, EmergencyTry, FirefoxInfo, CoreStatus, LogLine, OwnWaysInfo, PrepareInfo, ProtonInfo, SpeedTestStatus, TrafficStats, UpdateStatus, WarpDiagnosis, WarpFastWay, WarpNameResult, WarpSpeedFind } from '../../shared/types'
 import { bestWay, OWN_KINDS, WAY_NAMES, waysToTest, type FreeKind, type Hop, type OwnKind, type Relay, type WayTest, type WayTry } from '../../shared/ways'
 
 type Listener<T> = (v: T) => void
@@ -34,7 +34,7 @@ export function createMockBridge(): BridgeApi {
       { id: 'r2', name: 'Telegram.exe', path: 'C:\\Users\\me\\AppData\\Roaming\\Telegram Desktop\\Telegram.exe', action: 'proxy', enabled: true },
       { id: 'r3', name: 'steam.exe', path: 'C:\\Program Files (x86)\\Steam\\steam.exe', action: 'direct', enabled: false }
     ],
-    settings: { mode: 'per-app', bypassIran: true, mixedPort: 2080, lanShare: false, lanPassword: '', strictRoute: true, dnsMode: 'fakeip', tunStack: 'mixed', tunMtu: 0, testUrl: 'https://www.gstatic.com/generate_204', logLevel: 'info', autoPing: true, cutoffWays: localStorage.getItem('bridge.mockCutoff') === '1', autoServer: false, showInDiscord: true, language: localStorage.getItem('bridge.mockLang') === 'fa' ? 'fa' : 'en', buttonStyle: 'dashboard', warpPsiphon: '' }
+    settings: { mode: 'per-app', bypassIran: true, mixedPort: 2080, lanShare: false, lanPassword: '', strictRoute: true, dnsMode: 'fakeip', tunStack: 'mixed', tunMtu: 0, testUrl: 'https://www.gstatic.com/generate_204', logLevel: 'info', autoPing: true, cutoffWays: localStorage.getItem('bridge.mockCutoff') === '1', autoServer: false, showInDiscord: true, language: localStorage.getItem('bridge.mockLang') === 'fa' ? 'fa' : 'en', buttonStyle: 'dashboard', warpPsiphon: '', through: '' }
   }
   let status: CoreStatus = { state: 'stopped' }
   const logs: LogLine[] = [{ time: Date.now(), level: 'info', text: 'Mock backend: running in the browser, nothing is real.' }]
@@ -133,6 +133,12 @@ export function createMockBridge(): BridgeApi {
     return () => set.delete(cb)
   }
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  let proton: ProtonInfo = { installed: true, step: { state: 'idle' } }
+  const protonListeners = new Set<Listener<ProtonInfo>>()
+  const setProton = (p: ProtonInfo) => {
+    proton = p
+    protonListeners.forEach((l) => l(structuredClone(p)))
+  }
   /** One entry per network, and one for the combined tunnel, like the real app. */
   const follow = () => {
     if (status.state !== 'running') return
@@ -168,6 +174,11 @@ export function createMockBridge(): BridgeApi {
     setServerEngine: async (id, engine) => {
       const s = state.servers.find((x) => x.id === id)
       if (s) s.engine = engine
+      emitState()
+    },
+    setServerThrough: async (id, through) => {
+      const s = state.servers.find((x) => x.id === id)
+      if (s) s.through = through
       emitState()
     },
     addWarpServer: async () => {
@@ -371,6 +382,13 @@ export function createMockBridge(): BridgeApi {
     onFirefoxInfo: () => () => undefined,
     useFreeWay: async (kind, location) => selectWay([{ kind, location: location || undefined }]),
     useEmergency: async () => selectWay([], undefined, false),
+    useAutoFree: async () => {
+      let s = state.servers.find((x) => x.protocol === 'autofree')
+      if (!s) state.servers.unshift((s = { id: 'autofree', name: 'Auto connection', protocol: 'autofree', server: 'Auto connection', port: 0, link: 'bridge://free-auto', outbound: { type: 'autofree' }, way: { hops: [] } }))
+      state.selectedServerId = s.id
+      state.settings.autoServer = false
+      emitState()
+    },
     useOwnWay: async (kind) => selectWay([{ kind }], 'none'),
     getOwnWays: async () => structuredClone(ownWays),
     setFriend: async (link) => {
@@ -427,8 +445,21 @@ export function createMockBridge(): BridgeApi {
     saveKit: async () => ({ folder: 'E:\\', installer: true }),
     openKit: async () => ({ servers: 3, publicConfigs: 8, bridges: 12, ways: ['dns'] }),
     useAdvanced: async (hops, relay) => selectWay(hops, relay, true),
+    protonInfo: async () => structuredClone(proton),
+    protonSignIn: async (user) => {
+      setProton({ ...proton, step: { state: 'routing', via: 'WARP' } })
+      await wait(1200)
+      setProton({ ...proton, step: { state: 'working' } })
+      await wait(800)
+      setProton({ installed: true, user, step: { state: 'idle' } })
+    },
+    protonCode: async () => setProton({ ...proton, step: { state: 'working' } }),
+    protonCancel: async () => setProton({ ...proton, step: { state: 'idle' } }),
+    protonSignOut: async () => setProton({ installed: true, step: { state: 'idle' } }),
+    onProtonInfo: sub(protonListeners),
     freePlaces: async (kind) => {
       await wait(400)
+      if (kind === 'proton') return proton.user ? ['NL', 'US', 'JP', 'RO', 'PL'].map((c) => ({ code: c, country: c, name: c })) : []
       if (kind === 'vpngate') return ['JP', 'KR', 'US', 'RU', 'TH', 'VN', 'DE', 'LT'].map((c) => ({ code: c, country: c, name: c }))
       return kind === 'opera'
         ? [{ code: 'EU', name: 'Europe' }, { code: 'AM', name: 'Americas' }, { code: 'AS', name: 'Asia' }]

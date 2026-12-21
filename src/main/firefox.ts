@@ -15,7 +15,7 @@ const START_MS = 20_000
 /** How long a connect may take: the first one may sign in again and pick a server. */
 export const FIREFOX_CONNECT_MS = 60_000
 /** What connecting says when no Mozilla account is ready to be used. */
-export const FIREFOX_SIGN_IN = 'Sign in to Firefox VPN first: Servers page, the Firefox VPN card'
+export const FIREFOX_SIGN_IN = 'Sign in to Firefox VPN first: Free page, Firefox VPN'
 /** Opening the Firefox VPN card measures the locations by itself at most this often. */
 const PING_AGAIN_MS = 10 * 60 * 1000
 
@@ -110,7 +110,17 @@ export class FirefoxVpn {
         } catch {
           this.panelPort = 10820
         }
-        if (await this.call('GET', '/api/status').then(() => true, () => false)) return
+        if (await this.call('GET', '/api/status').then(() => true, () => false)) {
+          // A relay saved in its settings outlives Bridge: its port is gone now, and every request would be refused.
+          await this.call<{ config?: { network?: { upstream_proxy_enabled?: boolean } } }>('GET', '/api/settings')
+            .then(async (r) => {
+              const config = r.config
+              if (!config?.network?.upstream_proxy_enabled) return
+              await this.call('PUT', '/api/settings', { config: { ...config, network: { ...config.network, upstream_proxy_enabled: false, upstream_proxy: '' } } })
+            })
+            .catch(() => undefined)
+          return
+        }
       }
       await new Promise((r) => setTimeout(r, 300))
     }
@@ -248,6 +258,8 @@ export class FirefoxVpn {
   }
 
   async signIn(email: string, password: string): Promise<FirefoxSignIn> {
+    // A combined tunnel that ended may have left the core dialing through a local port that is gone now.
+    await this.setThrough(undefined).catch(() => undefined)
     return this.signInOf(await this.api('POST', '/api/signin', { email, password }))
   }
 
@@ -311,6 +323,8 @@ export class FirefoxVpn {
   async disconnect(): Promise<void> {
     if (!this.child || !this.token) return
     await this.call('POST', '/api/power', { on: false }).catch(() => undefined)
+    // Without the tunnel it went through, the core shouldn't keep dialing through its old port.
+    await this.setThrough(undefined).catch(() => undefined)
   }
 
   /** Ends the core when Bridge quits. */

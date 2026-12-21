@@ -149,11 +149,20 @@ interface ParsedUrl {
   name: string
 }
 
+/**
+ * The port as written in a share link. The WHATWG parser below sees an http: URL and drops :80 as its
+ * default, which turned port-80 links into port 443; this reads it from the text instead.
+ */
+export function writtenPort(link: string): number | undefined {
+  const m = /^[a-z0-9+.-]+:\/\/(?:[^@/?#]*@)?(?:\[[^\]]*\]|[^:/?#]*):(\d+)/i.exec(link)
+  return m ? Number(m[1]) : undefined
+}
+
 function parseUrl(link: string): ParsedUrl {
   // Swap the scheme for http so the WHATWG parser treats it as a normal URL.
   const url = new URL('http' + link.slice(link.indexOf('://')))
   const host = url.hostname.replace(/^\[|\]$/g, '')
-  const port = Number(url.port || 443)
+  const port = writtenPort(link) ?? Number(url.port || 443)
   if (!host) throw new Error('Missing server address')
   return {
     user: decodeURIComponent(url.username),

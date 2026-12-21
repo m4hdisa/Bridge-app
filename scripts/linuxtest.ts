@@ -61,7 +61,7 @@ const rules = async () => `${await sh('ip', ['rule'])}${await sh('ip', ['-6', 'r
 const adapterUp = () => existsSync('/sys/class/net/Bridge')
 /** Bridge's engines that run now, as "pid command". By command line: which program a process with extra rights runs can't be read. */
 const engines = async () =>
-  (await sh('ps', ['-ww', '-eo', 'pid=,args='])).split('\n').map((l) => l.trim()).filter((l) => /\/resources\/(core|xray|aether|tor|fox|free|hello|tun|ownways)\/|\/local\/lib\/bridge\/|lyrebird/.test(l) && !l.includes(root))
+  (await sh('ps', ['-ww', '-eo', 'pid=,args='])).split('\n').map((l) => l.trim()).filter((l) => /\/resources\/(core|xray|aether|tor|fox|free|hello|tun|ownways|lantern|proton)\/|\/local\/lib\/bridge\/|lyrebird/.test(l) && !l.includes(root))
 const singBox = async () => Number((await engines()).find((l) => /^\d+ \S*\/sing-box run/.test(l))?.split(' ')[0])
 const disk = async (when: string) => console.log(`    disk ${when}: ${(await sh('df', ['-h', '--output=used,avail', '/'])).split('\n')[1]?.trim()}`)
 

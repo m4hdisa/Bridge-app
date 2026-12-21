@@ -37,7 +37,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run selftest
       - name: Go tests
-        run: for d in hello free tun; do (cd native/$d && go vet . && go test -short .) || exit 1; done
+        run: for d in hello free tun proton; do (cd native/$d && go vet . && go test -short .) || exit 1; done
       - name: What the build and the test need
         run: |
           sudo apt-get update -q

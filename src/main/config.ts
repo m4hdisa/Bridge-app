@@ -64,6 +64,12 @@ export interface BuildOptions {
    */
   alternates?: ServerProfile[]
   /**
+   * The local SOCKS port of the free way the user's own configs go through (Settings.through): each server
+   * sing-box runs itself dials inside it. Servers Xray runs are already a SOCKS hop into xray.exe, which
+   * goes through the way on its own (see buildXrayConfig).
+   */
+  throughPort?: number
+  /**
    * Per-App through the driver instead of TUN: the chosen apps reach sing-box through this SOCKS
    * inbound and apps set to Block through `blockPort`; nothing else on the system is touched.
    */
@@ -377,7 +383,7 @@ export function buildConfig(o: BuildOptions): Json {
     dns: buildDns(o, useTun, !!iranRules),
     inbounds,
     outbounds: [
-      ...serverOutbounds(o.server, o.alternates),
+      ...serverOutbounds(o.server, o.alternates, o.throughPort),
       { type: 'direct', tag: 'direct' },
       // Apps set to "Other VPN" leave through the other tool's adapter, so that tool
       // (e.g. EZConnect) carries them; without one they simply go direct.
@@ -392,13 +398,20 @@ export function buildConfig(o: BuildOptions): Json {
  * The VPN server as "proxy". With alternates, "proxy" is a selector over all of them; switching
  * closes only the connections that went through the old server, never Direct ones.
  */
-function serverOutbounds(server: ServerProfile, alternates: ServerProfile[] = []): Json[] {
+/** The free way the user's own configs go through. */
+const THROUGH_TAG = 'through'
+
+function serverOutbounds(server: ServerProfile, alternates: ServerProfile[] = [], throughPort?: number): Json[] {
   const others = alternates.filter((s) => s.id !== server.id)
-  if (!others.length) return [{ ...normalizeOutbound(server.outbound), tag: 'proxy' }]
+  // Through a free way: the server is dialed inside its local SOCKS port.
+  const via = (s: ServerProfile) => (throughPort && s.engine !== 'xray' ? { detour: THROUGH_TAG } : {})
+  const through = throughPort ? [{ type: 'socks', tag: THROUGH_TAG, server: '127.0.0.1', server_port: throughPort, version: '5' }] : []
+  if (!others.length) return [{ ...normalizeOutbound(server.outbound), tag: 'proxy', ...via(server) }, ...through]
   const members = [server, ...others]
   return [
     { type: 'selector', tag: 'proxy', outbounds: members.map((s) => serverTag(s.id)), default: serverTag(server.id), interrupt_exist_connections: true },
-    ...members.map((s) => ({ ...normalizeOutbound(s.outbound), tag: serverTag(s.id) }))
+    ...members.map((s) => ({ ...normalizeOutbound(s.outbound), tag: serverTag(s.id), ...via(s) })),
+    ...through
   ]
 }
 

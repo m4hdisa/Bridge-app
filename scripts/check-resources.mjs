@@ -26,6 +26,7 @@ const needed = [
   exe('hello/bridge-hello'),
   exe('free/bridge-free'),
   exe('lantern/bridge-lantern'),
+  exe('proton/bridge-proton'),
   exe('ownways/masterdnsvpn'),
   'ownways/masterdnsvpn.toml',
   exe('ownways/mhrv-rs'),

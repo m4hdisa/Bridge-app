@@ -9,6 +9,8 @@ import veepn from '@/assets/logos/veepn.svg'
 import tor from '@/assets/logos/tor.svg'
 // Lantern's own round logo, from its app (github.com/getlantern/lantern, assets/images/lantern_logo_round.svg).
 import lantern from '@/assets/logos/lantern.svg'
+// Not Proton's logo: Bridge's own simple mark in Proton's purple, as on Android.
+import proton from '@/assets/logos/proton.svg'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
@@ -216,6 +218,10 @@ export function TorMark({ className }: { className?: string }) {
 
 export function LanternMark({ className }: { className?: string }) {
   return <img src={lantern} alt="" aria-hidden draggable={false} className={cn('inline-block size-5 shrink-0 select-none', className)} />
+}
+
+export function ProtonMark({ className }: { className?: string }) {
+  return <img src={proton} alt="" aria-hidden draggable={false} className={cn('inline-block size-5 shrink-0 select-none', className)} />
 }
 
 /** Shown instead of a country flag when the VPN is Cloudflare WARP: the exit is Cloudflare's network. */

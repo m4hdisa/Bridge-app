@@ -1,8 +1,8 @@
-// Opera's free VPN, VeePN's free locations, VPN Gate's volunteer servers, and Tor: networks that each end
+// Opera's free VPN, VeePN's and 1VPN's free locations, VPN Gate's volunteer servers, and Tor: networks that each end
 // as a local SOCKS5 port, for sing-box to use or for another tunnel to run inside or around (see openHop
 // in core.ts).
 //
-// Opera, VeePN and VPN Gate run in bridge-free.exe (native/free). Tor is the Tor Project's own tor.exe with its
+// Opera, VeePN, 1VPN and VPN Gate run in bridge-free.exe (native/free). Tor is the Tor Project's own tor.exe with its
 // lyrebird.exe for bridges. All are separate programs; none is made, sponsored or endorsed by the
 // companies and the project behind those networks.
 import { type ChildProcess } from 'node:child_process'
@@ -16,15 +16,28 @@ import { freePort } from './system'
 
 /** How long Lantern gets to fetch its servers and connect: its config can take a while on a filtered line. */
 const LANTERN_READY_MS = 120_000
+/** How many of Lantern's last lines go to the log when it stops. */
+const LANTERN_TAIL = 6
+/** A Go crash's first line: what killed it. */
+const LANTERN_CRASH = /^(panic:|fatal error:|runtime: |Exception |signal )/
 
 /** The advanced connection's link, and the ones of the networks: only a mark, they can't be shared. */
-const LINKS: Record<FreeKind | OwnKind | 'emergency' | 'chain', string> = { friend: 'psiphon://friend', google: 'bridge://google', dns: 'bridge://dns', emergency: 'bridge://emergency', psiphon: 'psiphon://network', opera: 'opera://vpn', veepn: 'veepn://vpn', vpngate: 'vpngate://network', lantern: 'lantern://network', tor: 'tor://network', chain: 'bridge://combined' }
+const LINKS: Record<FreeKind | OwnKind | 'emergency' | 'chain' | 'autofree', string> = { onevpn: 'onevpn://vpn', autofree: 'bridge://free-auto', friend: 'psiphon://friend', google: 'bridge://google', dns: 'bridge://dns', emergency: 'bridge://emergency', psiphon: 'psiphon://network', opera: 'opera://vpn', veepn: 'veepn://vpn', vpngate: 'vpngate://network', lantern: 'lantern://network', proton: 'proton://vpn', tor: 'tor://network', chain: 'bridge://combined' }
 
 /** The server entry of one of these networks, or the advanced connection's (`chain`, always with two hops). */
 export function newWayServer(id: string, hops: Hop[], relay?: Relay, chain = hops.length > 1): ServerProfile {
   const kind = chain ? 'chain' : !hops.length ? 'emergency' : (hops[0].kind as FreeKind | OwnKind)
   const name = kind === 'chain' ? 'Advanced connection' : kind === 'emergency' ? 'Emergency mode' : WAY_NAMES[kind]
   return { id, name, protocol: kind, server: name, port: 0, link: LINKS[kind], outbound: { type: kind }, way: { hops, relay } }
+}
+
+/** "Auto connection": the installed free ways in turn until one connects (see viaAutoFree in core.ts). It has no hops of its own. */
+export function newAutoFreeServer(id: string): ServerProfile {
+  return { id, name: 'Auto connection', protocol: 'autofree', server: 'Auto connection', port: 0, link: LINKS.autofree, outbound: { type: 'autofree' }, way: { hops: [] } }
+}
+
+export function isAutoFree(s: ServerProfile): boolean {
+  return s.protocol === 'autofree'
 }
 
 /** Bridge tries every way itself and moves on when one is blocked (see emergency.ts). */
@@ -150,7 +163,7 @@ export class FreeWays {
     private readonly kill: (child?: ChildProcess) => Promise<void>
   ) {}
 
-  installed(kind: Exclude<FreeKind, 'psiphon'>): boolean {
+  installed(kind: Exclude<FreeKind, 'psiphon' | 'proton'>): boolean {
     const exe = kind === 'tor' ? this.torExe : kind === 'lantern' ? this.lanternExe : this.exe
     return !!exe && existsSync(exe)
   }
@@ -189,7 +202,7 @@ export class FreeWays {
     })
   }
 
-  // ---------- Opera, VeePN and VPN Gate ----------
+  // ---------- Opera, VeePN, 1VPN and VPN Gate ----------
 
   private places: Partial<Record<PlacesKind, FreePlace[]>> = {}
   onPlaces?: () => void
@@ -396,9 +409,11 @@ export class FreeWays {
   // ---------- Lantern ----------
 
   /**
-   * Lantern's own core, unchanged apart from running as a local proxy: it fetches Lantern's servers
-   * (through its own ways past filtering) and picks one itself. It dials them only on this computer's
-   * own line, so it is never opened inside another tunnel.
+   * Lantern's own core, running as a local proxy: it fetches Lantern's servers (through its own ways
+   * past filtering) and picks one itself. Without a relay it runs exactly as since 0.9.14. Inside a relay
+   * (`o.through`) it gets --through: its servers are dialled through the relay's local SOCKS (Bridge's
+   * small hook inside its core), and that run keeps its files in lantern-relay, copied from lantern at
+   * each start and never copied back, so a relay can't change how Lantern runs without one.
    */
   /** Lantern's countries, as its helper reports them; saved for the next start, as with the other networks. */
   private lanternLine(line: string): boolean {
@@ -438,17 +453,26 @@ export class FreeWays {
 
   async openLantern(location: string | undefined, o: OpenOptions): Promise<Opened> {
     if (!this.installed('lantern')) throw new Error('Lantern (bridge-lantern.exe) is missing; reinstall Bridge')
-    if (o.through) throw new Error('Lantern can only use your own internet, not another tunnel')
     const port = await freePort()
     const data = join(this.dataDir, 'lantern')
     mkdirSync(data, { recursive: true })
     mkdirSync(this.dataDir, { recursive: true })
     this.forgetBrokenLanternServers(data)
-    this.log(`Lantern: connecting${location ? `, leaving from ${location}` : ''}`)
+    this.log(`Lantern: connecting${location ? `, leaving from ${location}` : ''}${o.through ? ` through local SOCKS ${o.through}` : ''}`)
     o.progress?.('Connecting to Lantern')
     let ready = false
     let problem = ''
-    const child = this.run(this.lanternExe!, ['--port', String(port), '--data', data, '--timeout', `${LANTERN_READY_MS / 1000}s`, ...(location ? ['--country', location] : [])], (line) => {
+    // Its last lines, and a Go crash's first line, for when it stops without saying why.
+    const tail: string[] = []
+    let crash = ''
+    const args = ['--port', String(port), '--data', data, '--timeout', `${LANTERN_READY_MS / 1000}s`, ...(location ? ['--country', location] : [])]
+    if (o.through) args.push('--through', `127.0.0.1:${o.through}`)
+    const child = this.run(this.lanternExe!, args, (line) => {
+      if (!line.startsWith('BRIDGE-LANTERN ')) {
+        tail.push(line)
+        if (tail.length > LANTERN_TAIL) tail.shift()
+        if (!crash && LANTERN_CRASH.test(line)) crash = line
+      }
       if (this.lanternLine(line)) return
       const cap = line.match(/^BRIDGE-LANTERN CAP (.+)$/)
       if (cap) {
@@ -474,9 +498,14 @@ export class FreeWays {
       await new Promise((r) => setTimeout(r, 250))
     }
     const ended = child.exitCode !== null
+    // Its last lines may still be on their way.
+    if (ended) await new Promise((r) => setTimeout(r, 300))
+    const code = child.exitCode ?? child.signalCode
     await this.kill(child)
     if (o.cancelled()) throw new Error('Cancelled')
-    throw new Error(ended ? `Lantern stopped${problem ? ` (${problem.slice(0, 160)})` : ''}` : ready ? 'Lantern connected, but nothing passed through it' : `Lantern did not connect within ${LANTERN_READY_MS / 1000} s`)
+    if (ended && tail.length) this.log(`Lantern stopped (exit ${code}); its last lines:\n${tail.map((l) => '  ' + l.slice(0, 300)).join('\n')}`, 'warn')
+    const why = crash || problem || tail[tail.length - 1] || ''
+    throw new Error(ended ? `Lantern stopped (${why ? `${why.slice(0, 200)}; ` : ''}exit ${code})` : ready ? 'Lantern connected, but nothing passed through it' : `Lantern did not connect within ${LANTERN_READY_MS / 1000} s`)
   }
 
   // ---------- Tor ----------

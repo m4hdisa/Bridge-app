@@ -98,3 +98,5 @@ npm run dist
 ## Лицензия
 
 Bridge распространяется по лицензии [GNU General Public License v3.0](LICENSE).
+
+С [дополнительными условиями](ADDITIONAL-TERMS.md) по разделу 7 GPL: каждая копия или изменённая версия должна сохранять надпись "Based on Bridge by m4hdisa: https://github.com/m4hdisa/Bridge-app" в README, на странице загрузки и в окне «О программе», не может выдаваться за чужую собственную работу и должна иметь своё имя и значок. Пожалуйста, копируйте Bridge через форк на GitHub.

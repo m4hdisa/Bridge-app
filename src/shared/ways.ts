@@ -2,7 +2,7 @@
 // Shared by the main process, which opens them, and the window, which draws them.
 
 /** `server` is one of the user's own servers. */
-export type WayKind = 'warp' | 'firefox' | 'opera' | 'veepn' | 'vpngate' | 'tor' | 'psiphon' | 'lantern' | 'server' | OwnKind
+export type WayKind = 'warp' | 'firefox' | 'opera' | 'veepn' | 'onevpn' | 'vpngate' | 'tor' | 'psiphon' | 'lantern' | 'proton' | 'server' | OwnKind
 
 /**
  * Ways the user sets up once, for days when the free ones don't open: Psiphon through a friend abroad, the
@@ -20,7 +20,7 @@ export interface Hop {
 }
 
 /** The networks that are a card of their own on the Servers page. */
-export const FREE_KINDS = ['psiphon', 'lantern', 'opera', 'veepn', 'vpngate', 'tor'] as const
+export const FREE_KINDS = ['psiphon', 'lantern', 'proton', 'opera', 'veepn', 'onevpn', 'vpngate', 'tor'] as const
 export type FreeKind = (typeof FREE_KINDS)[number]
 
 /** Names of networks and programs, the same in every language. */
@@ -29,25 +29,54 @@ export const WAY_NAMES: Record<Exclude<WayKind, 'server'>, string> = {
   firefox: 'Firefox VPN',
   opera: 'Opera',
   veepn: 'VeePN',
+  onevpn: '1VPN',
   vpngate: 'VPN Gate',
   tor: 'Tor',
   psiphon: 'Psiphon',
   lantern: 'Lantern',
+  proton: 'Proton VPN',
   friend: 'Psiphon through a friend',
   google: 'Google relay',
   dns: 'DNS tunnel'
 }
 
 /** What can be the outer tunnel, the one the internet provider sees. */
-export const OUTER_KINDS: WayKind[] = ['warp', 'firefox', 'psiphon', 'lantern', 'opera', 'veepn', 'vpngate', 'tor', 'server']
-/** What can run inside it: the sites see this one. Not Lantern: its core dials its servers only on this computer's own line. */
-export const INNER_KINDS: WayKind[] = ['warp', 'psiphon', 'firefox', 'opera', 'veepn', 'vpngate', 'tor', 'server']
+export const OUTER_KINDS: WayKind[] = ['warp', 'firefox', 'psiphon', 'lantern', 'opera', 'veepn', 'onevpn', 'vpngate', 'tor', 'server']
+/**
+ * What can run inside it: the sites see this one. Lantern dials its servers through the outer one's local
+ * SOCKS (its --through, Bridge's small hook inside Lantern's core). Proton VPN is WireGuard (UDP): it goes
+ * inside a way whose local SOCKS carries UDP (WARP, Firefox VPN where it can, the user's own configs),
+ * through its --relay; it never carries another way itself.
+ */
+export const INNER_KINDS: WayKind[] = ['warp', 'psiphon', 'lantern', 'firefox', 'opera', 'veepn', 'onevpn', 'vpngate', 'tor', 'proton', 'server']
+
+/** What Proton VPN's WireGuard can go through: ways whose local SOCKS carries UDP (SOCKS5 UDP ASSOCIATE). */
+export const PROTON_RELAYS: WayKind[] = ['warp', 'firefox', 'server']
 
 /** Whether `inner` can run inside `outer`. A network inside itself adds nothing. */
 export function canNest(outer: Hop, inner: Hop): boolean {
   if (!OUTER_KINDS.includes(outer.kind) || !INNER_KINDS.includes(inner.kind)) return false
+  if (inner.kind === 'proton' && !PROTON_RELAYS.includes(outer.kind)) return false
   if (outer.kind === 'server' && inner.kind === 'server') return !!outer.serverId && !!inner.serverId && outer.serverId !== inner.serverId
   return outer.kind !== inner.kind
+}
+
+/** What takes the other part of the advanced connection when the one picked doesn't fit with it, in this order. */
+const FITS_FIRST: WayKind[] = ['warp', 'opera', 'veepn', 'tor', 'psiphon', 'onevpn', 'firefox']
+
+/**
+ * The advanced connection after `picked` is chosen as its relay (`outer`) or its tunnel. Every way can be
+ * chosen: the same one as the other part makes the two change places, and one that can't go with the other
+ * part (Proton VPN inside a TCP-only relay) changes that part to one that fits, WARP first. Undefined for the
+ * other part means it can stay as it is.
+ */
+export function fitOther(picked: Hop, side: 'outer' | 'inner', other: Hop, before: Hop): Hop | undefined {
+  const fits = (h: Hop) => (side === 'outer' ? canNest(picked, h) : canNest(h, picked))
+  if (fits(other)) return undefined
+  // The same one as the other part: the two change places.
+  if (picked.kind === other.kind && fits(before)) return before
+  const kind = FITS_FIRST.find((k) => fits({ kind: k }))
+  return kind ? { kind } : undefined
 }
 
 /** Tunnels worth trying first, with the reason in a few words. */
@@ -62,9 +91,34 @@ export const WAY_PRESETS: { outer: WayKind; inner: WayKind; why: string }[] = [
 
 /**
  * What carries a single way to its network: `auto` starts on the computer's own line and moves to
- * another free way when that doesn't answer, `none` stays on the own line.
+ * another free way when that doesn't answer, `none` stays on the own line, and a way's kind (or
+ * `server:<id>`, one of the user's own configs) always goes through that one.
  */
-export type Relay = 'auto' | 'none'
+export type Relay = 'auto' | 'none' | Exclude<WayKind, 'server' | 'lantern' | 'proton' | OwnKind> | `server:${string}`
+
+/** The tunnel a chosen relay opens first, or undefined for `auto` and `none`. */
+export function relayHop(relay?: string): Hop | undefined {
+  if (!relay || relay === 'auto' || relay === 'none') return undefined
+  if (relay.startsWith('server:')) return relay.length > 7 ? { kind: 'server', serverId: relay.slice(7) } : undefined
+  return OUTER_KINDS.includes(relay as WayKind) && relay !== 'lantern' && relay !== 'server' ? { kind: relay as WayKind } : undefined
+}
+
+/** A relay as saved: `auto`, `none`, a way's kind or `server:<id>`; anything else is undefined. */
+export function cleanRelay(r: unknown): Relay | undefined {
+  if (r === 'auto' || r === 'none') return r
+  return typeof r === 'string' && relayHop(r) ? (r as Relay) : undefined
+}
+
+/**
+ * The free ways that may carry `kind` when the user picks its relay by hand. Proton VPN only through ways
+ * that carry UDP; the rest, Lantern too, through any free way but themselves. The user's own configs come
+ * on top of these (see canNest).
+ */
+export function relayChoices(kind: WayKind): WayKind[] {
+  if (kind === 'warp' || kind === 'firefox') return []
+  if (kind === 'proton') return PROTON_RELAYS.filter((k) => k !== 'server')
+  return ['warp', 'firefox', 'psiphon', 'opera', 'veepn', 'onevpn', 'tor'].filter((k) => k !== kind && canNest({ kind: k as WayKind }, { kind })) as WayKind[]
+}
 
 /**
  * The relays `auto` may use, in this order; the first is the computer's own line. Never Firefox VPN,
@@ -79,9 +133,11 @@ const RELAYS: (WayKind | 'none')[] = ['none', 'warp', 'opera', 'veepn', 'tor']
  * The ones it saw failing come after those it didn't try. One that just died, also the own line, waits for the end.
  */
 export function relayOrder(inner: WayKind, last?: WayKind | 'none', dead?: WayKind | 'none', seen: Partial<Record<WayKind, boolean>> = {}): (WayKind | 'none')[] {
-  // Lantern's core reaches its servers only on this computer's own line.
+  // Lantern goes through a relay only when one is chosen: automatic is its own line, exactly as before
+  // relays came to it (two Lanterns racing would each spend its daily allowance).
   if (inner === 'lantern') return ['none']
-  const all = RELAYS.filter((r) => r !== inner)
+  // Proton VPN is WireGuard (UDP): after the own line, only WARP carries it on its own.
+  const all = inner === 'proton' ? (['none', 'warp'] as (WayKind | 'none')[]) : RELAYS.filter((r) => r !== inner)
   const rank = (r: WayKind | 'none') => (r === dead ? 5 : r === 'none' ? 0 : r === last ? 1 : seen[r] ? 2 : seen[r] === undefined ? 3 : 4)
   return all.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).map((x) => x.r)
 }
@@ -90,12 +146,44 @@ export function relayOrder(inner: WayKind, last?: WayKind | 'none', dead?: WayKi
  * VPN Gate is only tried by itself and inside the fast ways that carry it best: as the outer tunnel the
  * internet provider would see plain OpenVPN, and the test would grow by a third for little.
  */
-const ONLY_INSIDE: Partial<Record<WayKind, WayKind[]>> = { vpngate: ['warp', 'firefox', 'opera', 'veepn'] }
+const ONLY_INSIDE: Partial<Record<WayKind, WayKind[]>> = { vpngate: ['warp', 'firefox', 'opera', 'veepn'], onevpn: ['warp', 'firefox', 'opera', 'veepn'], proton: ['warp'] }
 
-/** What the full test tries: each free way alone, and each inside each other. */
-export function waysToTest(firefox: boolean): Hop[][] {
-  const kinds: WayKind[] = ['warp', ...(firefox ? (['firefox'] as const) : []), ...FREE_KINDS]
-  const fits = (outer: WayKind, inner: WayKind) => outer !== inner && INNER_KINDS.includes(inner) && !ONLY_INSIDE[outer] && (ONLY_INSIDE[inner]?.includes(outer) ?? true)
+/**
+ * "Auto connection": the free ways it tries, in this order, until one connects. Never Firefox VPN, which spends
+ * the user's monthly Mozilla data, so that one is only used when chosen. Proton VPN only for someone signed
+ * in to it with their own account, and last.
+ */
+export const AUTO_FREE_ORDER: WayKind[] = ['warp', 'psiphon', 'opera', 'veepn', 'onevpn', 'lantern', 'vpngate', 'tor', 'proton']
+
+/** The order "Auto connection" tries them in: the one that worked last first, then the rest in AUTO_FREE_ORDER. */
+export function autoOrder(last?: WayKind): WayKind[] {
+  const first = last && AUTO_FREE_ORDER.includes(last) ? [last] : []
+  return [...first, ...AUTO_FREE_ORDER.filter((k) => k !== last)]
+}
+
+/**
+ * What the user's own configs go through (Settings.through): '' straight from this computer, 'auto' the
+ * free way "Auto connection" finds, or one free way. The way opens first as a local SOCKS port and the config
+ * connects inside it.
+ */
+export type Through = '' | 'auto' | 'warp' | 'firefox' | Exclude<FreeKind, 'proton'>
+/** Never Proton VPN: it carries nothing but its own line. */
+export const THROUGH_KINDS: WayKind[] = ['warp', 'firefox', ...FREE_KINDS.filter((k) => k !== 'proton')]
+export const isThrough = (v: unknown): v is Through => v === '' || v === 'auto' || THROUGH_KINDS.includes(v as WayKind)
+
+/**
+ * What one of the user's own configs goes through (ServerProfile.through), over Settings.through: the same
+ * values, or `server:<id>`, another of the user's own configs that opens first. Missing follows the setting.
+ */
+export const isConfigThrough = (v: unknown): v is string => isThrough(v) || (typeof v === 'string' && /^server:.+/.test(v))
+
+/**
+ * What the full test tries: each free way alone, and each inside each other. Proton VPN only alone, and only
+ * for someone signed in to it. Lantern inside another only inside WARP: each try spends its daily allowance.
+ */
+export function waysToTest(firefox: boolean, proton = false): Hop[][] {
+  const kinds: WayKind[] = ['warp', ...(firefox ? (['firefox'] as const) : []), ...FREE_KINDS.filter((k) => k !== 'proton' || proton)]
+  const fits = (outer: WayKind, inner: WayKind) => outer !== inner && outer !== 'proton' && INNER_KINDS.includes(inner) && !ONLY_INSIDE[outer] && (ONLY_INSIDE[inner]?.includes(outer) ?? true) && (inner !== 'lantern' || outer === 'warp')
   return [...kinds.map((k): Hop[] => [{ kind: k }]), ...kinds.flatMap((outer) => kinds.filter((k) => fits(outer, k)).map((inner): Hop[] => [{ kind: outer }, { kind: inner }]))]
 }
 

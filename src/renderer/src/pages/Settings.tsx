@@ -95,7 +95,7 @@ export function SettingsPage({ state, status, update, run }: PageProps) {
             </Row>
             <Row
               title={t('Ways for days when the internet is cut off')}
-              description={t('Adds a section to the Servers page: emergency mode, a kit to take along, and ways to set up beforehand. Hiding it removes nothing you set up.')}
+              description={t('Adds a section to the Free page: emergency mode, a kit to take along, and ways to set up beforehand. Hiding it removes nothing you set up.')}
             >
               <Switch checked={draft.cutoffWays} onCheckedChange={(v) => set('cutoffWays', v)} />
             </Row>
@@ -256,6 +256,9 @@ export function SettingsPage({ state, status, update, run }: PageProps) {
                 <Send />
                 {t('Join the channel')}
               </Button>
+            </Row>
+            <Row title={t('Made by')} description={t('Bridge by m4hdisa: github.com/m4hdisa/Bridge-app. Free software under the GPL-3.0 with added terms (ADDITIONAL-TERMS.md): a copy must keep this credit and have its own name and icon.')}>
+              {null}
             </Row>
             <Row
               title={t('Cores')}
