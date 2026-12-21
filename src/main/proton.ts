@@ -229,8 +229,10 @@ export class ProtonVpn {
           if (!alive()) return
           update({ state: 'working' })
           const failed = await this.attempt(login, user, password, update)
-          if (failed && login.route?.via && cut(failed.why) && round < 2 && alive()) {
-            this.log(`Proton VPN sign-in: ${login.route.via} opened but Proton's site was cut on it (${failed.why}); trying another way`, 'warn')
+          // "Too many tries" (2028) is often about the address: once, it is asked again through another way.
+          const limited = failed?.code === 2028 && round < 1
+          if (failed && login.route?.via && (cut(failed.why) || limited) && round < 2 && alive()) {
+            this.log(`Proton VPN sign-in: through ${login.route.via}: ${failed.why}; trying another way`, 'warn')
             skip.add(login.route.via)
             const r = login.route
             login.route = undefined
