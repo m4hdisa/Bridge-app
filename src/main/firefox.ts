@@ -109,7 +109,17 @@ export class FirefoxVpn {
         } catch {
           this.panelPort = 10820
         }
-        if (await this.call('GET', '/api/status').then(() => true, () => false)) return
+        if (await this.call('GET', '/api/status').then(() => true, () => false)) {
+          // A relay saved in its settings outlives Bridge: its port is gone now, and every request would be refused.
+          await this.call<{ config?: { network?: { upstream_proxy_enabled?: boolean } } }>('GET', '/api/settings')
+            .then(async (r) => {
+              const config = r.config
+              if (!config?.network?.upstream_proxy_enabled) return
+              await this.call('PUT', '/api/settings', { config: { ...config, network: { ...config.network, upstream_proxy_enabled: false, upstream_proxy: '' } } })
+            })
+            .catch(() => undefined)
+          return
+        }
       }
       await new Promise((r) => setTimeout(r, 300))
     }
