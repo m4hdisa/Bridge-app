@@ -29,7 +29,7 @@ import { OwnWays } from './ownways'
 import { ProtonVpn } from './proton'
 import { emergencyOrder, isSlowWay, raceWays, type Candidate, type EmergencyMemory } from './emergency'
 import { SteadyTunnel, SwitchPort } from './steady'
-import { autoOrder, FREE_KINDS, hopsKey, isConfigThrough, isThrough, relayHop, relayOrder, WAY_NAMES, wayScore, type FreeKind, type Hop, type Relay, type Through, type WayKind, type WayTest, type WayTry } from '../shared/ways'
+import { autoOrder, autoOrderOn, FREE_KINDS, hopsKey, isConfigThrough, isThrough, relayHop, relayOrder, WAY_NAMES, wayScore, type AutoSeen, type FreeKind, type Hop, type Relay, type Through, type WayKind, type WayTest, type WayTry } from '../shared/ways'
 import { HEALTH_INTERVAL_MS, usesTun, WARP_FIREFOX, WARP_FULL_SPEED_REGIONS, warpFullSpeedRegion } from '../shared/types'
 import type { PublicMeasured } from '../shared/publicscore'
 import type { AppRoute, AppRule, AppTraffic, CoreStatus, EmergencyTry, FirefoxInfo, HealthCheck, LogLine, MtuResult, ServerProfile, Settings, SpeedPath, SpeedResult, SpeedTestResult, TrafficStats, WarpCheck, WarpDiagnosis, WarpFirefox, WarpSpeedFind, WarpSpeedTry, WarpFound, WarpMethod, WarpNameResult, WarpNames } from '../shared/types'
@@ -216,6 +216,8 @@ const RELAY_OWN_LINE_MS = 15_000
 /** A network that is signing in through Tor (see openNetwork) goes straight to its servers after that: worth this much more. */
 const RELAY_SIGN_IN_MS = 45_000
 const RELAY_OWN_LINE_TOR_MS = 12_000
+/** How many networks Auto connection keeps a record of; the ones seen longest ago go first. */
+const AUTO_NETWORKS_KEPT = 20
 /** How long the relay that worked last is tried first, and one that died last. */
 const RELAY_REMEMBER_MS = 12 * 3600_000
 /** Tor is the slowest of them. */
@@ -1558,18 +1560,30 @@ export class Core extends EventEmitter {
     return join(this.paths.dataDir, 'free-auto.json')
   }
   /** The free way "Auto connection" connected through last: it is tried first next time. */
-  private lastAuto(): WayKind | undefined {
+  /** What Auto connection remembers: the way that connected last anywhere, and what it saw on each network. */
+  private readAuto(): { last?: WayKind; networks?: Record<string, AutoSeen> } {
     try {
-      return (JSON.parse(readFileSync(this.autoFile, 'utf8')) as { last?: WayKind }).last
+      return JSON.parse(readFileSync(this.autoFile, 'utf8')) as { last?: WayKind; networks?: Record<string, AutoSeen> }
     } catch {
-      return undefined
+      return {}
     }
   }
-  private rememberAuto(kind: WayKind): void {
+  /** Notes on this network (when it is known) that `kind` connected or didn't; `last` is the one that connected last anywhere. */
+  private noteAuto(kind: WayKind, ok: boolean, net: string | undefined): void {
+    const all = this.readAuto()
+    const networks = { ...(all.networks ?? {}) }
+    if (net) {
+      const seen = { ...(networks[net] ?? {}) }
+      seen[kind] = { ...seen[kind], [ok ? 'ok' : 'fail']: Date.now() }
+      networks[net] = seen
+      // Only the networks seen most lately are kept: a laptop meets many cafés.
+      const newest = (s: AutoSeen) => Math.max(0, ...Object.values(s).flatMap((x) => [x?.ok ?? 0, x?.fail ?? 0]))
+      for (const old of Object.keys(networks).sort((a, b) => newest(networks[b]) - newest(networks[a])).slice(AUTO_NETWORKS_KEPT)) delete networks[old]
+    }
     try {
-      writeFileSync(this.autoFile, JSON.stringify({ last: kind }))
+      writeFileSync(this.autoFile, JSON.stringify({ last: ok ? kind : all.last, networks }))
     } catch {
-      // Only an order to try them in; the next one that works writes it again.
+      // Only an order to try them in; the next connect writes it again.
     }
   }
 
@@ -1698,8 +1712,13 @@ export class Core extends EventEmitter {
   /** "Auto connection": the installed free ways in turn (AUTO_FREE_ORDER, the one that worked last first) until one connects. */
   private async openAutoFree(cancelled: () => boolean, gen: number, carrying = false): Promise<{ kind: WayKind; port: number }> {
     // Proton VPN carries nothing but its own line, so not when the user's own configs go through Auto.
-    const order = autoOrder(this.lastAuto()).filter((k) => this.wayInstalled(k) && !(carrying && k === 'proton'))
+    // This network's own record first; a network not seen yet starts with the way that connected last anywhere.
+    const net = await currentNetwork(this.paths.hello)
+    const memory = this.readAuto()
+    const seen = net ? memory.networks?.[net] : undefined
+    const order = (seen ? autoOrderOn(seen) : autoOrder(memory.last)).filter((k) => this.wayInstalled(k) && !(carrying && k === 'proton'))
     if (!order.length) throw new Error('No free way is installed; reinstall Bridge')
+    if (seen && order[0] && seen[order[0]]?.ok) this.log(`Auto: ${WAY_NAMES[order[0] as Exclude<WayKind, 'server'>]} connected on this network before, so it goes first`)
     const missed: string[] = []
     for (const kind of order) {
       if (cancelled()) throw new Cancelled()
@@ -1709,11 +1728,12 @@ export class Core extends EventEmitter {
       try {
         const port = await this.openFreeAlone(kind, cancelled, gen)
         this.log(`Auto: connected through ${name}`)
-        this.rememberAuto(kind)
+        this.noteAuto(kind, true, net)
         return { kind, port }
       } catch (e) {
         if (cancelled() || e instanceof Cancelled) throw e
         this.log(`Auto: ${name} didn't connect (${e instanceof Error ? e.message : e})`, 'warn')
+        this.noteAuto(kind, false, net)
         missed.push(name)
       }
     }
