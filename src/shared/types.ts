@@ -775,7 +775,8 @@ export interface BridgeApi {
   /** Proton VPN: who is signed in, and where a sign-in stands. Changes arrive through onProtonInfo. */
   protonInfo(): Promise<ProtonInfo>
   /** Starts signing in; the password goes to Proton's sign-in once and is never kept. */
-  protonSignIn(user: string, password: string): Promise<void>
+  /** `via`: what Proton's sign-in goes through: 'auto', 'direct', a way ('warp', 'psiphon', 'lantern', 'tor') or 'server:<id>'. */
+  protonSignIn(user: string, password: string, via?: string): Promise<void>
   /** The code from the authenticator app, or a recovery code. */
   protonCode(code: string): Promise<void>
   protonCancel(): Promise<void>

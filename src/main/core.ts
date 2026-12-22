@@ -564,7 +564,7 @@ export class Core extends EventEmitter {
       paths.proton,
       join(paths.dataDir, 'free', 'proton'),
       (text, level) => this.log(text, level),
-      (halt, onVia, skip) => this.protonRoute(halt, onVia, skip),
+      (halt, onVia, skip, only) => this.protonRoute(halt, onVia, skip, only),
       (child) => {
         this.warpChildren.add(child)
         child.once('exit', () => this.warpChildren.delete(child))
@@ -1594,35 +1594,41 @@ export class Core extends EventEmitter {
    * is blocked: Bridge's own connection while it is on, else one of the user's own servers, WARP, Psiphon,
    * Lantern or Tor. WireGuard itself still goes straight. Undefined when none of them reached the internet.
    */
-  private async protonRoute(halt: () => boolean, onVia?: (name: string) => void, skip: Set<string> = new Set()): Promise<(Opened & { via?: string }) | undefined> {
+  private async protonRoute(halt: () => boolean, onVia?: (name: string) => void, skip: Set<string> = new Set(), only?: string): Promise<(Opened & { via?: string }) | undefined> {
     const works = async (port: number) => (await quickPing(port, 12_000)) !== undefined
     // Connected already: the way in use reaches Proton's site, and nothing more has to open.
     const running = this.status.state === 'running' ? this.status.proxyPort : undefined
-    if (running && !skip.has('connection') && !halt() && (await works(running))) {
+    if (running && !only && !skip.has('connection') && !halt() && (await works(running))) {
       this.log('Proton VPN: reaching its API through the connection in use')
       return { port: running, stop: async () => undefined, via: 'connection' }
     }
     this.log("Proton VPN: its site may be filtered here, so Bridge reaches it through another of its ways")
-    const tries: { name: string; open: () => Promise<Opened> }[] = [
+    const tries: { key?: string; name: string; open: () => Promise<Opened> }[] = [
       // WARP first: it carries Proton's check page (a heavy one) fast; the user's own servers next, then the slower ways.
       ...(['warp'] as const)
         .filter((k) => this.wayInstalled(k))
         .map((k) => ({
+          key: k as string,
           name: WAY_NAMES[k],
           open: () => (k === 'warp' ? this.openWarpApart(halt) : this.openHop({ kind: k }, { cancelled: halt, inside: 'proton-api', apart: 'sign-in-proton' }, () => this.openWarpApart(halt)))
         })),
       ...(this.emergencyServers?.() ?? [])
         .filter((s) => !!this.findServer?.(s.id))
         .slice(0, 2)
-        .map((s) => ({ name: s.name, open: () => this.openHop({ kind: 'server', serverId: s.id }, { cancelled: halt }, () => this.openWarpApart(halt)) })),
+        .map((s) => ({ key: `server:${s.id}`, name: s.name, open: () => this.openHop({ kind: 'server', serverId: s.id }, { cancelled: halt }, () => this.openWarpApart(halt)) })),
       ...(['psiphon', 'lantern', 'tor'] as const)
         .filter((k) => this.wayInstalled(k))
         .map((k) => ({
+          key: k as string,
           name: WAY_NAMES[k],
           open: () => (this.openHop({ kind: k }, { cancelled: halt, inside: 'proton-api', apart: 'sign-in-proton' }, () => this.openWarpApart(halt)))
         }))
     ]
-    for (const t of tries.filter((x) => !skip.has(x.name))) {
+    // One of the user's own configs picked for the sign-in, even one not among the first two above.
+    const picked = only?.startsWith('server:') ? this.findServer?.(only.slice(7)) : undefined
+    if (picked && !tries.some((x) => x.key === only)) tries.push({ key: only, name: picked.name, open: () => this.openHop({ kind: 'server', serverId: picked.id }, { cancelled: halt }, () => this.openWarpApart(halt)) })
+    if (only) this.log(`Proton VPN: signing in only through the way chosen (${tries.find((x) => x.key === only)?.name ?? only})`)
+    for (const t of tries.filter((x) => !skip.has(x.name) && (!only || x.key === only))) {
       if (halt()) return undefined
       onVia?.(t.name)
       this.log(`Proton VPN: trying to reach its API through ${t.name}`)

@@ -45,7 +45,7 @@ export interface ProtonCheckAnswer {
  * A tunnel only for Proton's API, where the API is blocked: `halt` says when to give up, `onVia` names the
  * way being tried. Undefined when none opened, and Proton is then asked straight.
  */
-export type ProtonRoute = (halt: () => boolean, onVia?: (name: string) => void, skip?: Set<string>) => Promise<(Opened & { via?: string }) | undefined>
+export type ProtonRoute = (halt: () => boolean, onVia?: (name: string) => void, skip?: Set<string>, only?: string) => Promise<(Opened & { via?: string }) | undefined>
 
 /** Whether the program's answer means Proton's API couldn't be reached at all. */
 const unreachable = (why: string) => why.includes("didn't answer")
@@ -202,7 +202,7 @@ export class ProtonVpn {
   }
 
   /** Starts signing in; where it stands arrives through onChange. */
-  signIn(user: string, password: string): void {
+  signIn(user: string, password: string, via = 'auto'): void {
     user = user.trim()
     if (!user || !password) throw new Error('The e-mail and the password are both needed')
     if (this.login || (this.step.state !== 'idle' && this.step.state !== 'failed')) return
@@ -226,12 +226,15 @@ export class ProtonVpn {
         const skip = new Set<string>()
         for (let round = 0; ; round++) {
           update({ state: 'routing' })
-          login.route = await this.route(() => !alive(), (via) => update({ state: 'routing', via }), skip)
+          // Chosen by the user: straight, or only the one way they picked (Proton is asked straight if it doesn't open).
+          login.route = via === 'direct' ? undefined : await this.route(() => !alive(), (name) => update({ state: 'routing', via: name }), skip, via === 'auto' ? undefined : via)
+          if (via === 'direct') this.log('Proton VPN sign-in: straight to Proton, as chosen')
           if (!alive()) return
           update({ state: 'working' })
           const failed = await this.attempt(login, user, password, update)
           // "Too many tries" (2028) is often about the address: once, it is asked again through another way.
-          const limited = failed?.code === 2028 && round < 1
+          // Not when Proton has locked the account itself ("unusual activity"): each new try from another address keeps the lock on.
+          const limited = failed?.code === 2028 && round < 1 && !/unusual activity|limited access/i.test(failed.why)
           if (failed && login.route?.via && (cut(failed.why) || limited) && round < 2 && alive()) {
             this.log(`Proton VPN sign-in: through ${login.route.via}: ${failed.why}; trying another way`, 'warn')
             skip.add(login.route.via)
