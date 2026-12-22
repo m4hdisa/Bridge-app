@@ -34,6 +34,12 @@ jobs:
       - name: Own ways start
         run: |
           for p in mhrv-rs masterdnsvpn; do set +e; timeout 5 resources/ownways/$p --help > /dev/null 2>&1; c=$?; set -e; echo "$p: $c"; test $c -ne 126 -a $c -ne 127; done
+      # Auto learns each network by the code bridge-hello gives for it (see currentNetwork in src/main/hello.ts).
+      - name: The network has a name
+        run: |
+          out=$(resources/hello/bridge-hello network)
+          echo "$out"
+          echo "$out" | grep -q '"adapter":"'
       - run: npm run typecheck
       - run: npm run selftest
       - name: Go tests

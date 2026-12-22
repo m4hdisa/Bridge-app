@@ -155,6 +155,32 @@ const ONLY_INSIDE: Partial<Record<WayKind, WayKind[]>> = { vpngate: ['warp', 'fi
  */
 export const AUTO_FREE_ORDER: WayKind[] = ['warp', 'psiphon', 'opera', 'veepn', 'onevpn', 'lantern', 'vpngate', 'tor', 'proton']
 
+/** What Auto connection saw of each free way on one network: when it last connected, and when it last didn't. */
+export type AutoSeen = Partial<Record<WayKind, { ok?: number; fail?: number }>>
+/** A way that connected on a network goes first there for this long; after that it counts for nothing. */
+export const AUTO_OK_REMEMBER_MS = 14 * 24 * 3600_000
+/** A way that didn't connect, after it last did, waits at the end on that network for this long. */
+export const AUTO_FAIL_REMEMBER_MS = 6 * 3600_000
+
+/**
+ * The order Auto connection tries the free ways in on one network: the ones that connected there, the latest
+ * first; then the ones not seen there, in AUTO_FREE_ORDER; last, the ones that lately didn't (a newer failure
+ * outweighs an older success, since the filtering changes).
+ */
+export function autoOrderOn(seen: AutoSeen, now = Date.now()): WayKind[] {
+  const okAt = (k: WayKind) => {
+    const s = seen[k]
+    return s?.ok && now - s.ok < AUTO_OK_REMEMBER_MS && !(s.fail && s.fail > s.ok) ? s.ok : 0
+  }
+  const failed = (k: WayKind) => {
+    const s = seen[k]
+    return !!s?.fail && now - s.fail < AUTO_FAIL_REMEMBER_MS && !(s.ok && s.ok > s.fail)
+  }
+  const good = AUTO_FREE_ORDER.filter((k) => okAt(k) > 0).sort((a, b) => okAt(b) - okAt(a))
+  const bad = AUTO_FREE_ORDER.filter((k) => !good.includes(k) && failed(k))
+  return [...good, ...AUTO_FREE_ORDER.filter((k) => !good.includes(k) && !bad.includes(k)), ...bad]
+}
+
 /** The order "Auto connection" tries them in: the one that worked last first, then the rest in AUTO_FREE_ORDER. */
 export function autoOrder(last?: WayKind): WayKind[] {
   const first = last && AUTO_FREE_ORDER.includes(last) ? [last] : []
