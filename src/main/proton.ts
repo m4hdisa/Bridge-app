@@ -230,7 +230,8 @@ export class ProtonVpn {
           update({ state: 'working' })
           const failed = await this.attempt(login, user, password, update)
           // "Too many tries" (2028) is often about the address: once, it is asked again through another way.
-          const limited = failed?.code === 2028 && round < 1
+          // Not when Proton has locked the account itself ("unusual activity"): each new try from another address keeps the lock on.
+          const limited = failed?.code === 2028 && round < 1 && !/unusual activity|limited access/i.test(failed.why)
           if (failed && login.route?.via && (cut(failed.why) || limited) && round < 2 && alive()) {
             this.log(`Proton VPN sign-in: through ${login.route.via}: ${failed.why}; trying another way`, 'warn')
             skip.add(login.route.via)
