@@ -9,7 +9,8 @@ import { WAY_NAMES, type Hop, type WayTry } from '../../../shared/ways'
 import { api, type PageProps } from '../App'
 import { t } from '@/i18n'
 import { countryName } from '@/components/common'
-import { COLOR, FREE_TEXT, FreePlaces, WayAdvanced, WayIcon, WayRow, type OpenWay } from '@/components/Ways'
+import { COLOR, FREE_TEXT, FreePlaces, relayConfigs, WayAdvanced, WayIcon, WayRow, type OpenWay } from '@/components/Ways'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -18,6 +19,9 @@ import { Alert, AlertDescription } from '@/components/ui/misc'
 
 /** Making a free account happens on Proton's site. */
 const PROTON_SIGNUP = 'https://account.proton.me/signup?plan=free&product=vpn'
+
+/** What the sign-in goes through, kept for next time. */
+const SIGN_IN_VIA = 'bridge.protonSignInVia'
 
 /** Who is signed in to Proton VPN, and where a sign-in stands, kept up to date. */
 export function useProtonInfo(): ProtonInfo | undefined {
@@ -90,7 +94,7 @@ export function ProtonRow({ server, servers = [], selected, tested, open, run }:
       useLabel={user ? undefined : t('Sign in')}
       open={open}
     >
-      <ProtonAccount info={info} run={run} />
+      <ProtonAccount info={info} run={run} servers={servers} />
       {/* The countries come with the sign-in; mounted again for another account. */}
       {user && <FreePlaces key={user} hop={hop} selected={selected} run={run} />}
       <p className="text-muted-foreground max-w-[85ch] text-xs leading-relaxed">{t(FREE_TEXT.proton.more)}</p>
@@ -100,8 +104,16 @@ export function ProtonRow({ server, servers = [], selected, tested, open, run }:
 }
 
 /** Signing in to Proton VPN with the user's own account, or who is signed in and signing out. */
-function ProtonAccount({ info, run }: { info?: ProtonInfo; run: PageProps['run'] }) {
+function ProtonAccount({ info, run, servers }: { info?: ProtonInfo; run: PageProps['run']; servers: ServerProfile[] }) {
   const [email, setEmail] = useState('')
+  const own = relayConfigs(servers)
+  const [via, setVia] = useState(() => localStorage.getItem(SIGN_IN_VIA) || 'auto')
+  // A config picked last time and deleted since: back to Automatic.
+  const shownVia = via.startsWith('server:') && !own.some((s) => `server:${s.id}` === via) ? 'auto' : via
+  const pickVia = (v: string) => {
+    setVia(v)
+    localStorage.setItem(SIGN_IN_VIA, v)
+  }
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [code, setCode] = useState('')
@@ -172,7 +184,7 @@ function ProtonAccount({ info, run }: { info?: ProtonInfo; run: PageProps['run']
       className="bg-muted/15 flex flex-col gap-4 rounded-xl border p-4"
       onSubmit={(e) => {
         e.preventDefault()
-        if (!working && email.trim() && password) void run(() => api.protonSignIn(email.trim(), password))
+        if (!working && email.trim() && password) void run(() => api.protonSignIn(email.trim(), password, shownVia))
       }}
     >
       <div className="grid gap-3 @min-[34rem]:grid-cols-2">
@@ -189,6 +201,29 @@ function ProtonAccount({ info, run }: { info?: ProtonInfo; run: PageProps['run']
           </Button>
         </div>
       </div>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="proton-via">{t('Sign in through')}</Label>
+        <Select value={shownVia} onValueChange={pickVia} disabled={working}>
+          <SelectTrigger id="proton-via" className="@min-[34rem]:w-72">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="auto">{t('Automatic (recommended)')}</SelectItem>
+            <SelectItem value="direct">{t('Your own internet')}</SelectItem>
+            {(['warp', 'psiphon', 'lantern', 'tor'] as const).map((k) => (
+              <SelectItem key={k} value={k}>
+                {WAY_NAMES[k]}
+              </SelectItem>
+            ))}
+            {own.map((s) => (
+              <SelectItem key={s.id} value={`server:${s.id}`}>
+                {s.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-muted-foreground text-xs">{t("Only for reaching Proton's site to sign in. Automatic tries the connection in use, then WARP, your configs and the other free ways.")}</p>
       </div>
       {step.state === 'failed' && (
         <Alert variant="destructive">

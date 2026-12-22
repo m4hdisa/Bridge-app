@@ -444,7 +444,7 @@ export function createMockBridge(): BridgeApi {
     openKit: async () => ({ servers: 3, publicConfigs: 8, bridges: 12, ways: ['dns'] }),
     useAdvanced: async (hops, relay) => selectWay(hops, relay, true),
     protonInfo: async () => structuredClone(proton),
-    protonSignIn: async (user) => {
+    protonSignIn: async (user, _password, _via) => {
       setProton({ ...proton, step: { state: 'routing', via: 'WARP' } })
       await wait(1200)
       setProton({ ...proton, step: { state: 'working' } })

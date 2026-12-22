@@ -1223,7 +1223,7 @@ handle('useAdvanced', (hops: Hop[], relay?: Relay) => {
 handle('freePlaces', (kind: PlacesKind | 'proton') => (kind === 'proton' ? core.proton.findPlaces() : kind === 'opera' || kind === 'veepn' || kind === 'onevpn' || kind === 'vpngate' || kind === 'lantern' ? core.free.findPlaces(kind) : []))
 // Proton VPN with the user's own account: the password goes to Proton's sign-in once and is never kept.
 handle('protonInfo', () => core.proton.info())
-handle('protonSignIn', (user: string, password: string) => core.proton.signIn(String(user ?? ''), String(password ?? '')))
+handle('protonSignIn', (user: string, password: string, via?: string) => core.proton.signIn(String(user ?? ''), String(password ?? ''), typeof via === 'string' ? via : 'auto'))
 handle('protonCode', (code: string) => {
   const clean = String(code ?? '').replace(/\s/g, '')
   if (!/^[\x21-\x7e]{6,40}$/.test(clean)) throw new Error('The code is 6 to 40 letters and digits')
