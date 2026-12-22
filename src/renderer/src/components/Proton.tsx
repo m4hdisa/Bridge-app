@@ -29,12 +29,18 @@ export function useProtonInfo(): ProtonInfo | undefined {
   return info
 }
 
+/** Proton locked the account itself ("unusual activity"): waiting, an appeal or another account helps, not another try. */
+function protonLocked(step: Extract<ProtonStep, { state: 'failed' }>): boolean {
+  return step.code === 2028 && /unusual activity|limited access/i.test(step.why)
+}
+
 /** Why signing in didn't work, in the user's language where Proton gave a known number; else Proton's own words. */
 function protonWhy(step: Extract<ProtonStep, { state: 'failed' }>): string {
   switch (step.code) {
     case 8002:
       return t('Wrong e-mail or password.')
     case 2028:
+      if (protonLocked(step)) return t('Proton has temporarily locked this account because it saw unusual activity. Wait a day and try again, ask Proton to unlock it, or sign in with a new free account.')
       return t('Too many tries. Wait a while, then try again.')
     case 12087:
       return t("Proton's check didn't pass. Try again.")
@@ -187,7 +193,19 @@ function ProtonAccount({ info, run }: { info?: ProtonInfo; run: PageProps['run']
       {step.state === 'failed' && (
         <Alert variant="destructive">
           <TriangleAlert />
-          <AlertDescription>{t("Didn't sign in: {why}", { why: protonWhy(step) })}</AlertDescription>
+          <AlertDescription>
+            {t("Didn't sign in: {why}", { why: protonWhy(step) })}
+            {protonLocked(step) && (
+              <span className="mt-1 flex flex-wrap gap-3">
+                <button type="button" className="font-medium underline" onClick={() => window.open(PROTON_SIGNUP, '_blank')}>
+                  {t('Make a new free account')}
+                </button>
+                <button type="button" className="font-medium underline" onClick={() => window.open('https://proton.me/support/appeal-abuse', '_blank')}>
+                  {t('Ask Proton to unlock it')}
+                </button>
+              </span>
+            )}
+          </AlertDescription>
         </Alert>
       )}
       {step.state === 'routing' && (
