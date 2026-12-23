@@ -4601,8 +4601,8 @@ export class Core extends EventEmitter {
    * Real latency test: starts a separate sing-box with every server as an outbound
    * and asks each one to fetch the test URL. Returns ms per server id, -1 on failure.
    */
-  async testLatency(servers: ServerProfile[], testUrl: string, opts: { workers?: number; timeoutMs?: number; name?: string; quiet?: boolean; tries?: number } = {}): Promise<Map<string, number>> {
-    const { workers = 8, timeoutMs = 6000, name = 'latency-test', quiet = false, tries = 2 } = opts
+  async testLatency(servers: ServerProfile[], testUrl: string, opts: { workers?: number; timeoutMs?: number; name?: string; quiet?: boolean; tries?: number; onResult?: (id: string, ms: number) => void } = {}): Promise<Map<string, number>> {
+    const { workers = 8, timeoutMs = 6000, name = 'latency-test', quiet = false, tries = 2, onResult } = opts
     const results = new Map<string, number>()
     // The free WARP server has no fixed address to ping; finding one is part of connecting.
     servers = servers.filter((s) => !isWarp(s) && !isWay(s))
@@ -4687,6 +4687,7 @@ export class Core extends EventEmitter {
           const second = tries > 1 ? await once() : undefined
           const ok = [first, second].filter((ms): ms is number => ms !== undefined)
           results.set(id, ok.length ? Math.min(...ok) : -1)
+          onResult?.(id, results.get(id)!)
         }
       }
       await Promise.all(Array.from({ length: Math.min(workers, testable.length) }, worker))

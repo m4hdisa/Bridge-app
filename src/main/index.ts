@@ -1,4 +1,5 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, shell, Tray } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, shell, Tray } from 'electron'
+import { networkInterfaces } from 'node:os'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -13,7 +14,7 @@ import { byPublicScore, publicScore } from '../shared/publicscore'
 import { installPerAppDriver, perAppDriverReady, removeOldProxiFyre, restoreDns } from './perapp'
 import { Store } from './store'
 import { fetchSubscription, SubscriptionAnswer, type SubscriptionResult } from './subscription'
-import { hasTray, linuxNoCoreDumps } from './linux'
+import { hasTray, linuxNoCoreDumps, linuxOnlineAdapter } from './linux'
 import { pickedProgram } from './linuxapps'
 import { systemProxySupported } from './linuxproxy'
 import { exeName, fileName, LINUX } from './platform'
@@ -119,12 +120,25 @@ async function ping(targets: ServerProfile[]): Promise<void> {
   const ids = targets.map((s) => s.id)
   for (const id of ids) pinging.add(id)
   pushState()
+  // Each server shows its result as soon as it has one, not all of them when the slowest is done.
+  let shown: NodeJS.Timeout | undefined
+  const onResult = (id: string, ms: number) => {
+    pinging.delete(id)
+    // Saved to disk once, when all are done: writing the whole state for each server would be slow.
+    const server = store.state.servers.find((x) => x.id === id)
+    if (server) server.latency = ms
+    shown ??= setTimeout(() => {
+      shown = undefined
+      pushState()
+    }, 300)
+  }
   try {
-    const results = await core.testLatency(targets, store.state.settings.testUrl)
+    const results = await core.testLatency(targets, store.state.settings.testUrl, { onResult })
     store.update((s) => {
       for (const server of s.servers) if (results.has(server.id)) server.latency = results.get(server.id)
     })
   } finally {
+    clearTimeout(shown)
     for (const id of ids) pinging.delete(id)
     pushState()
   }
@@ -633,6 +647,44 @@ async function leaveSlowPublic(current: ServerProfile, slow: { why: string; ms: 
   core.log(`Switched to ${best.name} (${best.latency} ms)`)
 }
 
+/**
+ * Right after the computer moved to another network (Wi-Fi to cable, another Wi-Fi, a phone's hotspot) or woke
+ * from sleep, a tunnel that stops answering is the old network's and won't come back: it is connected again
+ * after a few seconds instead of the usual wait for an Iranian line that is only holding traffic for a while.
+ */
+const NETWORK_CHANGED_FAILOVER_MS = 5_000
+/** How long after a network change or waking the short wait applies. */
+const NETWORK_CHANGED_WINDOW_MS = 45_000
+let networkChangedAt = 0
+/** The computer's own network addresses (not Bridge's adapter), to see when it moves to another network. */
+function networkSignature(): string {
+  // Names say too little on Linux, where every container, virtual machine and VPN app has its own.
+  const online = LINUX ? linuxOnlineAdapter() : undefined
+  return Object.entries(networkInterfaces())
+    .filter(([name]) => LINUX ? name === online : !/^(Bridge|tun|utun|wintun|sing|wg|lo)/i.test(name))
+    .flatMap(([, list]) => (list ?? []).filter((a) => !a.internal && a.family === 'IPv4' && !a.address.startsWith('169.254.')).map((a) => a.address))
+    .sort()
+    .join(',')
+}
+let lastNetwork = networkSignature()
+function networkChanged(why: string): void {
+  networkChangedAt = Date.now()
+  if (core.status.state !== 'running') return
+  core.log(`${why}: if the connection stops answering now, Bridge connects again within ${NETWORK_CHANGED_FAILOVER_MS / 1000} s`)
+  // Answers cached on the old network may point where this one can't reach.
+  void flushDns()
+}
+setInterval(() => {
+  const now = networkSignature()
+  if (now === lastNetwork) return
+  const was = lastNetwork
+  lastNetwork = now
+  // Losing the network altogether is no move to another; the one that comes next is.
+  if (now && was) networkChanged('The computer moved to another network')
+  else if (now) networkChanged('The computer is back on a network')
+}, 3000).unref()
+app.whenReady().then(() => powerMonitor.on('resume', () => networkChanged('The computer woke from sleep')))
+
 function watchHealth(s: CoreStatus): void {
   const h = s.health?.server
   if (s.state !== 'running') {
@@ -664,7 +716,9 @@ function watchHealth(s: CoreStatus): void {
   }
   // Emergency mode moves to another way by itself, without disconnecting (see Core.emergencyFailing).
   if (selected && isEmergency(selected) && s.serverId === selected.id) return
-  if (failedChecks < 2 || h.checkedAt - failingSince < (s.hops ? WAY_FAILOVER_AFTER_MS : FAILOVER_AFTER_MS) || failingOver) return
+  const justMoved = Date.now() - networkChangedAt < NETWORK_CHANGED_WINDOW_MS
+  const failAfter = justMoved ? NETWORK_CHANGED_FAILOVER_MS : s.hops ? WAY_FAILOVER_AFTER_MS : FAILOVER_AFTER_MS
+  if (failedChecks < 2 || h.checkedAt - failingSince < failAfter || failingOver) return
   if (!(store.state.settings.autoServer || onPublic)) {
     // Connecting again can't help when the computer's own internet is down too.
     // Not while Free WARP moves to another tunnel in place, or opens one: that is the fix already under way.

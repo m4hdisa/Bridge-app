@@ -61,6 +61,15 @@ function isTunnel(name: string): boolean {
   return existsSync(`${NET}/${name}/tun_flags`) && read(`${NET}/${name}/type`).trim() === '65534'
 }
 
+/**
+ * The adapter this computer is online through: the best default route that is no VPN's. Containers' and virtual
+ * machines' adapters (docker0, br-..., virbr0) come and go with what runs in them, and aren't the network.
+ */
+export function linuxOnlineAdapter(): string | undefined {
+  const routes = parseDefaultRoutes(read('/proc/net/route')).filter((r) => r.adapter !== OWN_ADAPTER && !isTunnel(r.adapter))
+  return (routes.find((r) => isHardware(r.adapter)) ?? routes[0])?.adapter
+}
+
 async function dnsServers(adapter?: string): Promise<string[]> {
   if (adapter) {
     const own = await exec('resolvectl', ['dns', adapter], { timeout: 3000 }).then(({ stdout }) => parseDnsServers(stdout), () => [])

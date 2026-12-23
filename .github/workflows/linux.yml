@@ -14,6 +14,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # What needs neither the downloaded programs nor the built app, beside the build. Publish only when both jobs passed.
+  checks:
+    if: github.repository == 'm4hdisa/Bridge-dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache-dependency-path: native/*/go.sum
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Go tests
+        run: for d in hello free tun proton; do (cd native/$d && go vet . && go test -short .) || exit 1; done
+
   linux:
     if: github.repository == 'm4hdisa/Bridge-dev'
     runs-on: ubuntu-latest
@@ -40,10 +60,7 @@ jobs:
           out=$(resources/hello/bridge-hello network)
           echo "$out"
           echo "$out" | grep -q '"adapter":"'
-      - run: npm run typecheck
       - run: npm run selftest
-      - name: Go tests
-        run: for d in hello free tun proton; do (cd native/$d && go vet . && go test -short .) || exit 1; done
       - name: What the build and the test need
         run: |
           sudo apt-get update -q

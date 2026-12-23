@@ -1,8 +1,8 @@
 {
   "name": "bridge",
   "productName": "Bridge",
-  "version": "0.9.28",
-  "linuxVersion": "0.1.10",
+  "version": "0.9.29",
+  "linuxVersion": "0.1.11",
   "description": "Windows VPN client (VLESS / VMess / Trojan / Shadowsocks / Hysteria2 / TUIC) with per-app routing",
   "main": "./out/main/index.js",
   "private": true,

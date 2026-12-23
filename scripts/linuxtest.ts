@@ -169,6 +169,25 @@ async function clean(what: string): Promise<void> {
   check(now === 'direct', `${what}: the internet works as before`, now)
 }
 
+/** Only the real network counts as moving: not the VPN's own adapter, nor a container's that starts. */
+async function networkMoves(app: App, card: string): Promise<void> {
+  const moves = async () => (await app.logs(2000)).match(/moved to another network|back on a network/g)?.length ?? 0
+  const sudo = (...args: string[]) => execFileSync('sudo', args)
+  const own = await moves()
+  check(own === 0, 'turning the VPN on is no move to another network', String(own))
+  sudo('ip', 'link', 'add', 'br-test0', 'type', 'dummy')
+  sudo('ip', 'addr', 'add', '172.30.9.1/24', 'dev', 'br-test0')
+  sudo('ip', 'link', 'set', 'br-test0', 'up')
+  await wait(7000)
+  const container = await moves()
+  sudo('ip', 'link', 'del', 'br-test0')
+  check(container === 0, "nor is a container's network that starts", String(container))
+  sudo('ip', 'addr', 'add', '10.77.9.2/24', 'dev', card)
+  const seen = await until(async () => (await moves()) > 0, 8000)
+  sudo('ip', 'addr', 'del', '10.77.9.2/24', 'dev', card)
+  check(seen, 'a new address on the real adapter is')
+}
+
 async function adapterTests(app: App): Promise<void> {
   console.log('\nFull VPN')
   await app.api('updateSettings', { mode: 'tun' })
@@ -191,6 +210,7 @@ async function adapterTests(app: App): Promise<void> {
   await wait(2000)
   await app.page(0, 'connected')
   await app.page(4, 'logs')
+  await networkMoves(app, card)
   await app.api('disconnect')
   await clean('after disconnecting')
 
