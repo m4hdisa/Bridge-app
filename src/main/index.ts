@@ -647,7 +647,7 @@ let networkChangedAt = 0
 /** The computer's own network addresses (not Bridge's adapter), to see when it moves to another network. */
 function networkSignature(): string {
   return Object.entries(networkInterfaces())
-    .filter(([name]) => !/^(Bridge|tun|utun|wintun|sing|wg|lo)/i.test(name))
+    .filter(([name]) => !/^(Bridge|tun|utun|wintun|sing|wg|lo)|vEthernet|VMware|VirtualBox|Hyper-V|Tailscale|ZeroTier|Npcap|Loopback|Bluetooth|docker|WSL/i.test(name))
     .flatMap(([, list]) => (list ?? []).filter((a) => !a.internal && a.family === 'IPv4' && !a.address.startsWith('169.254.')).map((a) => a.address))
     .sort()
     .join(',')
