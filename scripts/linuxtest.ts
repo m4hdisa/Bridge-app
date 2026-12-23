@@ -9,7 +9,7 @@
 // --ways also tries the real free networks, which report but never fail the test.
 // EXPECT_REFUSAL=1: the permission for the VPN adapter is not there yet, and is given halfway.
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -249,6 +249,34 @@ async function adapterTests(app: App): Promise<void> {
   }
 }
 
+/** Bridge starts after a crash that left the proxy on, and the user connects while a slow desktop is still putting it back. */
+async function connectDuringCleanup(env: NodeJS.ProcessEnv, read: () => Promise<string>, before: string): Promise<void> {
+  const crashed = new App(env)
+  await crashed.open()
+  if (!(await connected(crashed, 'connects, then crashes'))) return
+  spawnSync('pkill', ['-9', '-x', 'bridge-vpn'])
+  await until(() => crashed.ended, 5000)
+  const slow = join(config, 'slow')
+  mkdirSync(join(config, 'bin'), { recursive: true })
+  writeFileSync(slow, '')
+  writeFileSync(join(config, 'bin', 'gsettings'), `#!/bin/sh\n[ -e '${slow}' ] && sleep 2\nexec /usr/bin/gsettings "$@"\n`, { mode: 0o755 })
+  const app = new App({ ...env, PATH: `${join(config, 'bin')}:${process.env.PATH}` })
+  await app.open()
+  const left = join(config, 'Bridge', 'proxy-before.json')
+  const asked = app.api('connect').then(() => '', (e: Error) => e.message)
+  await wait(500)
+  check(existsSync(left) && (await app.status()).state !== 'running', 'the window is there while the crash is still being cleaned up, and connecting waits for it')
+  rmSync(slow)
+  const error = await asked
+  const on = await read()
+  check(!error && (await app.status()).state === 'running' && on.includes("'manual'") && on.includes(String(PROXY_PORT)), 'the cleanup does not undo the new connection', error || on)
+  await app.api('disconnect')
+  const off = await read()
+  check(off === before && !existsSync(left), 'and disconnecting still brings back what was there before the crash', off)
+  app.close()
+  await until(() => app.ended, 10_000)
+}
+
 /** Both desktops' settings are changed by the same programs the app calls, so they need no desktop running. */
 async function systemProxy(): Promise<void> {
   process.env.XDG_CONFIG_HOME = config
@@ -281,6 +309,7 @@ async function systemProxy(): Promise<void> {
         await sh('sh', [script])
         const off = await read()
         check(off === before && !existsSync(script), 'the sign-in script puts it back and removes itself', off)
+        await connectDuringCleanup(env, read, before)
         continue
       }
       await app.api('disconnect')

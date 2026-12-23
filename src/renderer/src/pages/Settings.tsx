@@ -216,7 +216,7 @@ export function SettingsPage({ state, status, update, run }: PageProps) {
             <Row title={t('Test URL')} description={t('Fetched through each server for latency and health. Should return quickly and be reachable through the VPN.')}>
               <Input className="w-80 font-mono text-xs" value={draft.testUrl} onChange={(e) => set('testUrl', e.target.value)} />
             </Row>
-            <Row title={t('Core log level')} description={t('Debug is very detailed; use it only while chasing a problem.')}>
+            <Row title={t('Core log level')} description={t("Info leaves out the line for each connection apps open; Debug shows them and more. Use Debug only while chasing a problem.")}>
               <Select value={draft.logLevel} onValueChange={(v) => set('logLevel', v as Settings['logLevel'])}>
                 <SelectTrigger className="w-32">
                   <SelectValue />

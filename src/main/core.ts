@@ -3788,11 +3788,16 @@ export class Core extends EventEmitter {
     void flushDns()
   }
 
+  /** Whether sing-box's line for each connection is shown in the log: only with the Debug log level (see coreLine). */
+  private showConnections = false
+
   private coreLine = (line: string, isErr: boolean) => {
     const level: LogLine['level'] = /\b(ERROR|FATAL)\b/.test(line) ? 'error' : /\bWARN\b/.test(line) ? 'warn' : isErr ? 'warn' : 'info'
     // sing-box prints ANSI colors; strip them for the UI.
     const text = line.replace(/\x1b\[[0-9;]*m/g, '')
-    this.log(text, level)
+    // A line for every connection an app opens is most of the log and hides what matters. They are still
+    // read here (the censored-DNS check below needs them), only not shown, unless the log level is Debug.
+    if (this.showConnections || level !== 'info' || !/\b(inbound|outbound)( packet)? connection\b/.test(text)) this.log(text, level)
     const timedOut = text.match(DIRECT_TIMEOUT)?.[1]
     if (timedOut) this.onDirectTimeout(timedOut)
     // 10.10.34.x is Iran's block page. Bridge's own DNS never answers with it, so an app
@@ -3818,6 +3823,7 @@ export class Core extends EventEmitter {
    * ones through one shared xray.exe). If sing-box refuses one of them, it starts without them.
    */
   async start(server: ServerProfile, settings: Settings, appRules: AppRule[], alternates: ServerProfile[] = []): Promise<void> {
+    this.showConnections = settings.logLevel === 'debug'
     // A search of Bridge's own, or a test begun while connected, gives way; one the user started while
     // disconnected is theirs to stop.
     let waited = false
@@ -4099,6 +4105,8 @@ export class Core extends EventEmitter {
         mode: settings.mode,
         serverId: server.id,
         startedAt: Date.now(),
+        // Kept, so the window learns how long connecting took (and says so the next time).
+        connectingAt: this.status.connectingAt,
         otherTunnels: net.otherTunnels.length ? net.otherTunnels : undefined,
         proxyPort: settings.mixedPort,
         lan,

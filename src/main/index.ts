@@ -661,7 +661,7 @@ function networkSignature(): string {
   // Names say too little on Linux, where every container, virtual machine and VPN app has its own.
   const online = LINUX ? linuxOnlineAdapter() : undefined
   return Object.entries(networkInterfaces())
-    .filter(([name]) => LINUX ? name === online : !/^(Bridge|tun|utun|wintun|sing|wg|lo)/i.test(name))
+    .filter(([name]) => LINUX ? name === online : !/^(Bridge|tun|utun|wintun|sing|wg|lo)|vEthernet|VMware|VirtualBox|Hyper-V|Tailscale|ZeroTier|Npcap|Loopback|Bluetooth|docker|WSL/i.test(name))
     .flatMap(([, list]) => (list ?? []).filter((a) => !a.internal && a.family === 'IPv4' && !a.address.startsWith('169.254.')).map((a) => a.address))
     .sort()
     .join(',')
@@ -978,7 +978,11 @@ function importKit(text: string): KitResult {
 
 // ---------- connect ----------
 
+/** What is left of cleaning up after a previous run when Bridge starts (see app.whenReady). */
+let startupCleanup: Promise<void> = Promise.resolve()
+
 async function connect(): Promise<void> {
+  await startupCleanup
   const { settings, appRules } = store.state
   // On Linux connecting asks for the permission itself, once.
   if (usesTun(settings.mode) && tunHelper) await tunHelper.setup()
@@ -1619,16 +1623,21 @@ app.whenReady().then(async () => {
   // left in a TUN mode would keep slowing every app), the system proxy setting, and fake IPs in
   // the system's DNS cache.
   const engines = [singBox, join(resourcesDir, 'xray', exeName('xray')), join(resourcesDir, 'aether', exeName('aether')), join(resourcesDir, 'aether', 'pt', exeName('psiphon-tunnel-core')), perAppHelper, helloHelper, freeHelper, torExe, lanternExe, join(resourcesDir, 'tor', exeName('lyrebird')), ...(LINUX ? [join(resourcesDir, 'fox', 'bridge-fox')] : []), join(resourcesDir, 'ownways', exeName('masterdnsvpn')), join(resourcesDir, 'ownways', exeName('mhrv-rs'))]
+  // The rest of the cleanup goes on beside it and while the window opens, which no longer waits for it;
+  // connecting waits for it (see connect), since it could undo the proxy setting or DNS rule a new connection makes.
+  startupCleanup = (async () => {
+    await clearSystemProxy(store.state.settings.mixedPort).catch(() => undefined)
+    // and Per-App's DNS rule (its watchdog normally removes it); this needs admin rights. The ProxiFyre
+    // older versions installed goes too, in the background.
+    if (!LINUX && (await isAdmin())) {
+      if (await restoreDns().catch(() => false)) core.log('Removed the DNS rule a previous run left behind')
+      void removeOldProxiFyre((text, level) => core.log(text, level)).catch(() => undefined)
+    }
+    await flushDns()
+  })()
+  // Engines left running go before the window opens: anything the user starts there could start one of them.
   const leftover = await stopLeftoverEngines(engines).catch(() => 0)
   if (leftover) core.log(`Stopped ${leftover} engine program(s) a previous run of Bridge left running`, 'warn')
-  await clearSystemProxy(store.state.settings.mixedPort).catch(() => undefined)
-  // and Per-App's DNS rule (its watchdog normally removes it); this needs admin rights. The ProxiFyre
-  // older versions installed goes too, in the background.
-  if (!LINUX && (await isAdmin())) {
-    if (await restoreDns().catch(() => false)) core.log('Removed the DNS rule a previous run left behind')
-    void removeOldProxiFyre((text, level) => core.log(text, level)).catch(() => undefined)
-  }
-  await flushDns()
   createWindow()
   tray = new Tray(nativeImage.createFromPath(iconPath()).resize(LINUX ? { width: 32, height: 32 } : { width: 16, height: 16 }))
   tray.on('click', showWindow)
