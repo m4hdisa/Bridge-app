@@ -104,11 +104,37 @@ function progressText(text: string): string {
 /** How many apps the Dashboard lists; the Logs page has them all. */
 const TOP_APPS = 5
 
+/** How long the last connects to each server took, in ms, the newest last, kept in this window's storage. */
+const CONNECT_TIMES = 'bridge.connectTimes'
+function connectTimes(): Record<string, number[]> {
+  try {
+    return JSON.parse(localStorage.getItem(CONNECT_TIMES) ?? '{}') as Record<string, number[]>
+  } catch {
+    return {}
+  }
+}
+/** What connecting to this server usually takes, in whole seconds: the middle of the last five. */
+function usualConnect(id: string | undefined): number | undefined {
+  const times = id ? connectTimes()[id] : undefined
+  if (!times?.length) return undefined
+  const sorted = [...times].sort((a, b) => a - b)
+  return Math.max(1, Math.round(sorted[Math.floor(sorted.length / 2)] / 1000))
+}
+
 export function Home({ state, status, stats, run, go }: PageProps) {
   const [admin, setAdmin] = useState(true)
   useEffect(() => {
     void api.isAdmin().then(setAdmin)
   }, [])
+  // Each connect's time is kept, so the next one can say how long it usually takes and doesn't look stuck.
+  useEffect(() => {
+    const { serverId, connectingAt, startedAt } = status
+    if (status.state !== 'running' || !serverId || !connectingAt || !startedAt || startedAt <= connectingAt) return
+    const all = connectTimes()
+    all[serverId] = [...(all[serverId] ?? []), startedAt - connectingAt].slice(-5)
+    localStorage.setItem(CONNECT_TIMES, JSON.stringify(all))
+  }, [status.state, status.startedAt])
+  const usual = usualConnect(status.serverId)
 
   const running = status.state === 'running'
   const busy = status.state === 'starting' || status.state === 'stopping'
@@ -167,6 +193,7 @@ export function Home({ state, status, stats, run, go }: PageProps) {
                       <span>
                         {status.progress ? progressText(status.progress) : t('Connecting')}
                         {status.connectingAt && <span className="tabular text-muted-foreground/70"> · <Since from={status.connectingAt} seconds /> s</span>}
+                        {usual !== undefined && usual >= 3 && <span className="text-muted-foreground/70"> · {t('usually about {n} s', { n: usual })}</span>}
                       </span>
                     ) : (
                       <span>{server ? t('Press the button to connect') : t('Choose a server')}</span>
