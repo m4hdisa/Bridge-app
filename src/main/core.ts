@@ -1861,14 +1861,18 @@ export class Core extends EventEmitter {
   /** The network this computer is on (hello.ts), asked at most every half minute: finding it takes up to a few seconds. */
   private async network(): Promise<string | undefined> {
     if (this.netSeen && Date.now() - this.netSeen.at < 30_000) return this.netSeen.net
+    const moves = this.netMoves
     const net = await currentNetwork(this.paths.hello)
-    this.netSeen = { net, at: Date.now() }
+    // Moved again while it was being asked: this answer may be the old network's, so it isn't kept.
+    if (moves === this.netMoves) this.netSeen = { net, at: Date.now() }
     return net
   }
   /** The computer moved to another network or woke up (index.ts): the network is asked again. */
   networkChanged(): void {
     this.netSeen = undefined
+    this.netMoves++
   }
+  private netMoves = 0
   private lastRelay(kind: WayKind): RelayKind | undefined {
     const last = this.readRelays()[kind]
     return last && Date.now() - last.at < (last.relay === 'tor' ? RELAY_REMEMBER_TOR_MS : RELAY_REMEMBER_MS) ? last.relay : undefined

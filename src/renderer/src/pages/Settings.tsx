@@ -40,6 +40,8 @@ export function SettingsPage({ state, status, update, run }: PageProps) {
                 <SelectContent>
                   <SelectItem value="en">English</SelectItem>
                   <SelectItem value="fa">فارسی</SelectItem>
+                  <SelectItem value="ru">Русский</SelectItem>
+                  <SelectItem value="zh">简体中文</SelectItem>
                 </SelectContent>
               </Select>
             </Row>

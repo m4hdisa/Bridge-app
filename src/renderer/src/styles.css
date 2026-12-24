@@ -78,7 +78,7 @@
 @theme inline {
   /* Latin in Geist, Persian in Yekan Bakh (Geist has no Persian letters, so they fall through to it),
      Segoe UI when Yekan Bakh isn't installed with the app, and Vazirmatn on Linux. */
-  --font-sans: 'Geist', 'Yekan Bakh', 'Segoe UI Variable Text', 'Segoe UI', 'Vazirmatn', system-ui, sans-serif;
+  --font-sans: 'Geist', 'Yekan Bakh', 'Segoe UI Variable Text', 'Segoe UI', 'Vazirmatn', 'Microsoft YaHei UI', 'Noto Sans CJK SC', system-ui, sans-serif;
   --font-mono: 'Geist Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
 
   --radius-sm: calc(var(--radius) - 4px);
