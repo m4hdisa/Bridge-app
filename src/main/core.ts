@@ -1806,9 +1806,13 @@ export class Core extends EventEmitter {
     if (this.autoConnected) {
       const { kind, net } = this.autoConnected
       this.autoConnected = undefined
-      // Connected and then stopped carrying: next time the other ways that work here go first.
-      this.noteAuto(kind, false, net)
-      this.log(`Auto: ${WAY_NAMES[kind as Exclude<WayKind, 'server'>]} stopped carrying traffic on this network, so it goes after the others that work here next time`)
+      // Connected and then stopped carrying: next time the other ways that work here go first. Not when the
+      // computer moved to another network meanwhile: the tunnel died with the move, not because of the old network.
+      void currentNetwork(this.paths.hello).then((now) => {
+        if (now !== net) return
+        this.noteAuto(kind, false, net)
+        this.log(`Auto: ${WAY_NAMES[kind as Exclude<WayKind, 'server'>]} stopped carrying traffic on this network, so it goes after the others that work here next time`)
+      })
     }
     // Free WARP on the own line: twice lately, and the next connects leave the own line alone for a while.
     if (this.status.warp && !this.warpRelayed && !this.status.warpFirefox) {
