@@ -68,6 +68,12 @@ export function SettingsPage({ state, status, update, run }: PageProps) {
             <Row title={t('Open Iranian sites directly')} description={t('.ir domains and Iran\'s IP / domain lists skip the VPN, so local sites stay fast and reachable.')}>
               <Switch checked={draft.bypassIran} onCheckedChange={(v) => set('bypassIran', v)} />
             </Row>
+            <Row title={t('Open Russian sites directly')} description={t('.ru, .su and .рф domains and Russia\'s IP / domain lists skip the VPN.')}>
+              <Switch checked={!!draft.bypassRussia} onCheckedChange={(v) => set('bypassRussia', v)} />
+            </Row>
+            <Row title={t('Open Chinese sites directly')} description={t('.cn domains and China\'s IP / domain lists skip the VPN.')}>
+              <Switch checked={!!draft.bypassChina} onCheckedChange={(v) => set('bypassChina', v)} />
+            </Row>
           </CardContent>
         </Card>
 

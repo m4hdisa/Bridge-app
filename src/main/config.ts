@@ -217,6 +217,18 @@ export function writeAppRuleSets(dir: string, rules: AppRule[]): void {
  *    No Iranian DNS poisoning, no dependency on the VPN server, and other tools that pick
  *    traffic by IP keep working.
  */
+/** Other countries whose sites can go direct, each with its own switch (off by default). */
+const COUNTRIES = [
+  { on: (s: Settings) => !!s.bypassRussia, suffixes: ['.ru', '.su', '.xn--p1ai'], geosite: 'geosite-category-ru', geoip: 'geoip-ru' },
+  { on: (s: Settings) => !!s.bypassChina, suffixes: ['.cn'], geosite: 'geosite-cn', geoip: 'geoip-cn' }
+]
+
+/** The countries switched on, with the rule-set files of theirs that are present. */
+function directCountries(o: BuildOptions) {
+  const has = (tag: string) => !!o.rulesDir && existsSync(join(o.rulesDir, `${tag}.srs`))
+  return COUNTRIES.filter((c) => c.on(o.settings)).map((c) => ({ ...c, sets: [c.geosite, c.geoip].filter(has) }))
+}
+
 function buildDns(o: BuildOptions, useTun: boolean, iranRules: boolean): Json {
   const local: Json = o.dnsRelayPort
     ? { type: 'tcp', tag: 'dns-local', server: '127.0.0.1', server_port: o.dnsRelayPort }
@@ -228,6 +240,10 @@ function buildDns(o: BuildOptions, useTun: boolean, iranRules: boolean): Json {
   if (o.settings.bypassIran) {
     rules.push({ domain_suffix: ['.ir'], server: 'dns-local' })
     if (iranRules) rules.push({ rule_set: ['geosite-ir'], server: 'dns-local' })
+  }
+  for (const c of directCountries(o)) {
+    rules.push({ domain_suffix: c.suffixes, server: 'dns-local' })
+    if (c.sets.includes(c.geosite)) rules.push({ rule_set: [c.geosite], server: 'dns-local' })
   }
   const servers: Json[] = [local]
   if (useTun && o.settings.dnsMode === 'fakeip') {
@@ -340,6 +356,11 @@ export function buildConfig(o: BuildOptions): Json {
     routeRules.push({ domain_suffix: ['.ir'], outbound: 'direct' })
     if (iranRules) routeRules.push({ rule_set: ['geosite-ir', 'geoip-ir'], outbound: 'direct' })
   }
+  const countries = directCountries(o)
+  for (const c of countries) {
+    routeRules.push({ domain_suffix: c.suffixes, outbound: 'direct' })
+    if (c.sets.length) routeRules.push({ rule_set: c.sets, outbound: 'direct' })
+  }
   if (o.redirect) routeRules.push({ inbound: o.redirect.ports.map((_, i) => appsInbound(i)), outbound: 'proxy' })
   if (settings.mode === 'per-app') {
     routeRules.push({ rule_set: ['apps-proxy'], outbound: 'proxy' })
@@ -361,6 +382,7 @@ export function buildConfig(o: BuildOptions): Json {
       { type: 'local', tag: 'geosite-ir', format: 'binary', path: join(o.rulesDir!, 'geosite-ir.srs') }
     )
   }
+  for (const tag of countries.flatMap((c) => c.sets)) ruleSets.push({ type: 'local', tag, format: 'binary', path: join(o.rulesDir!, `${tag}.srs`) })
 
   const route: Json = {
     rules: routeRules,

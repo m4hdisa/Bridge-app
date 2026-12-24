@@ -10,6 +10,8 @@ import { newWayServer } from './ways'
 export const DEFAULT_SETTINGS: Settings = {
   mode: 'per-app',
   bypassIran: true,
+  bypassRussia: false,
+  bypassChina: false,
   mixedPort: 2080,
   lanShare: false,
   lanPassword: '',

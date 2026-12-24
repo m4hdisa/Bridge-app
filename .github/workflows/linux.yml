@@ -74,6 +74,16 @@ jobs:
           test "$(dpkg-deb -f "dist/Bridge-$v-linux-amd64.deb" Version)" = "$v"
           test "$(node -p "JSON.parse(require('@electron/asar').extractFile('dist/linux-unpacked/resources/app.asar', 'package.json')).version")" = "$v"
           echo "Linux $v"
+      # The lists behind the Iranian, Russian and Chinese sites switches: inside the app, and sing-box can use them.
+      - name: Site lists of the countries
+        run: |
+          cd dist/linux-unpacked/resources
+          has() { out=$(core/sing-box rule-set match -f binary "rules/$1.srs" "$2" 2>&1); echo "$1 $2: $out"; echo "$out" | grep -q 'match rules'; }
+          has geosite-category-ru vk.com
+          has geoip-ru 77.88.8.8
+          has geosite-cn baidu.com
+          has geoip-cn 114.114.114.114
+          for f in geoip-ir geosite-ir; do test -s "rules/$f.srs"; done
       - name: Files to a draft release
         env:
           GH_TOKEN: ${{ github.token }}

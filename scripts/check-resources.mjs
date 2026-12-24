@@ -33,6 +33,10 @@ const needed = [
   'ownways/Code.gs',
   'rules/geoip-ir.srs',
   'rules/geosite-ir.srs',
+  'rules/geoip-ru.srs',
+  'rules/geosite-category-ru.srs',
+  'rules/geoip-cn.srs',
+  'rules/geosite-cn.srs',
   'icon.png',
   'sni.txt'
 ]
