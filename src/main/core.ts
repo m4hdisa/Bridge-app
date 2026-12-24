@@ -1579,7 +1579,8 @@ export class Core extends EventEmitter {
     const networks = { ...(all.networks ?? {}) }
     if (net) {
       const seen = { ...(networks[net] ?? {}) }
-      seen[kind] = { ...seen[kind], [ok ? 'ok' : 'fail']: Date.now() }
+      const was = seen[kind]
+      seen[kind] = ok ? { ...was, ok: Date.now(), n: 0 } : { ...was, fail: Date.now(), n: (was?.n ?? 0) + 1 }
       networks[net] = seen
       // Only the networks seen most lately are kept: a laptop meets many cafés.
       const newest = (s: AutoSeen) => Math.max(0, ...Object.values(s).flatMap((x) => [x?.ok ?? 0, x?.fail ?? 0]))
@@ -1721,10 +1722,14 @@ export class Core extends EventEmitter {
     const net = await currentNetwork(this.paths.hello)
     const memory = this.readAuto()
     const seen = net ? memory.networks?.[net] : undefined
-    const order = (seen ? autoOrderOn(seen) : autoOrder(memory.last)).filter((k) => this.wayInstalled(k) && !(carrying && k === 'proton'))
+    const order = (seen ? autoOrderOn(seen, Date.now(), memory.last) : autoOrder(memory.last)).filter((k) => this.wayInstalled(k) && !(carrying && k === 'proton'))
     if (!order.length) throw new Error('No free way is installed; reinstall Bridge')
     if (seen && order[0] && seen[order[0]]?.ok) this.log(`Auto: ${WAY_NAMES[order[0] as Exclude<WayKind, 'server'>]} connected on this network before, so it goes first`)
     const missed: string[] = []
+    // Failures are written only once another way connects: when none does, the network itself is down
+    // (or moving), and that says nothing about the ways, so it mustn't wipe out what was learned.
+    const failedHere: WayKind[] = []
+    this.autoConnected = undefined
     for (const kind of order) {
       if (cancelled()) throw new Cancelled()
       const name = WAY_NAMES[kind as Exclude<WayKind, 'server'>]
@@ -1733,12 +1738,14 @@ export class Core extends EventEmitter {
       try {
         const port = await this.openFreeAlone(kind, cancelled, gen)
         this.log(`Auto: connected through ${name}`)
+        for (const f of failedHere) this.noteAuto(f, false, net)
         this.noteAuto(kind, true, net)
+        this.autoConnected = { kind, net }
         return { kind, port }
       } catch (e) {
         if (cancelled() || e instanceof Cancelled) throw e
         this.log(`Auto: ${name} didn't connect (${e instanceof Error ? e.message : e})`, 'warn')
-        this.noteAuto(kind, false, net)
+        failedHere.push(kind)
         missed.push(name)
       }
     }
@@ -1797,7 +1804,17 @@ export class Core extends EventEmitter {
   private deadRelay?: { kind: WayKind; relay: RelayKind; at: number }
 
   /** Told by the app shell when the way in use went silent and Bridge is about to connect it again. */
+  /** The way Auto connection connected through on this connection, and on which network: noted as failed there if it stops carrying traffic. */
+  private autoConnected?: { kind: WayKind; net: string | undefined }
+
   relayDied(): void {
+    if (this.autoConnected) {
+      const { kind, net } = this.autoConnected
+      this.autoConnected = undefined
+      // Connected and then stopped carrying: next time the other ways that work here go first.
+      this.noteAuto(kind, false, net)
+      this.log(`Auto: ${WAY_NAMES[kind as Exclude<WayKind, 'server'>]} stopped carrying traffic on this network, so it goes after the others that work here next time`)
+    }
     // Free WARP on the own line: twice lately, and the next connects leave the own line alone for a while.
     if (this.status.warp && !this.warpRelayed && !this.status.warpFirefox) {
       this.warpOwnDeaths = [...this.warpOwnDeaths.filter((t) => Date.now() - t < WARP_OWN_DEAD_MS), Date.now()]
@@ -3849,6 +3866,7 @@ export class Core extends EventEmitter {
     this.settings = settings
     this.censoredDnsWarned = false
     this.openedWay = undefined
+    this.autoConnected = undefined
     this.throughPort = undefined
     this.warpRelayed = undefined
     this.endEmergency()
