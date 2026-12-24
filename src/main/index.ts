@@ -655,6 +655,7 @@ function networkSignature(): string {
 let lastNetwork = networkSignature()
 function networkChanged(why: string): void {
   networkChangedAt = Date.now()
+  core.networkChanged()
   if (core.status.state !== 'running') return
   core.log(`${why}: if the connection stops answering now, Bridge connects again within ${NETWORK_CHANGED_FAILOVER_MS / 1000} s`)
   // Answers cached on the old network may point where this one can't reach.

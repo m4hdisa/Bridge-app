@@ -131,14 +131,16 @@ const RELAYS: (WayKind | 'none')[] = ['none', 'warp', 'opera', 'veepn', 'tor']
  * The order to try relays in. A way picked by itself goes by itself: the computer's own line always has the
  * first go, then the relay that worked last, then the ones the last full test saw working on this network.
  * The ones it saw failing come after those it didn't try. One that just died, also the own line, waits for the end.
+ * `here`: what connected this way on this network last time; it goes first, even before the own line, since
+ * the own line lost to it then (a way that needed a relay here would otherwise go straight first each time).
  */
-export function relayOrder(inner: WayKind, last?: WayKind | 'none', dead?: WayKind | 'none', seen: Partial<Record<WayKind, boolean>> = {}): (WayKind | 'none')[] {
+export function relayOrder(inner: WayKind, last?: WayKind | 'none', dead?: WayKind | 'none', seen: Partial<Record<WayKind, boolean>> = {}, here?: WayKind | 'none'): (WayKind | 'none')[] {
   // Lantern goes through a relay only when one is chosen: automatic is its own line, exactly as before
   // relays came to it (two Lanterns racing would each spend its daily allowance).
   if (inner === 'lantern') return ['none']
   // Proton VPN is WireGuard (UDP): after the own line, only WARP carries it on its own.
   const all = inner === 'proton' ? (['none', 'warp'] as (WayKind | 'none')[]) : RELAYS.filter((r) => r !== inner)
-  const rank = (r: WayKind | 'none') => (r === dead ? 5 : r === 'none' ? 0 : r === last ? 1 : seen[r] ? 2 : seen[r] === undefined ? 3 : 4)
+  const rank = (r: WayKind | 'none') => (r === dead ? 5 : r === here ? -1 : r === 'none' ? 0 : r === last ? 1 : seen[r] ? 2 : seen[r] === undefined ? 3 : 4)
   return all.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).map((x) => x.r)
 }
 
