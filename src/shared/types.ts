@@ -361,6 +361,10 @@ export interface Settings {
   mode: ConnectionMode
   /** Send Iranian sites (.ir, geosite-ir, geoip-ir) direct instead of through the VPN. */
   bypassIran: boolean
+  /** Send Russian sites (.ru, .su, .рф, geosite-category-ru, geoip-ru) direct. Off by default. */
+  bypassRussia?: boolean
+  /** Send Chinese sites (.cn, geosite-cn, geoip-cn) direct. Off by default. */
+  bypassChina?: boolean
   /** Local HTTP+SOCKS port used in system-proxy mode. */
   mixedPort: number
   /** Share the VPN with other devices on the local network, through a proxy they can reach (see shared/lan.ts). */
