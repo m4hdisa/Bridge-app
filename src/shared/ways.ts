@@ -155,30 +155,33 @@ const ONLY_INSIDE: Partial<Record<WayKind, WayKind[]>> = { vpngate: ['warp', 'fi
  */
 export const AUTO_FREE_ORDER: WayKind[] = ['warp', 'psiphon', 'opera', 'veepn', 'onevpn', 'lantern', 'vpngate', 'tor', 'proton']
 
-/** What Auto connection saw of each free way on one network: when it last connected, and when it last didn't. */
-export type AutoSeen = Partial<Record<WayKind, { ok?: number; fail?: number }>>
+/** What Auto connection saw of each free way on one network: when it last connected, when it last didn't, and how many times it didn't since it last did. */
+export type AutoSeen = Partial<Record<WayKind, { ok?: number; fail?: number; n?: number }>>
 /** A way that connected on a network goes first there for this long; after that it counts for nothing. */
 export const AUTO_OK_REMEMBER_MS = 14 * 24 * 3600_000
-/** A way that didn't connect, after it last did, waits at the end on that network for this long. */
+/** A way that lately didn't connect waits at the end on that network for this long (one that connected there before: after failing twice in a row). */
 export const AUTO_FAIL_REMEMBER_MS = 6 * 3600_000
 
 /**
- * The order Auto connection tries the free ways in on one network: the ones that connected there, the latest
- * first; then the ones not seen there, in AUTO_FREE_ORDER; last, the ones that lately didn't (a newer failure
- * outweighs an older success, since the filtering changes).
+ * The order Auto connection tries the free ways in on one network:
+ * 1. the ones that connected there and haven't failed since, the latest first;
+ * 2. the ones that connected there but failed once since (one bad moment doesn't undo what was learned);
+ * 3. the ones not seen there, the one that connected last anywhere first;
+ * 4. last, the ones that lately didn't connect there (one that had connected: twice in a row).
  */
-export function autoOrderOn(seen: AutoSeen, now = Date.now()): WayKind[] {
-  const okAt = (k: WayKind) => {
+export function autoOrderOn(seen: AutoSeen, now = Date.now(), last?: WayKind): WayKind[] {
+  const rank = (k: WayKind): number => {
     const s = seen[k]
-    return s?.ok && now - s.ok < AUTO_OK_REMEMBER_MS && !(s.fail && s.fail > s.ok) ? s.ok : 0
+    if (!s) return 2
+    const okRecent = !!s.ok && now - s.ok < AUTO_OK_REMEMBER_MS
+    const failAfter = !!s.fail && s.fail > (s.ok ?? 0)
+    const failRecent = failAfter && now - s.fail! < AUTO_FAIL_REMEMBER_MS
+    if (okRecent && !failAfter) return 0
+    if (okRecent && !(failRecent && (s.n ?? 1) >= 2)) return 1
+    return failRecent ? 3 : 2
   }
-  const failed = (k: WayKind) => {
-    const s = seen[k]
-    return !!s?.fail && now - s.fail < AUTO_FAIL_REMEMBER_MS && !(s.ok && s.ok > s.fail)
-  }
-  const good = AUTO_FREE_ORDER.filter((k) => okAt(k) > 0).sort((a, b) => okAt(b) - okAt(a))
-  const bad = AUTO_FREE_ORDER.filter((k) => !good.includes(k) && failed(k))
-  return [...good, ...AUTO_FREE_ORDER.filter((k) => !good.includes(k) && !bad.includes(k)), ...bad]
+  const base = autoOrder(last)
+  return base.map((k, i) => ({ k, i })).sort((a, b) => rank(a.k) - rank(b.k) || (rank(a.k) < 2 ? (seen[b.k]!.ok ?? 0) - (seen[a.k]!.ok ?? 0) : 0) || a.i - b.i).map((x) => x.k)
 }
 
 /** The order "Auto connection" tries them in: the one that worked last first, then the rest in AUTO_FREE_ORDER. */
