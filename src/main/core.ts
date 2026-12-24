@@ -227,6 +227,10 @@ const RELAY_REMEMBER_MS = 12 * 3600_000
 /** Tor is the slowest of them. */
 const RELAY_REMEMBER_TOR_MS = 3600_000
 const RELAY_DEAD_MS = 10 * 60_000
+/** What a way connected through on one network goes first there for this long after it was last used. */
+const RELAY_HERE_REMEMBER_MS = 7 * 24 * 3600_000
+/** At most this many way-and-network records are kept. */
+const RELAY_HERE_KEPT = 200
 /**
  * Free WARP on the computer's own line that went silent this often in this long goes after Germany at full
  * speed for as long (see viaWarpChecked).
@@ -1491,8 +1495,11 @@ export class Core extends EventEmitter {
     const name = this.hopName(hop)
     const called = (r: RelayKind) => (r === 'none' ? 'your own internet' : this.hopName({ kind: r }))
     const dead = this.deadRelay && this.deadRelay.kind === hop.kind && Date.now() - this.deadRelay.at < RELAY_DEAD_MS ? this.deadRelay.relay : undefined
-    const last = this.lastRelay(hop.kind)
-    const order = relayOrder(hop.kind, last, dead, this.relaysSeen(hop.kind)).filter((r) => !skip.includes(r))
+    const net = await this.network()
+    const here = this.relayHere(hop.kind, net)
+    const last = here ?? this.lastRelay(hop.kind)
+    const order = relayOrder(hop.kind, last, dead, this.relaysSeen(hop.kind), here).filter((r) => !skip.includes(r))
+    if (here && here !== 'none' && order[0] === here) this.log(`${name}: it connected through ${called(here)} on this network last time, so that goes first`)
     const failed: RelayKind[] = []
     const errors: string[] = []
     let won: { relay: RelayKind; outer?: Opened; opened: Opened } | undefined
@@ -1551,7 +1558,7 @@ export class Core extends EventEmitter {
     if (!won) throw new Error(`${name} could not connect through any relay: ${errors.join('; ')}`)
     const { relay, opened } = won as { relay: RelayKind; opened: Opened }
     this.log(`${name} connected${relay === 'none' ? '' : ` through ${called(relay)}`} (local SOCKS ${opened.port})`)
-    this.rememberRelay(hop.kind, relay)
+    this.rememberRelay(hop.kind, relay, net)
     this.openedWay = { hops: relay === 'none' ? [hop] : [{ kind: relay }, hop], failed }
     return won
   }
@@ -1719,7 +1726,7 @@ export class Core extends EventEmitter {
   private async openAutoFree(cancelled: () => boolean, gen: number, carrying = false): Promise<{ kind: WayKind; port: number }> {
     // Proton VPN carries nothing but its own line, so not when the user's own configs go through Auto.
     // This network's own record first; a network not seen yet starts with the way that connected last anywhere.
-    const net = await currentNetwork(this.paths.hello)
+    const net = await this.network()
     const memory = this.readAuto()
     const seen = net ? memory.networks?.[net] : undefined
     const order = (seen ? autoOrderOn(seen, Date.now(), memory.last) : autoOrder(memory.last)).filter((k) => this.wayInstalled(k) && !(carrying && k === 'proton'))
@@ -1811,9 +1818,13 @@ export class Core extends EventEmitter {
     if (this.autoConnected) {
       const { kind, net } = this.autoConnected
       this.autoConnected = undefined
-      // Connected and then stopped carrying: next time the other ways that work here go first.
-      this.noteAuto(kind, false, net)
-      this.log(`Auto: ${WAY_NAMES[kind as Exclude<WayKind, 'server'>]} stopped carrying traffic on this network, so it goes after the others that work here next time`)
+      // Connected and then stopped carrying: next time the other ways that work here go first. Not when the
+      // computer moved to another network meanwhile: the tunnel died with the move, not because of the old network.
+      void currentNetwork(this.paths.hello).then((now) => {
+        if (now !== net) return
+        this.noteAuto(kind, false, net)
+        this.log(`Auto: ${WAY_NAMES[kind as Exclude<WayKind, 'server'>]} stopped carrying traffic on this network, so it goes after the others that work here next time`)
+      })
     }
     // Free WARP on the own line: twice lately, and the next connects leave the own line alone for a while.
     if (this.status.warp && !this.warpRelayed && !this.status.warpFirefox) {
@@ -1833,12 +1844,30 @@ export class Core extends EventEmitter {
   private get relayFile(): string {
     return join(this.paths.dataDir, 'relays.json')
   }
-  private readRelays(): Partial<Record<WayKind, { relay: RelayKind; at: number }>> {
+  /** The relay each way connected through last (by kind), and on each network (`kind@network`). */
+  private readRelays(): Record<string, { relay: RelayKind; at: number } | undefined> {
     try {
-      return JSON.parse(readFileSync(this.relayFile, 'utf8')) as Partial<Record<WayKind, { relay: RelayKind; at: number }>>
+      return JSON.parse(readFileSync(this.relayFile, 'utf8')) as Record<string, { relay: RelayKind; at: number } | undefined>
     } catch {
       return {}
     }
+  }
+  /** What `kind` connected through on this network last time, if that isn't long ago. */
+  private relayHere(kind: WayKind, net: string | undefined): RelayKind | undefined {
+    const here = net ? this.readRelays()[`${kind}@${net}`] : undefined
+    return here && Date.now() - here.at < RELAY_HERE_REMEMBER_MS ? here.relay : undefined
+  }
+  private netSeen?: { net: string | undefined; at: number }
+  /** The network this computer is on (hello.ts), asked at most every half minute: finding it takes up to a few seconds. */
+  private async network(): Promise<string | undefined> {
+    if (this.netSeen && Date.now() - this.netSeen.at < 30_000) return this.netSeen.net
+    const net = await currentNetwork(this.paths.hello)
+    this.netSeen = { net, at: Date.now() }
+    return net
+  }
+  /** The computer moved to another network or woke up (index.ts): the network is asked again. */
+  networkChanged(): void {
+    this.netSeen = undefined
   }
   private lastRelay(kind: WayKind): RelayKind | undefined {
     const last = this.readRelays()[kind]
@@ -1851,11 +1880,21 @@ export class Core extends EventEmitter {
     const tried = test.tries.filter((x) => x.hops.length === 2 && x.hops[1].kind === kind && ['ok', 'fail', 'cut'].includes(x.state))
     return Object.fromEntries(tried.map((x) => [x.hops[0].kind, x.state === 'ok']))
   }
-  private rememberRelay(kind: WayKind, relay: RelayKind): void {
+  private rememberRelay(kind: WayKind, relay: RelayKind, net?: string): void {
     const all = this.readRelays()
     // Counted from when it was found, not from its last use: the faster ones get another chance in time.
-    if (this.lastRelay(kind) === relay) return
-    writeFileSync(this.relayFile, JSON.stringify({ ...all, [kind]: { relay, at: Date.now() } }))
+    const next = { ...all }
+    if (this.lastRelay(kind) !== relay) next[kind] = { relay, at: Date.now() }
+    // On this network: from its last use, since it goes first here each time it still works.
+    if (net) next[`${kind}@${net}`] = { relay, at: Date.now() }
+    // Only the networks used most lately are kept.
+    const perNet = Object.keys(next).filter((k) => k.includes('@')).sort((a, b) => (next[b]?.at ?? 0) - (next[a]?.at ?? 0))
+    for (const old of perNet.slice(RELAY_HERE_KEPT)) delete next[old]
+    try {
+      writeFileSync(this.relayFile, JSON.stringify(next))
+    } catch {
+      // Only an order to try them in.
+    }
   }
 
   // ---------- the full test ----------
