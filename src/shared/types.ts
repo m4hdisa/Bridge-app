@@ -401,8 +401,8 @@ export interface Settings {
    * 0.7.6 turns it on once more for everyone: settingsVersion 3.)
    */
   showInDiscord: boolean
-  /** The app's language: English, or Persian (right to left, Yekan Bakh). */
-  language: 'en' | 'fa'
+  /** The app's language: English, Persian (right to left, Yekan Bakh), Russian or Simplified Chinese. */
+  language: 'en' | 'fa' | 'ru' | 'zh'
   /** The look of the connect button on the Dashboard. */
   buttonStyle: ButtonStyle
   /**
