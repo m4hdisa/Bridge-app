@@ -229,18 +229,33 @@ function Drawing({ a, run }: { a: ReturnType<typeof useAdvanced>; run: PageProps
         stops={stops}
         state={path}
         direct={{
-          on: settings.bypassIran,
+          on: settings.bypassIran || !!settings.bypassRussia || !!settings.bypassChina,
           label: (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={settings.bypassIran}
-              onClick={() => void run(() => api.updateSettings({ bypassIran: !settings.bypassIran }))}
-              className={cn(directLabel, 'hover:border-muted-foreground/50 cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50', !settings.bypassIran && 'text-muted-foreground')}
-            >
-              <RoundFlag code="IR" className={cn('size-4', !settings.bypassIran && 'opacity-40 grayscale')} />
-              {settings.bypassIran ? t('Iranian sites go directly') : t('Iranian sites go through the tunnel too')}
-            </button>
+            <span className="flex gap-2">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.bypassIran}
+                onClick={() => void run(() => api.updateSettings({ bypassIran: !settings.bypassIran }))}
+                className={cn(directLabel, 'hover:border-muted-foreground/50 cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50', !settings.bypassIran && 'text-muted-foreground')}
+              >
+                <RoundFlag code="IR" className={cn('size-4', !settings.bypassIran && 'opacity-40 grayscale')} />
+                {settings.bypassIran ? t('Iranian sites go directly') : t('Iranian sites go through the tunnel too')}
+              </button>
+              {/* The other countries' switches live in Settings → Routing; here they're only shown. */}
+              {settings.bypassRussia && (
+                <span className={directLabel}>
+                  <RoundFlag code="RU" className="size-4" />
+                  {t('Russian sites go directly')}
+                </span>
+              )}
+              {settings.bypassChina && (
+                <span className={directLabel}>
+                  <RoundFlag code="CN" className="size-4" />
+                  {t('Chinese sites go directly')}
+                </span>
+              )}
+            </span>
           )
         }}
       />

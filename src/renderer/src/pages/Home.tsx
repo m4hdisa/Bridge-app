@@ -430,14 +430,29 @@ function ConnectionPanel({ state, status, run }: { state: AppState; status: Core
           exit={on ? status.exit?.countryCode : undefined}
           ping={on ? status.health?.server : undefined}
           place={exitChoice(state, status, run)}
-          direct={
-            (perApp || settings.bypassIran) && (
+          direct={(() => {
+            // The countries whose sites skip the VPN (Settings → Routing), each shown by its flag.
+            const countries = [settings.bypassIran && 'IR', settings.bypassRussia && 'RU', settings.bypassChina && 'CN'].filter((c): c is string => !!c)
+            if (!perApp && !countries.length) return undefined
+            const onlyIran = countries.length === 1 && countries[0] === 'IR'
+            const text = !countries.length
+              ? t('Other apps: directly')
+              : onlyIran
+                ? perApp
+                  ? t('Other apps and Iranian sites: directly')
+                  : t('Iranian sites go directly')
+                : perApp
+                  ? t('Other apps and these countries\' sites: directly')
+                  : t('These countries\' sites go directly')
+            return (
               <>
-                {settings.bypassIran && <RoundFlag code="IR" className="size-4" />}
-                {perApp ? (settings.bypassIran ? t('Other apps and Iranian sites: directly') : t('Other apps: directly')) : t('Iranian sites go directly')}
+                {countries.map((c) => (
+                  <RoundFlag key={c} code={c} className="size-4" />
+                ))}
+                {text}
               </>
             )
-          }
+          })()}
         />
       )}
       {picked === 'emergency' && <EmergencyTries status={status} className="mt-5 justify-center border-t pt-4" />}

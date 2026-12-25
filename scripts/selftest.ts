@@ -175,6 +175,9 @@ for (const mode of ['system-proxy', 'tun', 'per-app', 'proxy-only'] as Connectio
     )
   }
 }
+for (const mode of ['tun', 'per-app'] as ConnectionMode[]) {
+  check(`mode ${mode} with Russian and Chinese sites direct`, buildConfig({ server: profiles[0], settings: { ...settings, mode, bypassRussia: true, bypassChina: true }, appRules, clashApi: { port: 19090, secret: 'x' }, rulesDir, appRulesDir: join(dir, 'app-rules'), cacheFile: join(dir, 'cache.db') }))
+}
 check('Other VPN apps bound to another adapter', buildConfig({ server: profiles[0], settings: { ...settings, mode: 'per-app' }, appRules: [{ id: 'd', name: 'Discord.exe', path: 'C:\\Users\\me\\AppData\\Local\\Discord\\app-1.0\\Discord.exe', action: 'other', enabled: true }], clashApi: { port: 19090, secret: 'x' }, appRulesDir: join(dir, 'app-rules'), otherInterface: 'Ezconnect Virtual Adapter', defaultInterface: 'Wi-Fi' }))
 check('VPN-only probe port (per-app)', buildConfig({ server: profiles[0], settings: { ...settings, mode: 'per-app' }, appRules: [], clashApi: { port: 19090, secret: 'x' }, appRulesDir: join(dir, 'app-rules'), probePort: 19095 }))
 for (const mode of ['tun', 'per-app', 'proxy-only'] as const) {

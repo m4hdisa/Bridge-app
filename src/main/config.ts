@@ -176,16 +176,6 @@ export function writeAppRuleSets(dir: string, rules: AppRule[]): void {
   }
 }
 
-/**
- * DNS design (TUN modes). Windows resolves names for every app through one service
- * (svchost), so DNS can't be routed per app. TUN hijacks those queries and answers them:
- *  - "fakeip" (default): every A/AAAA query gets an instant fake IP; sing-box maps it back to
- *    the domain when the app connects, so the VPN server looks up the site itself. Fast, but
- *    tools that work by IP see only 198.18.x.x and break (EZConnect lost Discord this way).
- *  - "real": with real IPs from a clean DNS-over-HTTPS resolver (dns-local, direct, port 443).
- *    No Iranian DNS poisoning, no dependency on the VPN server, and other tools that pick
- *    traffic by IP keep working.
- */
 /** Other countries whose sites can go direct, each with its own switch (off by default). */
 const COUNTRIES = [
   { on: (s: Settings) => !!s.bypassRussia, suffixes: ['.ru', '.su', '.xn--p1ai'], geosite: 'geosite-category-ru', geoip: 'geoip-ru' },
@@ -198,6 +188,16 @@ function directCountries(o: BuildOptions) {
   return COUNTRIES.filter((c) => c.on(o.settings)).map((c) => ({ ...c, sets: [c.geosite, c.geoip].filter(has) }))
 }
 
+/**
+ * DNS design (TUN modes). Windows resolves names for every app through one service
+ * (svchost), so DNS can't be routed per app. TUN hijacks those queries and answers them:
+ *  - "fakeip" (default): every A/AAAA query gets an instant fake IP; sing-box maps it back to
+ *    the domain when the app connects, so the VPN server looks up the site itself. Fast, but
+ *    tools that work by IP see only 198.18.x.x and break (EZConnect lost Discord this way).
+ *  - "real": with real IPs from a clean DNS-over-HTTPS resolver (dns-local, direct, port 443).
+ *    No Iranian DNS poisoning, no dependency on the VPN server, and other tools that pick
+ *    traffic by IP keep working.
+ */
 function buildDns(o: BuildOptions, useTun: boolean, iranRules: boolean): Json {
   const local: Json = o.dnsRelayPort
     ? { type: 'tcp', tag: 'dns-local', server: '127.0.0.1', server_port: o.dnsRelayPort }
