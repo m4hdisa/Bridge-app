@@ -30,7 +30,7 @@ import { ProtonVpn } from './proton'
 import { emergencyOrder, isSlowWay, raceWays, type Candidate, type EmergencyMemory } from './emergency'
 import { SteadyTunnel, SwitchPort } from './steady'
 import { autoOrder, autoOrderOn, FREE_KINDS, hopsKey, isConfigThrough, isThrough, relayHop, relayOrder, WAY_NAMES, wayScore, type AutoSeen, type FreeKind, type Hop, type Relay, type Through, type WayKind, type WayTest, type WayTry } from '../shared/ways'
-import { HEALTH_INTERVAL_MS, usesTun, WARP_FIREFOX, WARP_FULL_SPEED_REGIONS, warpFullSpeedRegion } from '../shared/types'
+import { HEALTH_INTERVAL_MS, programName, usesTun, WARP_FIREFOX, WARP_FULL_SPEED_REGIONS, warpFullSpeedRegion } from '../shared/types'
 import type { PublicMeasured } from '../shared/publicscore'
 import type { AppRoute, AppRule, AppTraffic, CoreStatus, EmergencyTry, FirefoxInfo, HealthCheck, LogLine, MtuResult, ServerProfile, Settings, SpeedPath, SpeedResult, SpeedTestResult, TrafficStats, WarpCheck, WarpDiagnosis, WarpFirefox, WarpSpeedFind, WarpSpeedTry, WarpFound, WarpMethod, WarpNameResult, WarpNames } from '../shared/types'
 
@@ -4613,7 +4613,7 @@ export class Core extends EventEmitter {
         let app = this.appTotals.get(path)
         if (!app) {
           // With the Per-App driver, every app on the VPN reaches sing-box through bridge-perapp.exe.
-          const name = !path ? 'Other / system' : path === SITES_TRAFFIC ? 'Sites on VPN' : this.redirect && /\\bridge-perapp\.exe$/i.test(path) ? 'Apps on VPN (Per-App driver)' : path.split('\\').pop()!
+          const name = !path ? 'Other / system' : path === SITES_TRAFFIC ? 'Sites on VPN' : this.redirect && /\\bridge-perapp\.exe$/i.test(path) ? 'Apps on VPN (Per-App driver)' : programName(path)
           app = { path, name, upload: 0, download: 0, connections: 0 }
           this.appTotals.set(path, app)
         }

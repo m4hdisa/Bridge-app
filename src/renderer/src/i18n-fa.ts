@@ -508,7 +508,8 @@ export const fa: Record<string, string> = {
 
   // Apps page
   'Decide, per app, where its traffic goes.': 'برای هر برنامه تعیین کنید ترافیکش از کجا برود.',
-  'Browse .exe': 'انتخاب فایل exe',
+  'Browse file': 'انتخاب فایل',
+  'Browse folder': 'انتخاب پوشه',
   'Full VPN mode': 'حالت VPN کامل',
   'System Proxy mode': 'حالت پروکسی سیستم',
   'Proxy only mode': 'حالت فقط پروکسی',
@@ -549,7 +550,7 @@ export const fa: Record<string, string> = {
   'If a site still opens without the VPN, close its tab and open it again.': 'اگر سایتی هنوز بدون VPN باز می‌شود، تبش را ببندید و دوباره باز کنید.',
   'Sites on VPN': 'سایت‌های روی VPN',
   'Add a running app': 'افزودن برنامه‌ی در حال اجرا',
-  "Start the app first if it isn't listed, or use “Browse .exe”.": 'اگر برنامه در فهرست نیست اول اجرایش کنید، یا از «انتخاب فایل exe» استفاده کنید.',
+  "Start the app first if it isn't listed, or use “Browse file” or “Browse folder”.": 'اگر برنامه در فهرست نیست اول اجرایش کنید، یا از «انتخاب فایل» یا «انتخاب پوشه» استفاده کنید.',
   'Search apps': 'جست‌وجوی برنامه‌ها',
   'Looking for running apps…': 'در حال پیدا کردن برنامه‌های در حال اجرا…',
   'No other apps found.': 'برنامه‌ی دیگری پیدا نشد.',

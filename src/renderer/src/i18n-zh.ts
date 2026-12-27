@@ -508,7 +508,8 @@ export const zh: Record<string, string> = {
 
   // Apps page
   'Decide, per app, where its traffic goes.': '为每个应用决定其流量的去向。',
-  'Browse .exe': '浏览 .exe',
+  'Browse file': '浏览文件',
+  'Browse folder': '浏览文件夹',
   'Full VPN mode': '全局 VPN 模式',
   'System Proxy mode': '系统代理模式',
   'Proxy only mode': '仅代理模式',
@@ -549,7 +550,7 @@ export const zh: Record<string, string> = {
   'If a site still opens without the VPN, close its tab and open it again.': '如果网站仍未通过 VPN 打开，请关闭其标签页后重新打开。',
   'Sites on VPN': '使用 VPN 的网站',
   'Add a running app': '添加正在运行的应用',
-  "Start the app first if it isn't listed, or use “Browse .exe”.": '如果应用未列出，请先启动它，或使用「浏览 .exe」。',
+  "Start the app first if it isn't listed, or use “Browse file” or “Browse folder”.": '如果应用未列出，请先启动它，或使用「浏览文件」或「浏览文件夹」。',
   'Search apps': '搜索应用',
   'Looking for running apps…': '正在查找运行中的应用…',
   'No other apps found.': '未找到其他应用。',

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AppWindow, Ban, Download, FolderOpen, Globe, Info, LoaderCircle, Plus, Search, Shield, Trash2, TriangleAlert, Waypoints } from 'lucide-react'
+import { AppWindow, Ban, Download, FileSearch, FolderOpen, Globe, Info, LoaderCircle, Plus, Search, Shield, Trash2, TriangleAlert, Waypoints } from 'lucide-react'
 import { normalizeSite, SITE_COMPANIONS } from '../../../shared/sites'
 import type { AppAction, AppRule, RunningProcess } from '../../../shared/types'
 import { api, type PageProps } from '../App'
@@ -52,6 +52,11 @@ export function Apps({ state, run }: PageProps) {
   const rules = state.appRules.filter((r) => !q || (r.name + r.path).toLowerCase().includes(q))
   const counts = Object.fromEntries(ACTIONS.map((a) => [a.id, state.appRules.filter((r) => r.enabled && r.action === a.id).length])) as Record<AppAction, number>
   const total = Object.values(counts).reduce((a, b) => a + b, 0)
+  const addPicked = (pick: () => Promise<RunningProcess | undefined>) =>
+    run(async () => {
+      const p = await pick()
+      if (p) await api.saveAppRule(newRule(p, defaultAction))
+    })
 
   return (
     <>
@@ -60,17 +65,13 @@ export function Apps({ state, run }: PageProps) {
         description={t('Decide, per app, where its traffic goes.')}
         actions={
           <>
-            <Button
-              variant="outline"
-              onClick={() =>
-                run(async () => {
-                  const p = await api.pickExe()
-                  if (p) await api.saveAppRule(newRule(p, defaultAction))
-                })
-              }
-            >
+            <Button variant="outline" onClick={() => addPicked(api.pickFolder)}>
               <FolderOpen />
-              {t('Browse .exe')}
+              {t('Browse folder')}
+            </Button>
+            <Button variant="outline" onClick={() => addPicked(api.pickProgram)}>
+              <FileSearch />
+              {t('Browse file')}
             </Button>
             <Button onClick={() => setPickerOpen(true)}>
               <Plus />
@@ -295,7 +296,7 @@ function RuleRow({ rule: r, run }: { rule: AppRule; run: PageProps['run'] }) {
         </TooltipTrigger>
         <TooltipContent>{r.enabled ? t('Rule on') : t('Rule off (app left alone)')}</TooltipContent>
       </Tooltip>
-      <AppIcon src={r.icon} />
+      <AppIcon src={r.icon} path={r.path} />
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium">{r.name}</div>
         <div className="text-muted-foreground truncate text-xs" title={r.path}>
@@ -362,7 +363,7 @@ function AppPicker({
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{t('Add a running app')}</DialogTitle>
-          <DialogDescription>{t('Start the app first if it isn\'t listed, or use “Browse .exe”.')}</DialogDescription>
+          <DialogDescription>{t('Start the app first if it isn\'t listed, or use “Browse file” or “Browse folder”.')}</DialogDescription>
         </DialogHeader>
         <div className="relative">
           <Search className="text-muted-foreground absolute top-1/2 start-3 size-4 -translate-y-1/2" />

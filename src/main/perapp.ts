@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { SITE_FAKE_RANGE } from '../shared/sites'
-import type { AppRule } from '../shared/types'
+import { isFolder, type AppRule } from '../shared/types'
 
 const exec = promisify(execFile)
 
@@ -109,9 +109,10 @@ export async function installPerAppDriver(script: string, helper: string, log: L
  * How an app is recognized: a name matches anywhere in the program's full path, so cutting the
  * path before its first version number keeps the rule working after the app updates itself into a
  * new folder (Discord's "app-1.0.9187", Store apps' "WhatsAppDesktop_2.2442.6.0_x64__...", Chrome's
- * "120.0.6099.110").
+ * "120.0.6099.110"). A folder the user chose stays whole: they meant that one.
  */
 export function perAppName(path: string): string {
+  if (isFolder(path)) return path
   const cut = path.lastIndexOf('\\')
   const dirs = path.slice(0, cut + 1)
   const version = dirs.search(/\d+(?:\.\d+)+/)
@@ -169,12 +170,18 @@ export function buildPerAppConfig(o: PerAppOptions): Record<string, unknown> {
   const blocked = [...new Set(o.rules.filter((r) => r.enabled && r.action === 'block').map((r) => perAppName(r.path)))]
   // Block first, so an app that is both (an exe inside a VPN app's folder) stays blocked.
   const proxies = [{ apps: blocked, port: o.blockPort }, ...appSlots(o.rules, o.ports.length).map((a) => ({ apps: [a.name], port: o.ports[a.slot] }))]
+  // A Direct or Other VPN program inside a folder on the VPN keeps its own route, as it does without the driver.
+  const inside = (path: string, folder: string) => path.toLowerCase().startsWith(folder.toLowerCase())
+  const folders = o.rules.filter((r) => r.enabled && r.action === 'proxy' && isFolder(r.path)).map((r) => r.path)
+  const ownRoute = o.rules
+    .filter((r) => r.enabled && (r.action === 'direct' || r.action === 'other') && folders.some((f) => inside(r.path, f)) && !blocked.some((b) => inside(r.path, b)))
+    .map((r) => r.path)
   return {
     user: o.user,
     password: o.password,
     // Apps set to Direct or Other VPN need nothing: whatever no rule names keeps its own route.
     proxies: proxies.filter((p) => p.apps.length),
-    exclude: [...new Set(o.exclude)],
+    exclude: [...new Set([...o.exclude, ...ownRoute])],
     // Always on: which sites get fake addresses is up to Bridge's DNS, so the list can change while connected.
     sites: { range: SITE_FAKE_RANGE, port: o.sitesPort },
     ...(o.noQuic ? { noQuic: true } : {})

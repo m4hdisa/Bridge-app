@@ -27,7 +27,7 @@ import { dnsServerScript } from './ownways'
 import { showProtonCheck } from './protoncheck'
 import { canNest, cleanRelay, relayHop, FREE_KINDS, hopsKey, INNER_KINDS, isConfigThrough, isThrough, OWN_KINDS, waysToTest, wayTitle, type FreeKind, type Hop, type OwnKind, type Relay } from '../shared/ways'
 import { normalizeSite } from '../shared/sites'
-import { AUTO_SERVER, PSIPHON_REGIONS, usesTun } from '../shared/types'
+import { AUTO_SERVER, isFolder, programName, PSIPHON_REGIONS, usesTun } from '../shared/types'
 import type { AppRule, AppState, CoreStatus, DnsSetup, Engine, ImportResult, LogLine, PlacesKind, RunningProcess, ServerProfile, Settings, SkippedConfig, SpeedTestStatus, PrepareInfo, KitResult, Subscription, TrafficStats, UpdateStatus, WarpOptions } from '../shared/types'
 
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -1469,11 +1469,14 @@ handle('setVpnSites', async (sites: string[]) => {
   await core.setSites(clean)
 })
 handle('listProcesses', async () => Promise.all((await listProcesses()).map(withIcon)))
-handle('pickExe', async () => {
-  const r = await dialog.showOpenDialog(win!, { title: 'Choose an app', filters: [{ name: 'Programs', extensions: ['exe'] }], properties: ['openFile'] })
-  if (r.canceled || !r.filePaths[0]) return undefined
-  const path = r.filePaths[0]
-  return withIcon({ name: path.split('\\').pop()!, path })
+handle('pickProgram', async () => {
+  const path = (await dialog.showOpenDialog(win!, { title: 'Choose an app', properties: ['openFile'] })).filePaths[0]
+  return path && withIcon({ name: programName(path), path })
+})
+handle('pickFolder', async () => {
+  const path = (await dialog.showOpenDialog(win!, { title: 'Choose a folder', properties: ['openDirectory'] })).filePaths[0]
+  // A drive already ends in a backslash.
+  return path && { name: programName(path), path: isFolder(path) ? path : `${path}\\` }
 })
 
 handle('getUpdate', () => update)

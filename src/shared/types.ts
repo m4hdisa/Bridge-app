@@ -349,13 +349,19 @@ export type AppAction = 'proxy' | 'direct' | 'other' | 'block'
 export interface AppRule {
   id: string
   name: string
-  /** Full path to the .exe. Matching is case-insensitive. */
+  /** Full path to the program, or to a folder (see isFolder) for every program inside it. Matching is case-insensitive. */
   path: string
   action: AppAction
   enabled: boolean
   /** Icon as a data: URL, captured when the app was added. */
   icon?: string
 }
+
+/** Whether an app rule's path is a folder: it ends in a backslash. */
+export const isFolder = (path: string): boolean => path.endsWith('\\')
+
+/** The last part of a program's or a folder's path. */
+export const programName = (path: string): string => path.split('\\').filter(Boolean).pop() ?? path
 
 export interface Settings {
   mode: ConnectionMode
@@ -811,7 +817,9 @@ export interface BridgeApi {
   /** Replaces the sites on the VPN; applied at once, without reconnecting. */
   setVpnSites(sites: string[]): Promise<void>
   listProcesses(): Promise<RunningProcess[]>
-  pickExe(): Promise<RunningProcess | undefined>
+  /** Any file: a program's name doesn't have to end in .exe. */
+  pickProgram(): Promise<RunningProcess | undefined>
+  pickFolder(): Promise<RunningProcess | undefined>
 
   connect(): Promise<void>
   disconnect(): Promise<void>

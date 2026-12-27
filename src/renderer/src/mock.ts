@@ -669,7 +669,8 @@ export function createMockBridge(): BridgeApi {
       { name: 'Code.exe', path: 'C:\\Program Files\\Microsoft VS Code\\Code.exe' },
       { name: 'firefox.exe', path: 'C:\\Program Files\\Mozilla Firefox\\firefox.exe' }
     ],
-    pickExe: async () => ({ name: 'example.exe', path: 'C:\\Apps\\example.exe' }),
+    pickProgram: async () => ({ name: 'example.exe', path: 'C:\\Apps\\example.exe' }),
+    pickFolder: async () => ({ name: 'Example', path: 'C:\\Apps\\Example\\' }),
     connect: async () => {
       // Like the real app: a few steps the Dashboard shows while connecting.
       const connectingAt = Date.now()

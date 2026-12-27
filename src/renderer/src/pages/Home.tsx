@@ -641,7 +641,7 @@ function VpnAppsRow({ rules, onAdd }: { rules: AppRule[]; onAdd: () => void }) {
       <div className="flex shrink-0 items-center -space-x-2.5">
         {shown.map((a) => (
           <span key={a.id} className="bg-muted ring-card grid size-8 place-items-center rounded-full ring-2">
-            <AppIcon src={a.icon} className="size-5" />
+            <AppIcon src={a.icon} path={a.path} className="size-5" />
           </span>
         ))}
         {extra > 0 && <span className="bg-muted ring-card text-muted-foreground grid size-8 place-items-center rounded-full text-xs font-medium tabular-nums ring-2">+{extra}</span>}

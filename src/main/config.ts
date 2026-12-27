@@ -5,7 +5,7 @@ import { normalizeOutbound } from './parser'
 import type { DirectDns } from './resolve'
 import { LAN_USER, lanPort } from '../shared/lan'
 import { SITE_FAKE_RANGE } from '../shared/sites'
-import { usesTun, type AppAction, type AppRule, type ServerProfile, type Settings } from '../shared/types'
+import { isFolder, usesTun, type AppAction, type AppRule, type ServerProfile, type Settings } from '../shared/types'
 
 export interface ClashApi {
   port: number
@@ -145,8 +145,10 @@ const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
  * version, so a rule keeps working after the app updates itself into a new folder: Discord /
  * Slack ("app-1.0.9187"), Microsoft Store apps ("WhatsAppDesktop_2.2442.6.0_x64__..."), and
  * plain version folders ("\120.0.6099.110\"). The exe name itself must still match exactly.
+ * A folder (see isFolder) matches every program inside it, whatever its name.
  */
 export function processPathRegex(path: string): string {
+  if (isFolder(path)) return `(?i)^${escapeRegex(path)}`
   const parts = path.split('\\')
   const exe = escapeRegex(parts.pop() || '')
   const dirs = parts.map((dir) => dir.split(/\d+(?:\.\d+)+/).map(escapeRegex).join('[0-9.]+'))

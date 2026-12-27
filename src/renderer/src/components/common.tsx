@@ -1,9 +1,9 @@
 // Small building blocks shared by the pages.
 import * as React from 'react'
-import { AppWindow, Globe, Zap } from 'lucide-react'
+import { AppWindow, Folder, Globe, Zap } from 'lucide-react'
 import * as Flags from 'country-flag-icons/react/3x2'
 import { BRIDGE_HOLE_R, BRIDGE_HOLES, BRIDGE_RECTS, LOGO_COLOR, LOGO_TILE } from '../../../shared/logo'
-import { WARP_FIREFOX, warpFullSpeedRegion, type AppRoute } from '../../../shared/types'
+import { isFolder, WARP_FIREFOX, warpFullSpeedRegion, type AppRoute } from '../../../shared/types'
 import firefox from '@/assets/logos/firefox.svg'
 import veepn from '@/assets/logos/veepn.svg'
 import tor from '@/assets/logos/tor.svg'
@@ -242,12 +242,14 @@ export function CloudflareMark({ className }: { className?: string }) {
   )
 }
 
-export function AppIcon({ src, className }: { src?: string; className?: string }) {
+/** An app's icon, or a folder's when `path` is one (see isFolder). */
+export function AppIcon({ src, path, className }: { src?: string; path?: string; className?: string }) {
+  const Icon = path && isFolder(path) ? Folder : AppWindow
   return src ? (
     <img src={src} alt="" className={cn('size-7 shrink-0 rounded-md', className)} />
   ) : (
     <span className={cn('bg-muted text-muted-foreground flex size-7 shrink-0 items-center justify-center rounded-md', className)}>
-      <AppWindow className="size-4" />
+      <Icon className="size-4" />
     </span>
   )
 }

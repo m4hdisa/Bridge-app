@@ -508,7 +508,8 @@ export const ru: Record<string, string> = {
 
   // Apps page
   'Decide, per app, where its traffic goes.': 'Решите для каждого приложения, куда идёт его трафик.',
-  'Browse .exe': 'Выбрать .exe',
+  'Browse file': 'Выбрать файл',
+  'Browse folder': 'Выбрать папку',
   'Full VPN mode': 'Режим «Полный VPN»',
   'System Proxy mode': 'Режим «Системный прокси»',
   'Proxy only mode': 'Режим «Только прокси»',
@@ -549,7 +550,7 @@ export const ru: Record<string, string> = {
   'If a site still opens without the VPN, close its tab and open it again.': 'Если сайт всё ещё открывается без VPN, закройте его вкладку и откройте снова.',
   'Sites on VPN': 'Сайты через VPN',
   'Add a running app': 'Добавить запущенное приложение',
-  "Start the app first if it isn't listed, or use “Browse .exe”.": 'Если приложения нет в списке, сначала запустите его или используйте «Выбрать .exe».',
+  "Start the app first if it isn't listed, or use “Browse file” or “Browse folder”.": 'Если приложения нет в списке, сначала запустите его или используйте «Выбрать файл» или «Выбрать папку».',
   'Search apps': 'Поиск приложений',
   'Looking for running apps…': 'Ищем запущенные приложения…',
   'No other apps found.': 'Другие приложения не найдены.',
