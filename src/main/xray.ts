@@ -4,6 +4,7 @@
 // a local xray.exe, and sing-box's "proxy" outbound becomes a SOCKS hop into it:
 //   app -> TUN -> sing-box (rules) -> socks 127.0.0.1 -> xray.exe -> VPN server
 import { decodeBase64 } from './parser'
+import { readSocks } from './socks'
 
 export type XrayOutbound = Record<string, any>
 
@@ -211,6 +212,12 @@ export function linkToXray(link: string): XrayOutbound {
           mode: s('mode')
         })
       }
+    }
+    case 'socks':
+    case 'socks5':
+    case 'socks5h': {
+      const s = readSocks(link)
+      return { protocol: 'socks', settings: clean({ address: s.host, port: s.port, user: s.user, pass: s.pass }) }
     }
     default:
       throw new XrayLinkError(`${scheme}:// links are not handled by the Xray core in Bridge`)

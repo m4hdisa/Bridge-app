@@ -102,7 +102,7 @@ export const ru: Record<string, string> = {
   Find: 'Найти',
   'Test the locations': 'Проверить локации',
   'Your own servers': 'Ваши серверы',
-  'Have a subscription link, or a vless, vmess, trojan, ss or hysteria2 link? Add it here.': 'Есть ссылка на подписку или ссылка vless, vmess, trojan, ss или hysteria2? Добавьте её здесь.',
+  'Have a subscription link, or a vless, vmess, trojan, ss, hysteria2 or socks5 link? Add it here.': 'Есть ссылка на подписку или ссылка vless, vmess, trojan, ss, hysteria2 или socks5? Добавьте её здесь.',
 
   'Good combinations': 'Удачные комбинации',
   You: 'Вы',

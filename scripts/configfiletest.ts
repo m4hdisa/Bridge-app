@@ -41,6 +41,16 @@ const clash = { proxies: [{ name: 'C', type: 'trojan', server: '203.0.113.5', po
 const fromClash = linksFromConfigFile(JSON.stringify(clash)).map(parseLink)
 check(fromClash.length === 2 && !!(fromClash[0].outbound as any).tls?.enabled && fromClash[1].protocol === 'shadowsocks', 'Clash, with Trojan on TLS even when the file leaves it out')
 
+console.log('SOCKS in config files')
+const socksOf = (config: object) => linksFromConfigFile(JSON.stringify(config)).join()
+const SOCKS = 'socks5://me:p%40ss@203.0.113.7:1080#S'
+check(socksOf({ outbounds: [{ protocol: 'socks', tag: 'S', settings: { servers: [{ address: '203.0.113.7', port: 1080, users: [{ user: 'me', pass: 'p@ss' }] }] } }] }) === SOCKS, 'Xray')
+check(socksOf({ outbounds: [{ protocol: 'socks', tag: 'S', settings: { address: '203.0.113.7', port: 1080, user: 'me', pass: 'p@ss' } }] }) === SOCKS, "Xray's shorter form")
+check(socksOf({ outbounds: [{ type: 'socks', tag: 'S', server: '203.0.113.7', server_port: 1080, username: 'me', password: 'p@ss' }] }) === SOCKS, 'sing-box')
+check(socksOf({ proxies: [{ name: 'S', type: 'socks5', server: '203.0.113.7', port: 1080, username: 'me', password: 'p@ss' }] }) === SOCKS, 'Clash')
+check(socksOf({ proxies: [{ name: 'S', type: 'socks5', server: '203.0.113.7', port: 1080, tls: true }] }) === '', 'SOCKS inside TLS is left out, not imported broken')
+check(socksOf({ outbounds: [{ type: 'socks', tag: 'S', server: '203.0.113.7', server_port: 1080, detour: 'other' }] }) + socksOf({ proxies: [{ name: 'S', type: 'socks5', server: '203.0.113.7', port: 1080, 'dialer-proxy': 'other' }] }) === '', 'SOCKS dialed through another server is left out too')
+
 console.log('Through the normal import path')
 const file = JSON.stringify([{ remarks: 'First', outbounds: [vless('203.0.113.1')] }])
 check(extractLinks(file).length === 1, 'pasted JSON')

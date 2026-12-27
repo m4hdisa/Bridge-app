@@ -22,7 +22,9 @@ const SAMPLES: Record<string, string> = {
   'vless reality vision fp=unsafe': `vless://${UUID}@de.example.com:7780?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=unsafe&pbk=${PBK}&sid=6ba8&type=tcp#VLESS-REALITY-TCP`,
   'vless ws tls': `vless://${UUID}@cdn.example.com:443?security=tls&type=ws&path=%2Fws&host=cdn.example.com#ws`,
   'vmess xhttp tls': 'vmess://' + Buffer.from(JSON.stringify(vmessXhttp)).toString('base64'),
-  'trojan grpc': 'trojan://pw@tr.example.com:443?security=tls&sni=tr.example.com&type=grpc&serviceName=svc#trojan-grpc'
+  'trojan grpc': 'trojan://pw@tr.example.com:443?security=tls&sni=tr.example.com&type=grpc&serviceName=svc#trojan-grpc',
+  'socks with a login': 'socks5://me:p%40ss@8.8.8.8:1080#socks',
+  'socks without a login': 'socks://8.8.8.8:1080#socks-open'
 }
 
 let failed = 0

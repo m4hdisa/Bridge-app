@@ -1,7 +1,8 @@
-// Converts share links (vless://, vmess://, trojan://, ss://, hysteria2://, tuic://)
+// Converts share links (vless://, vmess://, trojan://, ss://, hysteria2://, tuic://, socks5://)
 // into sing-box outbound objects.
 import { randomUUID } from 'node:crypto'
 import { linksFromConfigFile } from './configfile'
+import { readSocks } from './socks'
 import { WARP_SHARE_SCHEME, warpServerFromLink } from './warp'
 import { linkToXray, xrayServer, type XrayOutbound } from './xray'
 import type { Outbound, Protocol, ServerProfile } from '../shared/types'
@@ -133,6 +134,12 @@ function parseSingBoxLink(link: string): ServerProfile {
       return parseHysteria2(link)
     case 'tuic':
       return parseTuic(link)
+    case 'socks':
+    case 'socks5':
+    case 'socks5h':
+    case 'socks4':
+    case 'socks4a':
+      return parseSocks(link)
     default:
       throw new UnsupportedLinkError(`Unsupported link type: ${scheme}://`)
   }
@@ -480,4 +487,10 @@ function parseTuic(link: string): ServerProfile {
     })
   })
   return profile('tuic', link, u.name, u.host, u.port, outbound)
+}
+
+function parseSocks(link: string): ServerProfile {
+  const s = readSocks(link)
+  const outbound: Outbound = compact({ type: 'socks' as const, server: s.host, server_port: s.port, version: s.version, username: s.user, password: s.pass })
+  return profile('socks', link, s.name, s.host, s.port, outbound)
 }

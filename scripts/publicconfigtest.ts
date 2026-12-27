@@ -30,6 +30,7 @@ function offline() {
   check(!refusal(tls('203.0.113.1')), 'Trojan with TLS is fine')
   check(refusal(`vless://${UUID}@203.0.113.1:443?security=none&type=tcp#x`) === 'not encrypted', 'VLESS without TLS is refused: the network could read it')
   check(refusal(`trojan://secret@203.0.113.1:80?security=none#x`) === 'not encrypted', 'Trojan without TLS is refused')
+  check(refusal('socks5://me:secret@203.0.113.1:1080#x') === 'not encrypted', 'SOCKS is refused: it encrypts nothing')
   check(refusal(tls('203.0.113.1', '&allowInsecure=1')) === "doesn't check the server's certificate", "a config that doesn't check the certificate is refused")
   for (const host of ['127.0.0.1', '10.1.2.3', '192.168.1.1', '172.16.0.9', '169.254.1.1', 'localhost', 'router.local', 'example.ir']) check(!!refusal(reality(host)), `${host} is refused`)
   check(isPrivateAddress('100.64.0.1') && !isPrivateAddress('8.8.8.8') && isPrivateAddress('::1') && !isPrivateAddress('2606:4700::1'), 'private addresses are told from public ones')

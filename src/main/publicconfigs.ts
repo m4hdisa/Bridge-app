@@ -179,6 +179,7 @@ export function publicRefusal(s: ServerProfile): string | undefined {
   const host = s.server.replace(/^\[|\]$/g, '')
   if (isIP(host) ? isPrivateAddress(host) : LOCAL_HOST.test(host) || !host.includes('.')) return 'a local or Iranian address'
   const o = s.outbound as { tls?: { enabled?: boolean; insecure?: boolean }; security?: string; method?: string }
+  if (s.protocol === 'socks') return 'not encrypted'
   if (s.protocol === 'vmess' && /^(none|zero)$/.test(o.security ?? '')) return 'not encrypted'
   if (s.protocol === 'shadowsocks' && /^(none|plain)$/.test(o.method ?? '')) return 'not encrypted'
   const xray = s.xray as XrayOutbound | undefined

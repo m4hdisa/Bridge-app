@@ -21,6 +21,7 @@ import { fastestTry, fastWay, newWarpServer, speedFindTries } from '../src/main/
 import { Store } from '../src/main/store'
 import { bridgeLines, newWayServer, torrc } from '../src/main/ways'
 import { killProcess } from '../src/main/core'
+import { pastedSocks } from '../src/main/socks'
 import { SteadyTunnel, STEADY } from '../src/main/steady'
 import { dnsFrom, dnsLink, dnsServerScript, friendFrom, scriptIds, WebOnlyPort } from '../src/main/ownways'
 import { emergencyOrder, raceWays } from '../src/main/emergency'
@@ -53,7 +54,8 @@ const SAMPLES: Record<string, string> = {
   'ss 2022 plain': 'ss://2022-blake3-aes-128-gcm:YWJjZGVmZ2hpamtsbW5vcA%3D%3D@5.6.7.8:8389#SS2022',
   'ss legacy': 'ss://' + Buffer.from('aes-256-gcm:pass@9.9.9.9:1234').toString('base64') + '#Legacy',
   'hysteria2': 'hysteria2://authpass@hy.example.com:8443?sni=hy.example.com&obfs=salamander&obfs-password=obfspw&insecure=1#HY2',
-  'tuic': 'tuic://b831381d-6324-4d53-ad4f-8cda48b30811:pw@tuic.example.com:443?congestion_control=bbr&alpn=h3&udp_relay_mode=native#TUIC'
+  'tuic': 'tuic://b831381d-6324-4d53-ad4f-8cda48b30811:pw@tuic.example.com:443?congestion_control=bbr&alpn=h3&udp_relay_mode=native#TUIC',
+  'socks5': 'socks5://me:p%40ss@5.6.7.8:1080#SOCKS'
 }
 
 const settings: Settings = {
@@ -84,6 +86,7 @@ const appRules: AppRule[] = [
   { id: '4', name: 'bad.exe', path: 'C:\\bad\\bad.exe', action: 'block', enabled: true }
 ]
 
+const b64 = (s: string) => Buffer.from(s).toString('base64')
 let failed = 0
 const ok = (msg: string) => console.log(`  ok   ${msg}`)
 const fail = (msg: string, err: unknown) => {
@@ -119,6 +122,58 @@ const sub = Buffer.from(Object.values(SAMPLES).join('\n')).toString('base64')
 const extracted = extractLinks(sub)
 if (extracted.length === Object.keys(SAMPLES).length) ok(`base64 subscription -> ${extracted.length} links`)
 else fail('base64 subscription', `expected ${Object.keys(SAMPLES).length}, got ${extracted.length}`)
+// SOCKS has no one way of writing it: every form below is the same server.
+for (const [text, want] of [
+  ['socks5://me:p%40ss@5.6.7.8:1080#S', '5 5.6.7.8:1080 me:p@ss S'],
+  ['SOCKS5://me:p%40ss@5.6.7.8:1080', '5 5.6.7.8:1080 me:p@ss'],
+  ['socks5h://me:p@ss@5.6.7.8:1080/#a@b', '5 5.6.7.8:1080 me:p@ss a@b'],
+  ['socks://5.6.7.8:1080', '5 5.6.7.8:1080 :'],
+  ['socks://Og==@5.6.7.8:1080#S', '5 5.6.7.8:1080 : S'],
+  [`socks://${b64('me:p@ss')}@5.6.7.8:1080#S`, '5 5.6.7.8:1080 me:p@ss S'],
+  [`socks://${b64('me:???')}@5.6.7.8:1080`, '5 5.6.7.8:1080 me:???'],
+  [`socks://${b64('me:p@ss@5.6.7.8:1080')}?remarks=S`, '5 5.6.7.8:1080 me:p@ss S'],
+  ['socks5://justname@5.6.7.8:1080', '5 5.6.7.8:1080 justname:'],
+  ['socks5://5.6.7.8:1080:me:pw', '5 5.6.7.8:1080 me:pw'],
+  ['socks5://proxy.example.com', '5 proxy.example.com:1080 :'],
+  ['socks5://me:pw@[2001:db8::1]:1080', '5 2001:db8::1:1080 me:pw'],
+  ['socks4://5.6.7.8:1080', '4 5.6.7.8:1080 :'],
+  ['socks4a://me@proxy.example.com:1080', '4a proxy.example.com:1080 me:'],
+  ['5.6.7.8:1080', '5 5.6.7.8:1080 :'],
+  ['[2001:db8::1]:1080', '5 2001:db8::1:1080 :'],
+  ['5.6.7.8:1080:me:pw', '5 5.6.7.8:1080 me:pw'],
+  ['me:123:5.6.7.8:1080', '5 5.6.7.8:1080 me:123'],
+  ['me:p@ss@proxy.example.com:1080#My proxy', '5 proxy.example.com:1080 me:p@ss My proxy'],
+  ['5.6.7.8:1080@me:pw', '5 5.6.7.8:1080 me:pw'],
+  ['5.6.7.8:1080:me:p@ss', '5 5.6.7.8:1080 me:p@ss'],
+  ['5.6.7.8:1080@me:p@ss', '5 5.6.7.8:1080 me:p@ss'],
+  ['me:p@ss:5.6.7.8:1080', '5 5.6.7.8:1080 me:p@ss'],
+  ['tg://socks?server=5.6.7.8&port=1080&user=me&pass=p%40ss', '5 5.6.7.8:1080 me:p@ss'],
+  ['https://t.me/socks?server=5.6.7.8&port=1080', '5 5.6.7.8:1080 :']
+]) {
+  try {
+    const links = extractLinks(pastedSocks(text))
+    const { protocol, name, outbound: o, xray } = parseLink(links[0])
+    const address = `${o.server}:${o.server_port}`
+    const got = [`${o.version} ${address} ${o.username ?? ''}:${o.password ?? ''}`, name === address ? '' : name].filter(Boolean).join(' ')
+    if (links.length === 1 && protocol === 'socks' && o.type === 'socks' && got === want && !!xray === (o.version === '5')) ok(`SOCKS: ${text}`)
+    else fail(`SOCKS: ${text}`, `${got}, Xray: ${!!xray}`)
+  } catch (e) {
+    fail(`SOCKS: ${text}`, e)
+  }
+}
+for (const link of ['socks5://', 'socks5://5.6.7.8:99999', 'socks5://me:pw@']) {
+  try {
+    parseLink(link)
+    fail(`broken SOCKS link should be rejected: ${link}`, 'no error thrown')
+  } catch {
+    ok(`broken SOCKS link is rejected: ${link}`)
+  }
+}
+{
+  const other = ['https://example.com:2096/sub/abc', 'example.com:2096/sub/abc', 'hello', 'Endpoint = 1.2.3.4:51820', '{"port": 1080}', SAMPLES['vless ws tls'], SAMPLES['vmess ws tls']].join('\n')
+  if (pastedSocks(other) === other) ok('other pasted text is left as it is')
+  else fail('other pasted text', pastedSocks(other))
+}
 {
   const p = parseLink('vless://b831381d-6324-4d53-ad4f-8cda48b30811@x.com:443?security=tls&sni=x.com&fp=unsafe&type=tcp#fp')
   const fp = (p.outbound.tls as { utls?: { fingerprint?: string } }).utls?.fingerprint

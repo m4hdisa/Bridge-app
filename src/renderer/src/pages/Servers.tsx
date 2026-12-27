@@ -103,7 +103,7 @@ export function Servers({ state, status, run }: PageProps) {
         {!ownSubs.length && !manual.length && (
           <Card className="border-dashed shadow-none">
             <CardContent className="flex flex-wrap items-center justify-between gap-4">
-              <p className="text-muted-foreground max-w-[55ch] text-sm">{t('Have a subscription link, or a vless, vmess, trojan, ss or hysteria2 link? Add it here.')}</p>
+              <p className="text-muted-foreground max-w-[55ch] text-sm">{t('Have a subscription link, or a vless, vmess, trojan, ss, hysteria2 or socks5 link? Add it here.')}</p>
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" onClick={() => run(() => api.importClipboard(), importMessage)}>
                   <ClipboardPaste />

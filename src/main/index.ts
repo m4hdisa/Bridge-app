@@ -8,6 +8,7 @@ import { DiscordPresence, type DiscordActivity } from './discord'
 import { fetcherVia, fetchTextVia, lookupExit } from './geo'
 import { SNI_LIST_FETCH_MS, SniList } from './snilist'
 import { describeLink, extractLinks, parseLink } from './parser'
+import { pastedSocks } from './socks'
 import { choosePublicCandidates, fetchPublicLinks, PUBLIC_KEEP, publicKey, publicRefusal } from './publicconfigs'
 import { SlowWatch } from './slowwatch'
 import { byPublicScore, publicScore } from '../shared/publicscore'
@@ -1038,7 +1039,7 @@ handle('getLogs', () => core.logs)
 
 /** Share links are added as they are; an https:// address among them is a subscription or a panel. */
 async function importLinks(text: string): Promise<ImportResult> {
-  const links = extractLinks(text)
+  const links = extractLinks(pastedSocks(text))
   const isUrl = (l: string) => /^https?:\/\//i.test(l)
   const result = addLinks(links.filter((l) => !isUrl(l)))
   for (const url of links.filter(isUrl)) {

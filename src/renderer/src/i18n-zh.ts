@@ -102,7 +102,7 @@ export const zh: Record<string, string> = {
   Find: '查找',
   'Test the locations': '测试位置',
   'Your own servers': '你自己的服务器',
-  'Have a subscription link, or a vless, vmess, trojan, ss or hysteria2 link? Add it here.': '有订阅链接，或 vless、vmess、trojan、ss、hysteria2 链接？在这里添加。',
+  'Have a subscription link, or a vless, vmess, trojan, ss, hysteria2 or socks5 link? Add it here.': '有订阅链接，或 vless、vmess、trojan、ss、hysteria2、socks5 链接？在这里添加。',
 
   'Good combinations': '推荐组合',
   You: '你',

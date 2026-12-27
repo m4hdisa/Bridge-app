@@ -102,7 +102,7 @@ export const fa: Record<string, string> = {
   Find: 'پیدا کن',
   'Test the locations': 'تست لوکیشن‌ها',
   'Your own servers': 'سرورهای خودتان',
-  'Have a subscription link, or a vless, vmess, trojan, ss or hysteria2 link? Add it here.': 'لینک اشتراک یا لینک vless، vmess، trojan، ss یا hysteria2 دارید؟ اینجا اضافه کنید.',
+  'Have a subscription link, or a vless, vmess, trojan, ss, hysteria2 or socks5 link? Add it here.': 'لینک اشتراک یا لینک vless، vmess، trojan، ss، hysteria2 یا socks5 دارید؟ اینجا اضافه کنید.',
 
   'Good combinations': 'ترکیب‌های خوب',
   You: 'شما',

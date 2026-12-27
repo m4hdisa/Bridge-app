@@ -1,6 +1,7 @@
 // Some subscriptions (BPB Panel's Normal and Fragment, many others) answer with whole client config
 // files instead of share links. This pulls the servers out of Xray, sing-box and Clash configs in
 // JSON and writes them as share links, which is what the rest of Bridge works with.
+import { socksLink } from './socks'
 
 type Json = Record<string, any>
 
@@ -88,6 +89,7 @@ function fromXrayOutbound(o: Json, all: Json[], name: string): string | undefine
   const port = Number(target.port)
   if (!host || !port) return undefined
   if (o.protocol === 'shadowsocks') return user.method && user.password ? ssLink(user.method, user.password, host, port, name) : undefined
+  if (o.protocol === 'socks') return (st.security ?? 'none') === 'none' ? socksLink({ version: '5', host, port, user: str(user.user) ?? '', pass: str(user.pass) ?? '', name }) : undefined
   if (o.protocol !== 'vless' && o.protocol !== 'vmess' && o.protocol !== 'trojan') return undefined
   const credential = str(o.protocol === 'trojan' ? user.password : user.id)
   if (!credential) return undefined
@@ -127,6 +129,7 @@ function fromSingBoxOutbound(o: Json): string | undefined {
   const name = str(o.tag) ?? `${host}:${port}`
   if (!host || !port) return undefined
   if (o.type === 'shadowsocks') return o.method && o.password ? ssLink(o.method, o.password, host, port, name) : undefined
+  if (o.type === 'socks') return o.detour ? undefined : socksLink({ version: o.version === '4' || o.version === '4a' ? o.version : '5', host, port, user: str(o.username) ?? '', pass: str(o.password) ?? '', name })
   if (o.type !== 'vless' && o.type !== 'vmess' && o.type !== 'trojan') return undefined
   const credential = str(o.type === 'trojan' ? o.password : o.uuid)
   if (!credential) return undefined
@@ -160,6 +163,7 @@ function fromClashProxy(o: Json): string | undefined {
   const name = str(o.name) ?? `${host}:${port}`
   if (!host || !port) return undefined
   if (o.type === 'ss') return o.cipher && o.password ? ssLink(o.cipher, o.password, host, port, name) : undefined
+  if (o.type === 'socks5') return o.tls || o['dialer-proxy'] ? undefined : socksLink({ version: '5', host, port, user: str(o.username) ?? '', pass: str(o.password) ?? '', name })
   if (o.type !== 'vless' && o.type !== 'vmess' && o.type !== 'trojan') return undefined
   const credential = str(o.type === 'trojan' ? o.password : o.uuid)
   if (!credential) return undefined
